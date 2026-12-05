@@ -1,0 +1,1030 @@
+package intake
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// Phone intake. The duplicate guard runs before any core write. One idempotency key
+// covers the whole call, so a retry writes nothing new. A declined card leaves a
+// decline record and no matter. A portal-account failure leaves the paid matter.
+
+const (
+	portalNotMade = "not_made"
+	portalMade    = "made"
+	portalMessage = "Portal account not made"
+)
+
+type phoneRequest struct {
+	IdempotencyKey string
+	First          string
+	Last           string
+	Email          string
+	Phone          string
+	PracticeAreaID string
+	Referral       string
+	Situation      string
+	Emergency      bool
+	Notes          string
+	ContactID      string
+	Force          bool
+	AttachMatterID string
+	Format         string
+	Date           string
+	Time           string
+	Method         string
+	AmountCents    int
+	AmountSet      bool
+	PaymentToken   string
+	StartsAt       string
+	AttorneyUserID string
+	Others         []string
+}
+
+func personName(p map[string]any) string {
+	name := str(p, "name")
+	if name == "" {
+		name = strings.TrimSpace(str(p, "given_name") + " " + str(p, "family_name"))
+	}
+	if name == "" {
+		name = strings.TrimSpace(str(p, "first") + " " + str(p, "last"))
+	}
+	return name
+}
+
+func parsePhone(m map[string]any) phoneRequest {
+	caller := nested(m, "caller")
+	appt := nested(m, "appointment")
+	pay := nested(m, "payment")
+	amt, ok := num(pay, "amount_cents")
+	if !ok {
+		amt, ok = num(m, "amount_cents")
+	}
+	var others []string
+	switch raw := m["others"].(type) {
+	case []any:
+		for _, item := range raw {
+			switch p := item.(type) {
+			case string:
+				if strings.TrimSpace(p) != "" {
+					others = append(others, strings.TrimSpace(p))
+				}
+			case map[string]any:
+				if name := personName(p); name != "" {
+					others = append(others, name)
+				}
+			}
+		}
+	}
+	return phoneRequest{
+		IdempotencyKey: firstNonEmpty(str(m, "idempotency_key"), str(m, "idempotency")),
+		First:          firstNonEmpty(str(caller, "given_name"), str(caller, "first_name"), str(m, "first_name"), str(m, "first"), str(caller, "first")),
+		Last:           firstNonEmpty(str(caller, "family_name"), str(caller, "last_name"), str(m, "last_name"), str(m, "last"), str(caller, "last")),
+		Email:          strings.ToLower(firstNonEmpty(str(caller, "email"), str(m, "email"))),
+		Phone:          firstNonEmpty(str(caller, "phone"), str(m, "phone")),
+		PracticeAreaID: firstNonEmpty(str(m, "practice_area_id"), str(appt, "practice_area_id")),
+		Referral:       str(m, "referral_source"),
+		Situation:      str(m, "situation"),
+		Emergency:      truth(m, "emergency"),
+		Notes:          firstNonEmpty(str(m, "notes"), str(m, "call_notes")),
+		ContactID:      str(m, "contact_id"),
+		Force:          truth(m, "force_matter") || truth(m, "force"),
+		AttachMatterID: str(m, "attach_matter_id"),
+		Format:         firstNonEmpty(str(appt, "format"), str(m, "format")),
+		Date:           firstNonEmpty(str(appt, "date"), str(m, "date")),
+		Time:           firstNonEmpty(str(appt, "time"), str(m, "time")),
+		StartsAt:       firstNonEmpty(str(appt, "starts_at"), str(m, "starts_at")),
+		Method:         strings.ToLower(firstNonEmpty(str(pay, "method"), str(m, "method"))),
+		AmountCents:    amt,
+		AmountSet:      ok,
+		PaymentToken:   firstNonEmpty(str(pay, "token"), str(pay, "payment_token"), str(m, "payment_token")),
+		AttorneyUserID: str(m, "attorney_user_id"),
+		Others:         others,
+	}
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func normalizeE164(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", unprocessable("a phone number is required", nil)
+	}
+	var b strings.Builder
+	for _, r := range raw {
+		if unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	digits := b.String()
+	if len(digits) < e164MinDigits || len(digits) > e164MaxDigits {
+		return "", unprocessable("phone must be an E.164 number", nil)
+	}
+	return "+" + digits, nil
+}
+
+func (s *Server) phoneIntakeAPI(w http.ResponseWriter, r *http.Request, v viewer) {
+	m, err := formOrJSON(r)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	in := parsePhone(m)
+	if key := strings.TrimSpace(r.Header.Get("Idempotency-Key")); key != "" {
+		in.IdempotencyKey = key
+	}
+	out, err := s.takeCall(r.Context(), v, in)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	status := http.StatusCreated
+	if replayed, _ := out["replayed"].(bool); replayed {
+		status = http.StatusOK
+	}
+	s.done(w, r, status, out)
+}
+
+func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out map[string]any, resultErr error) {
+	if s.c.DB == nil {
+		return nil, unprocessable("intake storage is not configured", nil)
+	}
+	if in.IdempotencyKey == "" {
+		return nil, unprocessable("an idempotency key is required", nil)
+	}
+	if strings.HasPrefix(in.IdempotencyKey, "public:") {
+		return nil, unprocessable("The public: idempotency key prefix is reserved for public intake.", nil)
+	}
+	if in.Method == "card" && len(in.IdempotencyKey)+len(":processor-recording") > coreIdempotencyMax {
+		return nil, unprocessable("The intake idempotency key is too long for payment recording.", nil)
+	}
+	// Claim without holding a workflow-pool connection across core requests.
+	// A separate session lock protects the key and disappears on process death.
+	if err := s.claimCall(ctx, in.IdempotencyKey); err != nil {
+		return nil, err
+	}
+	approvedCard := false
+	defer func() {
+		if resultErr != nil {
+			approved, err := s.cardApproved(context.WithoutCancel(ctx), in.IdempotencyKey)
+			if err != nil {
+				s.c.Log.Print("intake: approval lookup failed")
+			}
+			if approvedCard || approved {
+				if isInputCode(resultErr, "idempotency_conflict") || isInputCode(resultErr, "workflow_adoption_pending") {
+					if err := s.alertWorkflowConflict(context.WithoutCancel(ctx), in.IdempotencyKey); err != nil {
+						s.c.Log.Print("intake: workflow conflict notification failed; retry will try again")
+					}
+				} else if !isInputCode(resultErr, "slot_unavailable") {
+					if err := s.alertCardContinuation(context.WithoutCancel(ctx), in.IdempotencyKey, "Card approved but staff intake is incomplete; admin review needed"); err != nil {
+						s.c.Log.Print("intake: approved continuation notification failed; outage watch will retry")
+					}
+					resultErr = &inputError{Status: http.StatusConflict, Code: "payment_continuation_pending", Msg: "The card was approved, but intake is incomplete. Retry with the same key; do not pay again."}
+				}
+			}
+		}
+	}()
+	defer func() {
+		err := s.releaseCall(context.WithoutCancel(ctx), in.IdempotencyKey)
+		if err != nil {
+			resultErr = errors.Join(resultErr, err)
+		}
+	}()
+	legacyInput := in
+	legacyInput.PaymentToken = ""
+	legacyInput.AmountCents, legacyInput.AmountSet = zero, false
+	phone, err := normalizeE164(in.Phone)
+	if err != nil {
+		return nil, err
+	}
+	in.Phone = phone
+	callerInput := workflowInput(in)
+	if err := s.staffWorkflow(ctx, v, in.IdempotencyKey, callerInput, legacyInput); err != nil {
+		return nil, err
+	}
+	if err := s.prepareContinuation(ctx, v.Token, in.IdempotencyKey); err != nil {
+		return nil, err
+	}
+	if existing, ok, err := s.callByKey(ctx, in.IdempotencyKey); err != nil {
+		return nil, err
+	} else if ok {
+		if err := s.callAccess(ctx, v, existing); err != nil {
+			return nil, err
+		}
+		if existing.Decline == "" {
+			return s.callView(ctx, v, existing, false), nil
+		}
+	}
+	if in.First == "" || in.Last == "" || in.Email == "" || in.Phone == "" {
+		return nil, unprocessable("first name, last name, email and phone are required", nil)
+	}
+	if in.PracticeAreaID == "" {
+		return nil, unprocessable("a practice area is required", nil)
+	}
+	limit, err := s.intSetting(ctx, "situation_length")
+	if err != nil {
+		return nil, err
+	}
+	if len([]rune(in.Situation)) > limit {
+		return nil, unprocessable("the situation is longer than the firm's limit", nil)
+	}
+	// Once an intent exists, its server-priced amount stays bound even if the
+	// firm's fee setting changes before recovery. A retry cannot become a charge
+	// for the new fee or strand the already-approved continuation.
+	terms, hadTerms, err := s.loadTerms(ctx, in.IdempotencyKey)
+	if err != nil {
+		return nil, err
+	}
+	var fee int
+	var originalProvider string
+	err = s.c.DB.QueryRowContext(ctx, `SELECT amount_cents,provider_module_id FROM card_intents WHERE workflow_key=$1`, in.IdempotencyKey).Scan(&fee, &originalProvider)
+	hadCard := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if hadCard && in.Method != "card" {
+		return nil, conflictErr("idempotency_conflict", "Recover the original card attempt with the same key and method.", nil)
+	}
+	if hadTerms {
+		fee = terms.Fee
+	} else if !hadCard {
+		fee, err = s.consultFee(ctx, in.PracticeAreaID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// A number from the caller is ignored. The original firm price is the amount.
+	in.AmountCents = fee
+	legacyDigest, err := legacyCardDigest(in)
+	if err != nil {
+		return nil, err
+	}
+	requestDigest, err := cardDigest(in)
+	if err != nil {
+		return nil, err
+	}
+	if in.StartsAt != "" {
+		date, clock, err := s.civilClock(ctx, v.Token, in.StartsAt)
+		if err != nil {
+			return nil, err
+		}
+		in.Date, in.Time = date, clock
+	}
+
+	var resumeContact, resumeMatter sql.NullString
+	err = s.c.DB.QueryRowContext(ctx, `SELECT contact_id,matter_id FROM call_progress WHERE idempotency_key=$1`, in.IdempotencyKey).Scan(&resumeContact, &resumeMatter)
+	resuming := err == nil
+	if err != nil && err != sql.ErrNoRows {
+		return nil, err
+	}
+	if resumeMatter.Valid {
+		if err := s.matterVisible(ctx, v.Token, resumeMatter.String); err != nil {
+			return nil, err
+		}
+		in.AttachMatterID = resumeMatter.String
+	}
+	if in.AttachMatterID != "" {
+		if err := s.matterVisible(ctx, v.Token, in.AttachMatterID); err != nil {
+			return nil, err
+		}
+	}
+	matches, err := s.matchContacts(ctx, v.Token, in.Email, in.Phone)
+	if err != nil {
+		return nil, err
+	}
+	if in.ContactID == "" {
+		switch len(matches) {
+		case zero:
+		case one:
+			in.ContactID = matches[zero].ID
+		default:
+			return nil, conflictErr("ambiguous_contact", "more than one contact matches this caller", map[string]any{"contacts": contactPicks(matches)})
+		}
+	} else if len(matches) > one && !pickListed(matches, in.ContactID) {
+		return nil, conflictErr("ambiguous_contact", "pick one of the matching contacts", map[string]any{"contacts": contactPicks(matches)})
+	}
+
+	if in.ContactID != "" && in.AttachMatterID == "" && !resuming {
+		hit, err := s.existingMatter(ctx, v.Token, in.ContactID, in.PracticeAreaID)
+		if err != nil {
+			return nil, err
+		}
+		if hit != nil && !in.Force {
+			return nil, conflictErr("existing_matter", "this caller already has a matter in this practice area", map[string]any{
+				"matters": []map[string]any{{"id": hit.ID, "number": hit.Number, "name": hit.Name, "status": hit.Status, "closed_on": hit.ClosedOn}},
+			})
+		}
+	}
+
+	if resumeContact.Valid {
+		in.ContactID = resumeContact.String
+	}
+	method := in.Method
+	if method == "" {
+		method = "check"
+	}
+	var provider string
+	if hadTerms {
+		if method != terms.Method {
+			return nil, conflictErr("idempotency_conflict", "Recover the original intake with the same payment method.", nil)
+		}
+		provider = terms.Provider
+	} else if hadCard {
+		provider = originalProvider
+	} else if method == "card" {
+		provider, _ = s.processorLinked(ctx)
+	}
+	if method == "card" && provider == "" {
+		return nil, unprocessable("card payments need a payment processor; check, cash, waived and pro bono are available", nil)
+	}
+
+	if method != "card" && method != "check" && method != "cash" && method != "waived" && method != "pro_bono" {
+		return nil, unprocessable("payment method must be card, check, cash, waived or pro bono", nil)
+	}
+
+	if (method == "check" || method == "cash") && in.AmountCents <= zero {
+		return nil, unprocessable("no consult fee is set for this practice area", nil)
+	}
+	if err := s.bindWorkflow(ctx, in.IdempotencyKey, "user:"+v.UserID, callerInput); err != nil {
+		return nil, err
+	}
+	savedCalendar, err := s.staffCalendarSnapshot(ctx, v.Token, in.IdempotencyKey)
+	if err != nil {
+		return nil, err
+	}
+	terminalCard := false
+	if method == "card" {
+		terminalCard, err = s.sameTerminalCard(ctx, in.IdempotencyKey, in.PaymentToken)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if ((in.Date != "" && in.Time != "") || savedCalendar != nil) && !terminalCard {
+		in.Format, in.AttorneyUserID, err = s.staffBookingChoice(ctx, v.Token, in.IdempotencyKey, in.Date, in.Format, in.AttorneyUserID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if in.Date != "" && in.Time != "" && !terminalCard && savedCalendar == nil {
+		if err := s.holdCheckedSlot(ctx, in.IdempotencyKey, v.Token, in.Date, in.Time, in.Format, in.Emergency, in.AttorneyUserID); err != nil {
+			// A busy replacement can fail before holdSlot replaces the old hold.
+			return nil, s.releaseInvalidSlot(ctx, in.IdempotencyKey, err)
+		}
+	}
+	terms, err = s.saveTerms(ctx, v.Token, in.IdempotencyKey, method, provider, fee)
+	if err != nil {
+		return nil, err
+	}
+	if method == "card" {
+		receipt, err := s.authorizeCard(ctx, v.Token, in.IdempotencyKey, provider, requestDigest, in.PaymentToken, in.AmountCents, legacyDigest)
+		if err != nil {
+			var failure *inputError
+			if errors.As(err, &failure) && failure.Code == "card_rejected" {
+				return nil, errors.Join(err, s.releaseSlot(context.WithoutCancel(ctx), in.IdempotencyKey))
+			}
+			return nil, err
+		}
+		if receipt.Status == "approved" {
+			approvedCard = true
+		}
+		if receipt.Status == "declined" {
+			out, err := s.recordDecline(ctx, v, in)
+			if err != nil {
+				return nil, err
+			}
+			if err := s.releaseSlot(ctx, in.IdempotencyKey); err != nil {
+				return nil, err
+			}
+			return nil, &inputError{Status: http.StatusPaymentRequired, Code: "card_declined", Msg: "The card was declined.", Extra: out}
+		}
+	}
+	if _, err := s.c.DB.ExecContext(ctx, `INSERT INTO call_progress(idempotency_key) VALUES ($1) ON CONFLICT DO NOTHING`, in.IdempotencyKey); err != nil {
+		return nil, err
+	}
+	opened, err := s.openingDate(ctx, v.Token, in.IdempotencyKey)
+	if err != nil {
+		return nil, err
+	}
+	contactID := in.ContactID
+	if contactID == "" {
+		c, err := s.createContact(ctx, v.Token, in.IdempotencyKey+":contact", in.First, in.Last)
+		if err != nil {
+			return nil, err
+		}
+		contactID = c.ID
+	}
+	if _, err := s.c.DB.ExecContext(ctx, `UPDATE call_progress SET contact_id=$2 WHERE idempotency_key=$1`, in.IdempotencyKey, contactID); err != nil {
+		return nil, err
+	}
+	if err := s.createPhone(ctx, v.Token, in.IdempotencyKey+":phone", contactID, in.Phone); err != nil && (!isStatus(err, http.StatusConflict) || isCode(err, "idempotency_conflict")) {
+		return nil, err
+	}
+	if err := s.createEmail(ctx, v.Token, in.IdempotencyKey+":email", contactID, in.Email); err != nil && (!isStatus(err, http.StatusConflict) || isCode(err, "idempotency_conflict")) {
+		return nil, err
+	}
+
+	matterID := in.AttachMatterID
+	if matterID == "" {
+		name := strings.TrimSpace(in.First + " " + in.Last)
+		m, err := s.createMatter(ctx, v.Token, in.IdempotencyKey+":matter", name, in.PracticeAreaID, opened)
+		if err != nil {
+			return nil, err
+		}
+		matterID = m.ID
+	}
+
+	if _, err := s.c.DB.ExecContext(ctx, `UPDATE call_progress SET matter_id=$2 WHERE idempotency_key=$1`, in.IdempotencyKey, matterID); err != nil {
+		return nil, err
+	}
+	// The party operation resumes even when the preceding matter write succeeded.
+	if err := s.createParty(ctx, v.Token, in.IdempotencyKey+":party", matterID, contactID); err != nil {
+		return nil, err
+	}
+	var paymentID string
+	switch method {
+	case "card":
+		paymentID, err = s.recordApprovedCard(ctx, v.Token, in.IdempotencyKey, provider, contactID, matterID, in.AmountCents)
+		if err != nil {
+			return nil, err
+		}
+	case "waived", "pro_bono":
+		if err := s.writeEvent(ctx, v.Token, in.IdempotencyKey+":fee-choice", "intake.call_taken", matterID, "Consult fee choice: "+method); err != nil {
+			return nil, err
+		}
+	default:
+		if in.AmountCents <= zero {
+			return nil, unprocessable("no consult fee is set for this practice area", nil)
+		}
+		pay, err := s.createPayment(ctx, v.Token, in.IdempotencyKey+":pay", map[string]any{"contact_id": contactID, "matter_id": matterID, "amount_cents": in.AmountCents, "destination": "operating", "method": method, "source": "intake", "status": "completed"})
+		if err != nil {
+			return nil, err
+		}
+		paymentID = pay.ID
+	}
+
+	var eventID, videoJoin, videoMessage string
+	if (in.Date != "" && in.Time != "") || savedCalendar != nil {
+		var start, end time.Time
+		if savedCalendar != nil {
+			var from, to string
+			if err := json.Unmarshal(savedCalendar["starts_at"], &from); err != nil {
+				return nil, err
+			}
+			if err := json.Unmarshal(savedCalendar["ends_at"], &to); err != nil {
+				return nil, err
+			}
+			start, err = time.Parse(time.RFC3339, from)
+			if err != nil {
+				return nil, err
+			}
+			end, err = time.Parse(time.RFC3339, to)
+		} else {
+			var dur int
+			start, dur, err = s.slotInstant(ctx, v.Token, in.Date, in.Time, in.Emergency)
+			end = start.Add(durationMinutes(dur))
+		}
+		if err != nil {
+			return nil, err
+		}
+		// The saved owner records whether the create requested phone video.
+		// A saved matter alone does not mean an event was requested yet.
+		body, err := s.consultEventRequest(ctx, in.IdempotencyKey, matterID, start, end, in.Format, in.AttorneyUserID)
+		if err != nil {
+			return nil, err
+		}
+		ev, err := s.createCalendarEvent(ctx, v.Token, in.IdempotencyKey+":event", body)
+		if err != nil {
+			return nil, err
+		}
+		eventID = ev.ID
+		// A replay returns the original event, even if zone/duration settings
+		// changed while its response was lost. Use its times for local work too.
+		start, err = time.Parse(time.RFC3339, ev.StartsAt)
+		if err != nil {
+			return nil, err
+		}
+		end, err = time.Parse(time.RFC3339, ev.EndsAt)
+		if err != nil {
+			return nil, err
+		}
+		dur := int(end.Sub(start).Minutes())
+		if in.Format == "video" {
+			videoJoin, videoMessage, err = s.directVideoLink(ctx, in.IdempotencyKey, v.Token, eventID, start, dur)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if err := s.insertBooking(ctx, "", "", matterID, eventID, in.Format, start, dur); err != nil {
+			return nil, err
+		}
+	}
+
+	if in.Notes != "" {
+		if err := s.createNote(ctx, v.Token, in.IdempotencyKey+":note", matterID, "Intake call", in.Notes); err != nil {
+			return nil, err
+		}
+	}
+	summary := "Intake call"
+	if in.Force {
+		summary = "Forced a new matter despite an existing one in the same practice area"
+	}
+	if err := s.writeEvent(ctx, v.Token, in.IdempotencyKey+":timeline", "intake.call_taken", matterID, summary); err != nil {
+		return nil, err
+	}
+
+	hits, err := s.conflictPeople(ctx, v.Token, matterID, in.IdempotencyKey, append([]string{in.First + " " + in.Last}, in.Others...))
+	if err != nil {
+		return nil, err
+	}
+
+	portalStatus := portalMade
+	portalMsg := ""
+	if err := s.grantPortal(ctx, v.Token, in.IdempotencyKey+":portal", contactID, in.Email); err != nil {
+		if isInputCode(err, "idempotency_conflict") {
+			return nil, err
+		}
+		portalStatus = portalNotMade
+		portalMsg = portalMessage
+	}
+
+	id := newID()
+	hitsJSON, err := json.Marshal(map[string]any{
+		"names": append([]string{strings.TrimSpace(in.First + " " + in.Last)}, in.Others...),
+		"hits":  hits,
+	})
+	if err != nil {
+		return nil, err
+	}
+	_, err = s.c.DB.ExecContext(ctx, `INSERT INTO intake_calls
+		(id, contact_id, matter_id, practice_area_id, referral_source, situation, emergency, payment_method, payment_id, calendar_event_id, call_notes, portal_status, force_matter, conflict_hits_json, idempotency_key, created_at, portal_email)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''),NULLIF($10,''),$11,$12,$13,$14,$15,$16,$17)`,
+		id, contactID, matterID, in.PracticeAreaID, in.Referral, in.Situation, in.Emergency, method, paymentID, eventID, in.Notes, portalStatus, in.Force, string(hitsJSON), in.IdempotencyKey, s.now(), in.Email)
+	if err != nil {
+		if existing, ok, err2 := s.callByKey(ctx, in.IdempotencyKey); err2 == nil && ok {
+			return s.callView(ctx, v, existing, false), nil
+		}
+		return nil, err
+	}
+	out = map[string]any{
+		"id": id, "contact_id": contactID, "matter_id": matterID, "payment_method": method,
+		"payment_id": paymentID, "calendar_event_id": eventID, "portal_status": portalStatus,
+		"conflict_hits": json.RawMessage(hitsJSON), "idempotency_key": in.IdempotencyKey, "forced": in.Force,
+	}
+	if videoJoin != "" {
+		out["video_join_url"] = videoJoin
+	}
+	if videoMessage != "" {
+		out["video_message"] = videoMessage
+	}
+	if portalMsg != "" {
+		out["message"] = portalMsg
+		out["retry"] = "/api/phone-intake/" + id + "/portal-retry"
+	}
+
+	if err := s.releaseSlot(ctx, in.IdempotencyKey); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Server) recordDecline(ctx context.Context, v viewer, in phoneRequest) (map[string]any, error) {
+	c := coreContact{ID: in.ContactID}
+	var err error
+	if c.ID == "" {
+		c, err = s.createContact(ctx, v.Token, in.IdempotencyKey+":contact", in.First, in.Last)
+		if err != nil {
+			return nil, err
+		}
+	}
+	decline, err := json.Marshal(map[string]any{"method": "card", "outcome": "declined", "amount_cents": in.AmountCents})
+	if err != nil {
+		return nil, err
+	}
+	id := newID()
+	_, err = s.c.DB.ExecContext(ctx, `INSERT INTO intake_calls
+		(id, contact_id, matter_id, practice_area_id, referral_source, situation, emergency, payment_method, payment_decline_json, call_notes, portal_status, force_matter, conflict_hits_json, idempotency_key, created_at)
+		VALUES ($1,$2,NULL,$3,$4,$5,$6,'card',$7,$8,'',$9,'[]',$10,$11)`,
+		id, c.ID, in.PracticeAreaID, in.Referral, in.Situation, in.Emergency, string(decline), in.Notes, in.Force, in.IdempotencyKey, s.now())
+	if err != nil {
+		if existing, ok, err2 := s.callByKey(ctx, in.IdempotencyKey); err2 == nil && ok {
+			return s.callView(ctx, v, existing, false), nil
+		}
+		return nil, err
+	}
+	return map[string]any{
+		"id": id, "contact_id": c.ID, "matter_id": nil, "declined": true,
+		"payment_method": "card", "decline": json.RawMessage(decline), "idempotency_key": in.IdempotencyKey,
+	}, nil
+}
+
+func (s *Server) civilClock(ctx context.Context, tok, rfc string) (string, string, error) {
+	at, err := time.Parse(time.RFC3339, rfc)
+	if err != nil {
+		return "", "", unprocessable("the appointment time is not valid", nil)
+	}
+	local := at.In(s.location(ctx, tok))
+	return local.Format("2006-01-02"), local.Format("15:04"), nil
+}
+
+func (s *Server) phoneDetailAPI(w http.ResponseWriter, r *http.Request, v viewer) {
+	row, ok, err := s.callByID(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if !ok {
+		s.fail(w, r, notFound())
+		return
+	}
+	if err := s.callAccess(r.Context(), v, row); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.callView(r.Context(), v, row, false))
+}
+
+func (s *Server) retryPortalAPI(w http.ResponseWriter, r *http.Request, v viewer) {
+	id := r.PathValue("id")
+	var contactID, email, matterID, status string
+	var matter sql.NullString
+	err := s.c.DB.QueryRowContext(r.Context(), `SELECT contact_id, matter_id, portal_status, portal_email FROM intake_calls WHERE id = $1`, id).Scan(&contactID, &matter, &status, &email)
+	if err == sql.ErrNoRows {
+		s.fail(w, r, notFound())
+		return
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if matter.Valid {
+		matterID = matter.String
+	}
+	if matterID == "" {
+		s.fail(w, r, unprocessable("there is no matter to attach a portal account to", nil))
+		return
+	}
+	if err := s.matterVisible(r.Context(), v.Token, matterID); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if email == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"id": id, "matter_id": matterID, "portal_status": portalNotMade, "message": portalMessage})
+		return
+	}
+	if err := s.grantPortal(r.Context(), v.Token, "portal-retry:"+id+":"+newID(), contactID, email); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"id": id, "matter_id": matterID, "portal_status": portalNotMade, "message": portalMessage})
+		return
+	}
+	if _, err := s.c.DB.ExecContext(r.Context(), `UPDATE intake_calls SET portal_status = $2 WHERE id = $1`, id, portalMade); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "matter_id": matterID, "portal_status": portalMade})
+}
+
+type storedCall struct {
+	ID        string
+	ContactID string
+	MatterID  sql.NullString
+	Method    string
+	PaymentID sql.NullString
+	Decline   string
+	EventID   sql.NullString
+	Portal    string
+	Force     bool
+	Hits      string
+	Key       string
+	Practice  string
+}
+
+func (s *Server) callByID(ctx context.Context, id string) (storedCall, bool, error) {
+	var c storedCall
+	err := s.c.DB.QueryRowContext(ctx, `SELECT id, contact_id, matter_id, payment_method, payment_id, payment_decline_json, calendar_event_id, portal_status, force_matter, conflict_hits_json, idempotency_key, practice_area_id
+		FROM intake_calls WHERE id = $1`, id).Scan(&c.ID, &c.ContactID, &c.MatterID, &c.Method, &c.PaymentID, &c.Decline, &c.EventID, &c.Portal, &c.Force, &c.Hits, &c.Key, &c.Practice)
+	if err == sql.ErrNoRows {
+		return storedCall{}, false, nil
+	}
+	if err != nil {
+		return storedCall{}, false, err
+	}
+	return c, true, nil
+}
+
+func (s *Server) callByKey(ctx context.Context, key string) (storedCall, bool, error) {
+	var c storedCall
+	err := s.c.DB.QueryRowContext(ctx, `SELECT id, contact_id, matter_id, payment_method, payment_id, payment_decline_json, calendar_event_id, portal_status, force_matter, conflict_hits_json, idempotency_key, practice_area_id
+		FROM intake_calls WHERE idempotency_key = $1`, key).Scan(&c.ID, &c.ContactID, &c.MatterID, &c.Method, &c.PaymentID, &c.Decline, &c.EventID, &c.Portal, &c.Force, &c.Hits, &c.Key, &c.Practice)
+	if err == sql.ErrNoRows {
+		return storedCall{}, false, nil
+	}
+	if err != nil {
+		return storedCall{}, false, err
+	}
+	return c, true, nil
+}
+
+func (s *Server) callView(ctx context.Context, v viewer, c storedCall, fresh bool) map[string]any {
+	_ = fresh
+	out := map[string]any{
+		"id": c.ID, "contact_id": c.ContactID, "payment_method": c.Method,
+		"portal_status": c.Portal, "forced": c.Force, "idempotency_key": c.Key, "replayed": true,
+	}
+	if c.MatterID.Valid {
+		out["matter_id"] = c.MatterID.String
+	} else {
+		out["matter_id"] = nil
+		out["declined"] = true
+	}
+	if c.PaymentID.Valid {
+		out["payment_id"] = c.PaymentID.String
+	}
+	if c.EventID.Valid {
+		out["calendar_event_id"] = c.EventID.String
+		var format string
+		err := s.c.DB.QueryRowContext(ctx, `SELECT format FROM bookings WHERE calendar_event_id=$1`, c.EventID.String).Scan(&format)
+		if err == nil && format == "video" {
+			link, message, readErr := s.bookingVideoStatus(ctx, v.Token, c.Key, c.EventID.String)
+			if readErr == nil {
+				out["video_join_url"] = link
+				out["video_message"] = message
+			}
+		}
+	}
+	if c.Decline != "" {
+		out["decline"] = json.RawMessage(c.Decline)
+	}
+	if v.firm() && c.Hits != "" && c.Hits != "[]" {
+		out["conflict_hits"] = json.RawMessage(c.Hits)
+	}
+	if c.Portal == portalNotMade {
+		out["message"] = portalMessage
+		out["retry"] = "/api/phone-intake/" + c.ID + "/portal-retry"
+	}
+	return out
+}
+
+func (s *Server) matchContacts(ctx context.Context, tok, email, phone string) ([]coreContact, error) {
+	var all []coreContact
+	seen := map[string]bool{}
+	add := func(rows []coreContact) {
+		for _, row := range rows {
+			if row.ID == "" || seen[row.ID] {
+				continue
+			}
+			seen[row.ID] = true
+			all = append(all, row)
+		}
+	}
+	if email != "" {
+		rows, err := s.listContactsByEmail(ctx, tok, email)
+		if err != nil {
+			return nil, err
+		}
+		add(rows)
+	}
+	if phone != "" {
+		rows, err := s.listContactsByPhone(ctx, tok, phone)
+		if err != nil {
+			return nil, err
+		}
+		add(rows)
+	}
+	return all, nil
+}
+
+func contactPicks(rows []coreContact) []map[string]string {
+	out := make([]map[string]string, zero, len(rows))
+	for _, row := range rows {
+		out = append(out, map[string]string{"id": row.ID, "name": row.label()})
+	}
+	return out
+}
+
+func pickListed(rows []coreContact, id string) bool {
+	for _, row := range rows {
+		if row.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) existingMatter(ctx context.Context, tok, contactID, areaID string) (*coreMatter, error) {
+	days, err := s.intSetting(ctx, "existing_matter_window_days")
+	if err != nil {
+		return nil, err
+	}
+	loc := s.location(ctx, tok)
+	today := s.now().In(loc)
+	matters, err := s.listMatters(ctx, tok, areaID)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range matters {
+		if m.PracticeAreaID != "" && m.PracticeAreaID != areaID {
+			continue
+		}
+		if !dateWithin(m.OpenedOn, today, days) && !dateWithin(m.ClosedOn, today, days) {
+			continue
+		}
+		parties, err := s.listParties(ctx, tok, m.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range parties {
+			if p.ContactID == contactID {
+				hit := m
+				return &hit, nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+func dateWithin(day string, today time.Time, window int) bool {
+	if strings.TrimSpace(day) == "" {
+		return false
+	}
+	t, err := time.ParseInLocation("2006-01-02", day, today.Location())
+	if err != nil {
+		return false
+	}
+	diff := civilDays(t, today)
+	return diff >= zero && diff <= window
+}
+
+func civilDays(from, to time.Time) int {
+	a := time.Date(from.Year(), from.Month(), from.Day(), zero, zero, zero, zero, from.Location())
+	b := time.Date(to.Year(), to.Month(), to.Day(), zero, zero, zero, zero, to.Location())
+	n := zero
+	if b.Before(a) {
+		return -one
+	}
+	for a.Before(b) {
+		a = a.AddDate(zero, zero, one)
+		n++
+	}
+	return n
+}
+
+func (s *Server) today(ctx context.Context, tok string) string {
+	return s.now().In(s.location(ctx, tok)).Format("2006-01-02")
+}
+
+func (s *Server) location(ctx context.Context, tok string) *time.Location {
+	name, err := s.firmZone(ctx, tok)
+	if err != nil || name == "" {
+		return time.UTC
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return time.UTC
+	}
+	return loc
+}
+
+func (s *Server) consultFee(ctx context.Context, areaID string) (int, error) {
+	st, err := s.settings(ctx)
+	if err != nil {
+		return zero, err
+	}
+	raw := strings.TrimSpace(st["consult_fees_json"])
+	if raw == "" {
+		raw = "{}"
+	}
+	var fees map[string]any
+	if err := json.Unmarshal([]byte(raw), &fees); err != nil {
+		return zero, unprocessable("consult fees are not valid JSON", nil)
+	}
+	if areaID != "" {
+		n, ok := num(fees, areaID)
+		if ok {
+			return n, nil
+		}
+	}
+	if len(fees) == one {
+		for _, v := range fees {
+			switch n := v.(type) {
+			case json.Number:
+				i, err := n.Int64()
+				if err != nil {
+					f, ferr := n.Float64()
+					if ferr != nil {
+						return zero, nil
+					}
+					return int(f), nil
+				}
+				return int(i), nil
+			case float64:
+				return int(n), nil
+			}
+		}
+	}
+	return zero, nil
+}
+
+func (s *Server) conflictPeople(ctx context.Context, tok, matterID, key string, names []string) ([]any, error) {
+	for i, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if err := s.createConflictRecord(ctx, tok, key+":conflict:"+strconvI(i), name, matterID); err != nil {
+			return nil, err
+		}
+	}
+	raw, err := s.runConflictCheck(ctx, tok, matterID, names)
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Hits []any `json:"hits"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	if doc.Hits == nil {
+		doc.Hits = []any{}
+	}
+	return doc.Hits, nil
+}
+
+func strconvI(n int) string {
+	return strings.TrimSpace(strings.ReplaceAll(jsonNumber(n), " ", ""))
+}
+
+func jsonNumber(n int) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}
+
+func (s *Server) videoLink(ctx context.Context, tok, eventID string, start time.Time, dur int) (string, string) {
+	var request, join string
+	err := s.c.DB.QueryRowContext(ctx, `SELECT request_json,join_url FROM calendar_direct_links WHERE calendar_event_id=$1`, eventID).Scan(&request, &join)
+	if err == nil && join != "" {
+		return join, ""
+	}
+	if err == sql.ErrNoRows {
+		st, err := s.settings(ctx)
+		if err != nil || st["meeting_host_provider_user_id"] == "" {
+			return "", "Choose the video meeting host in Intake settings to add a meeting link."
+		}
+		raw, _ := json.Marshal(map[string]any{
+			"calendar_event_id": eventID, "topic": "Consult", "start": start.Format(time.RFC3339), "duration_minutes": dur, "host_provider_user_id": st["meeting_host_provider_user_id"],
+		})
+		_, err = s.c.DB.ExecContext(ctx, `INSERT INTO calendar_direct_links(calendar_event_id,request_json) VALUES ($1,$2) ON CONFLICT DO NOTHING`, eventID, string(raw))
+		if err == nil {
+			err = s.c.DB.QueryRowContext(ctx, `SELECT request_json,join_url FROM calendar_direct_links WHERE calendar_event_id=$1`, eventID).Scan(&request, &join)
+		}
+		if err != nil {
+			return "", "The video link could not be saved. Retry this booking."
+		}
+	} else if err != nil {
+		return "", "The video link could not be read. Retry this booking."
+	}
+	var body map[string]any
+	if err := json.Unmarshal([]byte(request), &body); err != nil {
+		return "", "The video link request could not be read. Retry this booking."
+	}
+	join, err = s.meetingLink(ctx, tok, body)
+	if err != nil || join == "" {
+		return "", "A meetings provider is linked, and the video link was not returned."
+	}
+	if _, err := s.c.DB.ExecContext(ctx, `UPDATE calendar_direct_links SET join_url=$2 WHERE calendar_event_id=$1`, eventID, join); err != nil {
+		return "", "The video link could not be saved. Retry this booking."
+	}
+	return join, ""
+}
+
+func (s *Server) insertBooking(ctx context.Context, leadID, callID, matterID, eventID, format string, start time.Time, dur int) error {
+	_, err := s.c.DB.ExecContext(ctx, `INSERT INTO bookings (id, lead_id, intake_call_id, matter_id, calendar_event_id, format, starts_at, duration_minutes, created_at)
+		VALUES ($1, NULLIF($2,''), NULLIF($3,''), NULLIF($4,''), $5, $6, $7, $8, $9) ON CONFLICT (calendar_event_id) DO NOTHING`,
+		newID(), leadID, callID, matterID, eventID, format, start.UTC(), dur, s.now())
+	return err
+}
+
+func (s *Server) paymentMethodsAPI(w http.ResponseWriter, r *http.Request, v viewer) {
+	proc, linked := s.processorLinked(r.Context())
+	methods := []string{"check", "cash", "waived", "pro_bono"}
+	if linked {
+		methods = append([]string{"card"}, methods...)
+	}
+	msg := ""
+	if !linked {
+		msg = "Card payments need a payment processor. Check, cash, waived and pro bono are available."
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"card": linked, "processor_module_id": proc, "methods": methods, "message": msg})
+}

@@ -1,0 +1,322 @@
+# Intake: staff phone intake, public intake flow, and questionnaires with uploads.
+id: intake
+name: Intake
+version: "1.0.0"
+author: Chariton Media
+homepage: https://github.com/CharitonMedia/togavsu-intake
+license: Same as Togavsu
+price: Free
+container:
+  image: ghcr.io/charitonmedia/togavsu-intake
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  port: 8080
+  events: /events
+permissions:
+  - scope: profile:read
+    reason: Check the client owns the questionnaire send.
+  - scope: contacts:read
+    reason: Match callers by email or phone and show contact details on intake.
+  - scope: contacts:write
+    reason: Create or reuse the caller contact and phone on phone and public intake.
+  - scope: matters:read
+    reason: Find same-practice-area matters for the duplicate guard and list intake on a matter.
+  - scope: matters:write
+    reason: Open the new matter and client party from phone and public intake.
+  - scope: conflicts:read
+    reason: Show advisory conflict-check hits on staff intake.
+  - scope: conflicts:write
+    reason: Run the conflict check on the caller and every other person named.
+  - scope: calendar:read
+    reason: Read availability and video-day markers for booking.
+  - scope: calendar:write
+    reason: Write the confirmed consult calendar event linked to the matter.
+  - scope: files:read
+    reason: Read questionnaire uploads on the matter.
+  - scope: files:write
+    reason: Store questionnaire uploads as core files on the matter, visible to the client.
+  - scope: notes:write
+    reason: Write call notes onto the matter.
+  - scope: events:read
+    reason: Hear matter.closed and file.trashed for intake cleanup.
+  - scope: events:write
+    reason: Write intake.call_taken, lead_recorded, questionnaire and flagged timeline events.
+  - scope: settings:read
+    reason: Read module settings and firm time zone for booking and limits.
+  - scope: users:directory
+    reason: Resolve calendar users for occupancy-only availability across matter walls.
+  - scope: firm:read
+    reason: Read the firm's time zone so consult slots stay on the firm's clock across daylight saving.
+  - scope: payments:read
+    required: false
+    reason: Confirm that the processor recorded an approved charge on the intake matter.
+  - scope: payments:write
+    required: false
+    reason: Authorize consult cards and record staff check and cash payments when approved.
+  - scope: module_secrets:write
+    reason: Seal masked questionnaire answers, including Social Security numbers, in the module secret store.
+  - scope: modules:read
+    required: false
+    reason: See whether a payment processor or the client portal is installed. The modules list does not mark processors, so this only helps when the core includes that field.
+  - scope: public_pages:serve
+    reason: Serve the public intake flow at /p/intake/ without sign-in.
+  - scope: views:intake.intake_summary:read
+    reason: Publish the intake_summary view for other modules.
+  - scope: contracts:provide
+    reason: Receive linked phone calls and start intake leads as the staff viewer.
+  - scope: contracts:call
+    required: false
+    reason: Use admin-linked payment and meetings providers.
+  - scope: client_access:write
+    required: false
+    reason: Make the client portal account after the matter exists.
+  - scope: notifications:write
+    required: false
+    reason: Notify admins of a payment outage on the public flow.
+provides:
+  - contract: intake.handoff.v1
+    operations:
+      - name: start_from_call
+        path: /contracts/intake.handoff.v1/start_from_call
+consumes:
+  - contract: processor.payment.v1
+  - contract: meetings.provider.v1
+public_pages:
+  - path: /start
+  - path: /triage
+  - path: /booking
+  - path: /payment
+  - path: /questionnaire
+  - path: /api/public/step
+  - path: /api/public/lead
+  - path: /api/public/book
+  - path: /api/public/pay
+  - path: /api/public/slots
+public_operations:
+  - createContact
+  - createContactPhone
+  - createContactEmail
+  - listContact
+  - createMatter
+  - createMatterParty
+  - listMatter
+  - getMatter
+  - createConflictRecord
+  - runConflictCheck
+  - getConflictCheck
+  - createCalendarEvent
+  - getCalendarEvent
+  - updateCalendarEvent
+  - listCalendarEvent
+  - previewAvailableDates
+  - createEvent
+  - createNote
+  - createFileUpload
+  - getFileUpload
+  - putFileChunk
+  - completeFileUpload
+  - publishFile
+  - grantClientAccess
+  - getFirmProfile
+widgets:
+  - id: new-intake-week
+    title: New intake this week
+    path: /widget/week
+    size:
+      w: 4
+      h: 2
+    sizes:
+      - w: 4
+        h: 2
+      - w: 6
+        h: 3
+    roles: [admin, attorney, staff]
+    target:
+      tab: home
+tabs:
+  - id: start
+    title: Intake lead
+    placement: home
+    path: /lead
+    params: [lead]
+  - id: home
+    title: Intake
+    placement: home
+    path: /home
+  - id: questionnaires
+    title: Questionnaires
+    placement: matter
+    path: /matter/questionnaires
+    params: [matter_id]
+  - id: forms
+    title: Intake forms
+    placement: home
+    path: /forms
+  - id: questionnaire
+    title: Intake questionnaire
+    placement: client
+    path: /client/questionnaire
+    params: [matter_id]
+matter_items:
+  - id: send-questionnaire
+    kind: action
+    title: Send questionnaire
+    path: /matter/send
+sidebar:
+  - id: intake
+    title: Intake
+    path: /home
+    section: intake
+    icon: inbox
+    order: 100
+quick_create:
+  - id: phone-intake
+    title: New intake call
+    path: /phone-intake
+help:
+  heading: Intake
+  pages:
+    - id: overview
+      title: Intake
+      keywords: [intake, phone, lead, questionnaire]
+      covers: [/modules/intake/tabs/home]
+      body: |
+        Take new matters by phone, on the public intake flow, or with a questionnaire.
+
+        **Where it is:** sidebar **Intake**, quick create **New intake call**, and on a matter the **Questionnaires** tab.
+
+        Every screen action is also a JSON endpoint under `/m/intake/api/`, described at `/m/intake/api/openapi.json`.
+    - id: phone
+      title: Phone intake
+      keywords: [phone, call, duplicate]
+      covers: [/modules/intake/quick_create/phone-intake]
+      body: |
+        Take a call on one form: caller, matter, appointment, payment and notes. The duplicate guard runs before any write.
+    - id: public
+      title: Public intake
+      keywords: [public, website, booking]
+      covers: [/modules/intake/tabs/home]
+      body: |
+        The public flow at `/p/intake/start` walks orientation, triage, booking, payment and questionnaire. Card amounts are set on the server.
+    - id: forms
+      title: Forms and questionnaires
+      keywords: [form, questionnaire, upload, SSN]
+      covers: [/modules/intake/tabs/forms]
+      body: |
+        Build tracks, screens and fields. The seed general firm intake questionnaire ships with the module. Masked SSN values stay sealed.
+    - id: agents
+      title: Agent endpoints
+      keywords: [api, agent, openapi]
+      covers: [/modules/intake/tabs/home]
+      body: |
+        Staff can mark an approved attempt or a card processing rejection resolved on the Leads list or with POST /m/intake/api/leads/{id}/resolve. This records the resolving staff member; it does not alter the payment or booking. A card processing rejection means no charge was sent; the lead can try a fresh card. Pending payments must be recovered with the same key.
+        Open a phone handoff on the Intake lead tab, or GET /m/intake/api/leads/{id}. Linked phone modules call intake.handoff.v1/start_from_call through the core broker.
+        Every action on an Intake screen is a JSON endpoint under `/m/intake/api/`, including `/api/phone-intake`. List them at `/m/intake/api/openapi.json`.
+        Retry a phone intake with its original caller and matter details and the same idempotency key. Booking choices may change before the keyed calendar write. When an approved intake belongs to another staff member, an admin can adopt it by submitting that retry to `/m/intake/api/phone-intake`; ownership changes are audited with the previous principal, admin principal and time. Adoption is available before the first record write and for completed replays. Partially written workflows must be retried by their original staff member until core supports cross-viewer replay. Do not pay again.
+events: [matter.closed, file.trashed]
+emits: [intake.call_taken, intake.lead_recorded, intake.questionnaire_sent, intake.questionnaire_submitted, intake.flagged]
+data:
+  views:
+    - name: intake_summary
+      record: matter
+      key: matter_id
+      columns:
+        - name: source
+        - name: form
+        - name: submitted_at
+settings:
+  - key: booking_attorney_user_id
+    label: Default booked attorney (active core user id; required for video without an explicit attorney)
+    type: string
+    default: ""
+  - key: payment_record_poll_seconds
+    type: int
+    default: "1"
+    label: Payment recording poll interval (seconds)
+  - key: situation_length
+    label: Situation text length
+    type: int
+    default: "500"
+  - key: existing_matter_window_days
+    label: Existing matter window (days)
+    type: int
+    default: "90"
+  - key: upload_types
+    label: Allowed upload extensions
+    type: string
+    default: "pdf,jpg,png"
+  - key: upload_size_mb
+    label: Upload size limit (MB)
+    type: int
+    default: "10"
+  - key: standard_first_business_day
+    label: Standard consults start on business day
+    type: int
+    default: "5"
+  - key: standard_window_days
+    label: Standard consult window (days)
+    type: int
+    default: "34"
+  - key: standard_duration_minutes
+    label: Standard consult length (minutes)
+    type: int
+    default: "30"
+  - key: emergency_window_days
+    label: Emergency consult window (days)
+    type: int
+    default: "4"
+  - key: emergency_duration_minutes
+    label: Emergency consult length (minutes)
+    type: int
+    default: "60"
+  - key: slot_grid_minutes
+    label: Booking grid (minutes)
+    type: int
+    default: "15"
+  - key: video_day_title
+    label: All-day calendar title that marks a video-only day
+    type: string
+    default: "Video only"
+  - key: consult_fees_json
+    label: Consult fees by practice area id (JSON cents)
+    type: string
+    default: "{}"
+  - key: payment_outage_hours
+    label: Payment outage watch (hours)
+    type: int
+    default: "24"
+  - key: payment_outage_alert_window_hours
+    label: Minimum hours between payment outage alerts
+    type: int
+    default: "24"
+  - key: public_flow_enabled
+    label: Public intake flow on
+    type: bool
+    default: "false"
+  - key: public_rate_per_minute
+    label: Public flow extra per-IP rate (module)
+    type: int
+    default: "30"
+  - key: meeting_host_provider_user_id
+    label: Consult video meeting host in the linked provider
+    type: string
+    default: ""
+  - key: workday_start_hour
+    label: Consult workday start hour
+    type: int
+    default: "9"
+  - key: workday_end_hour
+    label: Consult workday end hour
+    type: int
+    default: "17"
+  - key: step_token_lifetime_minutes
+    label: Public step token lifetime (minutes)
+    type: int
+    default: "30"
+  - key: terms_version
+    label: Public terms consent version
+    type: string
+    default: "1.0"
+notifications:
+  - kind: payment_outage
+    label: Public intake payment outage
+    default_channels: [in_app, email]
