@@ -635,7 +635,18 @@ func (s *Server) civilClock(ctx context.Context, tok, rfc string) (string, strin
 	if err != nil {
 		return "", "", unprocessable("the appointment time is not valid", nil)
 	}
-	local := at.In(s.location(ctx, tok))
+	// An RFC3339 appointment must be interpreted in the firm's actual zone.
+	// A failed lookup is retryable; UTC could select another slot and release
+	// the workflow's original hold as though its appointment were invalid.
+	zone, err := s.firmZone(ctx, tok)
+	if err != nil {
+		return "", "", err
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return "", "", err
+	}
+	local := at.In(loc)
 	return local.Format("2006-01-02"), local.Format("15:04"), nil
 }
 

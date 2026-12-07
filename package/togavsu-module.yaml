@@ -11,6 +11,7 @@ container:
   digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
   port: 8080
   events: /events
+network: []
 permissions:
   - scope: profile:read
     reason: Check the client owns the questionnaire send.

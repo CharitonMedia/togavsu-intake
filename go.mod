@@ -3,7 +3,7 @@ module github.com/CharitonMedia/togavsu-intake
 go 1.22
 
 require (
-	github.com/CharitonMedia/togavsu v1.0.1-0.20261203063732-c87457b6c727
+	github.com/CharitonMedia/togavsu v1.0.1-0.20261207165053-04a58e17b1de
 	github.com/jackc/pgx/v5 v5.7.2
 )
 
