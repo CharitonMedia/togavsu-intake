@@ -276,7 +276,7 @@ func (k *kit) whileRunning(fn func()) {
 
 func (k *kit) conflict(name string) {
 	k.t.Helper()
-	k.Admin.Must(http.StatusCreated, "POST", "/api/v1/conflict-records", map[string]any{
+	k.Attorney.Must(http.StatusCreated, "POST", "/api/v1/conflict-records", map[string]any{
 		"name": name, "relationship": "other", "scope": "client", "reason": conflictReason,
 	})
 }
