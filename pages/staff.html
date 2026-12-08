@@ -94,7 +94,7 @@
 {{define "widget"}}{{template "head" .}}<p>{{.Total}} new intake this week ({{.Leads}} leads, {{.Calls}} calls).</p><p><a href="{{link .Context "/home"}}">Open Intake</a></p>{{template "foot" .}}{{end}}
 
 {{define "lead"}}{{template "head" .}}
-<p>{{index .Lead "name"}}</p><p>Phone: {{index .Lead "phone"}}</p>
+<p>{{index .Lead "name"}}</p><label>Phone <input name="phone" value="{{index .Lead "phone"}}" readonly></label>
 {{if index .Lead "contact_name"}}<p>Contact: {{index .Lead "contact_name"}}</p>{{end}}
 {{if index .Lead "matter_name"}}<p>Matter: <a href="/matters/{{index .Lead "matter_id"}}" target="_top">{{index .Lead "matter_number"}} {{index .Lead "matter_name"}}</a></p>{{end}}
 <p>Source: {{index .Lead "source"}}; status: {{index .Lead "step"}}</p>
