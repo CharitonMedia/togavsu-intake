@@ -147,9 +147,18 @@ func TestFixPass8ApprovedSlotUnavailable(t *testing.T) {
 	at := mustTime(initial.Start)
 	k.Admin.Must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{"title": "Synthetic occupied approved slot", "kind": "block", "starts_at": initial.Start, "ends_at": at.Add(30 * time.Minute).Format(time.RFC3339)})
 	body["payment"].(map[string]any)["token"] = ""
+	const slotTitle = "Card approved but the consult time was taken; staff must book a new time"
 	refused := k.want(k.do(coretest.Staff, "POST", "/api/phone-intake", "", body), http.StatusConflict)
 	if k.code(refused) != "slot_unavailable" || strings.Contains(refused.Body, "Retry with the same key") || k.moduleCount(`SELECT count(*) FROM slot_holds WHERE owner=$1`, key) != 0 {
 		t.Fatalf("approved slot conflict was hidden or retained a hold: %s", refused.Body)
+	}
+	if k.Count(`SELECT count(*) FROM core.notifications WHERE title=$1`, slotTitle) == 0 {
+		t.Fatal("admins were not told that a paid intake lost its consult time")
+	}
+	notices := k.Count(`SELECT count(*) FROM core.notifications WHERE title=$1`, slotTitle)
+	again := k.want(k.do(coretest.Staff, "POST", "/api/phone-intake", "", body), http.StatusConflict)
+	if k.code(again) != "slot_unavailable" || k.Count(`SELECT count(*) FROM core.notifications WHERE title=$1`, slotTitle) != notices {
+		t.Fatal("a repeated slot refusal notified the admins again")
 	}
 	pick := k.slots(false)[0]
 	body["date"], body["time"] = pick.Date, pick.Time

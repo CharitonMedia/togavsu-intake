@@ -192,12 +192,14 @@ help:
       covers: [/modules/intake/quick_create/phone-intake]
       body: |
         Take a call on one form: caller, matter, appointment, payment and notes. The duplicate guard runs before any write.
+
+        **Card payments:** when Administrative > Payments selects built-in LawPay and its keys are set, the card is tokenized with the core's Hosted Fields and charged the core's consultation fee (standard or emergency) before any matter is written. Otherwise an admin-linked payment processor module takes the card. With neither, card is hidden and check, cash, waived and pro bono remain.
     - id: public
       title: Public intake
       keywords: [public, website, booking]
       covers: [/modules/intake/tabs/home]
       body: |
-        The public flow at `/p/intake/start` walks orientation, triage, booking, payment and questionnaire. Card amounts are set on the server.
+        The public flow at `/p/intake/start` walks orientation, triage, booking, payment and questionnaire. Card amounts are set on the server. The public flow takes a card only through a linked payment processor module for now; built-in LawPay cards are taken on phone intake.
     - id: forms
       title: Forms and questionnaires
       keywords: [form, questionnaire, upload, SSN]

@@ -32,7 +32,13 @@ func legacyCardDigest(in phoneRequest) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-func (s *Server) authorizeCard(ctx context.Context, tok, key, provider, digest, token string, amount int, legacyDigests ...string) (result modulekit.ProcessorPaymentResult, resultErr error) {
+// chargeTerms carries what a built-in LawPay charge sends besides the token.
+type chargeTerms struct {
+	FeeType   string
+	ContactID string
+}
+
+func (s *Server) authorizeCard(ctx context.Context, tok, key, provider, digest, token string, amount int, terms chargeTerms, legacyDigests ...string) (result modulekit.ProcessorPaymentResult, resultErr error) {
 	if amount <= zero {
 		return result, unprocessable("no consult fee is set for this practice area", nil)
 	}
@@ -128,7 +134,24 @@ func (s *Server) authorizeCard(ctx context.Context, tok, key, provider, digest, 
 		prior := result
 		priorStatus := prior.Status
 		result = modulekit.ProcessorPaymentResult{}
-		err = s.callHdr(ctx, http.MethodPost, path+"recover", tok, hdr, map[string]string{"intent_id": intent}, &result)
+		if provider == coreLawPay {
+			// The core keeps one stored answer per intent request. A confirmed
+			// result is final; an unknown one replays only with the same token.
+			switch {
+			case priorStatus == "approved" || currentDecline:
+				result, err = prior, nil
+			case token != "" && fingerprint == originalFingerprint:
+				result, err = s.lawPayCharge(ctx, tok, key, intent, token, amount)
+				var refusal *coreError
+				if errors.As(err, &refusal) && lawPayRefusal(refusal) {
+					err = &coreError{Status: http.StatusNotFound, Code: "not_found", Path: "lawpay"}
+				}
+			default:
+				err = &coreError{Status: http.StatusNotFound, Code: "not_found", Path: "lawpay"}
+			}
+		} else {
+			err = s.callHdr(ctx, http.MethodPost, path+"recover", tok, hdr, map[string]string{"intent_id": intent}, &result)
+		}
 		if isStatus(err, http.StatusNotFound) && currentDecline {
 			// Missing recovery cannot erase a confirmed terminal receipt.
 			result, err = prior, nil
@@ -199,9 +222,16 @@ func (s *Server) authorizeCard(ctx context.Context, tok, key, provider, digest, 
 		rejected = false
 		originalFingerprint = fingerprint
 		result = modulekit.ProcessorPaymentResult{}
-		err = s.callHdr(ctx, http.MethodPost, path+"authorize", tok, hdr, modulekit.ProcessorPaymentWrite{IntentID: intent, AmountCents: modulekit.Cents(amount), Destination: "operating", PaymentToken: token}, &result)
+		if provider == coreLawPay {
+			if err := s.bindLawPayCharge(ctx, key, intent, terms.FeeType, terms.ContactID); err != nil {
+				return result, err
+			}
+			result, err = s.lawPayCharge(ctx, tok, key, intent, token, amount)
+		} else {
+			err = s.callHdr(ctx, http.MethodPost, path+"authorize", tok, hdr, modulekit.ProcessorPaymentWrite{IntentID: intent, AmountCents: modulekit.Cents(amount), Destination: "operating", PaymentToken: token}, &result)
+		}
 		var refusal *coreError
-		if errors.As(err, &refusal) && terminalCardRefusal(refusal) {
+		if errors.As(err, &refusal) && (terminalCardRefusal(refusal) || provider == coreLawPay && lawPayRefusal(refusal)) {
 			// Only verified pre-provider refusals are terminal. Persist only
 			// their status/code, never their detail or a processor receipt.
 			if _, saveErr := s.c.DB.ExecContext(ctx, `INSERT INTO card_rejections(intent_id,workflow_key,token_sha256,http_status,code,attempted_at) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (intent_id) DO NOTHING`, intent, key, fingerprint, refusal.Status, refusal.Code, s.now()); saveErr != nil {

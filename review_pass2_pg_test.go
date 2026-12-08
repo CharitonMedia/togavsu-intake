@@ -134,7 +134,7 @@ func TestReviewPass2PendingIgnoresDeclinedToken(t *testing.T) {
 	}))
 	defer fake.Close()
 	s.c.Core = fake.URL
-	_, err = s.authorizeCard(ctx, "", key, "synthetic", "synthetic", token, hundred)
+	_, err = s.authorizeCard(ctx, "", key, "synthetic", "synthetic", token, hundred, chargeTerms{})
 	var pending *inputError
 	if !errors.As(err, &pending) || pending.Code != "payment_pending" || calls != one {
 		t.Fatalf("pending receipt replayed old decline: calls=%d err=%v", calls, err)

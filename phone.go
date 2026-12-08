@@ -188,7 +188,13 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 					if err := s.alertWorkflowConflict(context.WithoutCancel(ctx), in.IdempotencyKey); err != nil {
 						s.c.Log.Print("intake: workflow conflict notification failed; retry will try again")
 					}
-				} else if !isInputCode(resultErr, "slot_unavailable") {
+				} else if isInputCode(resultErr, "slot_unavailable") {
+					// The paid caller keeps the slot refusal so staff can pick a new
+					// time, and the admins hear once that a paid intake has no booking.
+					if err := s.alertApprovedSlotTaken(context.WithoutCancel(ctx), in.IdempotencyKey); err != nil {
+						s.c.Log.Print("intake: approved slot notification failed; retry will try again")
+					}
+				} else {
 					if err := s.alertCardContinuation(context.WithoutCancel(ctx), in.IdempotencyKey, "Card approved but staff intake is incomplete; admin review needed"); err != nil {
 						s.c.Log.Print("intake: approved continuation notification failed; outage watch will retry")
 					}
@@ -345,10 +351,24 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	} else if hadCard {
 		provider = originalProvider
 	} else if method == "card" {
-		provider, _ = s.processorLinked(ctx)
+		provider, _ = s.cardProcessor(ctx, v.Token)
 	}
 	if method == "card" && provider == "" {
 		return nil, unprocessable("card payments need a payment processor; check, cash, waived and pro bono are available", nil)
+	}
+	if method == "card" && provider == coreLawPay && !hadTerms && !hadCard {
+		// Built-in LawPay charges the core's own consult fee, as Unified did.
+		fee, err = s.lawPayFee(ctx, v.Token, lawPayFeeType(in.Emergency))
+		if err != nil {
+			return nil, err
+		}
+		in.AmountCents = fee
+		if legacyDigest, err = legacyCardDigest(in); err != nil {
+			return nil, err
+		}
+		if requestDigest, err = cardDigest(in); err != nil {
+			return nil, err
+		}
 	}
 
 	if method != "card" && method != "check" && method != "cash" && method != "waived" && method != "pro_bono" {
@@ -389,7 +409,7 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 		return nil, err
 	}
 	if method == "card" {
-		receipt, err := s.authorizeCard(ctx, v.Token, in.IdempotencyKey, provider, requestDigest, in.PaymentToken, in.AmountCents, legacyDigest)
+		receipt, err := s.authorizeCard(ctx, v.Token, in.IdempotencyKey, provider, requestDigest, in.PaymentToken, in.AmountCents, chargeTerms{FeeType: lawPayFeeType(in.Emergency), ContactID: in.ContactID}, legacyDigest)
 		if err != nil {
 			var failure *inputError
 			if errors.As(err, &failure) && failure.Code == "card_rejected" {
@@ -453,10 +473,14 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	if err := s.createParty(ctx, v.Token, in.IdempotencyKey+":party", matterID, contactID); err != nil {
 		return nil, err
 	}
-	var paymentID string
+	var paymentID, operatingPaymentID string
 	switch method {
 	case "card":
-		paymentID, err = s.recordApprovedCard(ctx, v.Token, in.IdempotencyKey, provider, contactID, matterID, in.AmountCents)
+		if provider == coreLawPay {
+			operatingPaymentID, err = s.recordLawPayCard(ctx, v.Token, in.IdempotencyKey, in.AmountCents)
+		} else {
+			paymentID, err = s.recordApprovedCard(ctx, v.Token, in.IdempotencyKey, provider, contactID, matterID, in.AmountCents)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -568,7 +592,7 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	if err != nil {
 		return nil, err
 	}
-	_, err = s.c.DB.ExecContext(ctx, `INSERT INTO intake_calls
+	err = s.insertCall(ctx, operatingPaymentID, `INSERT INTO intake_calls
 		(id, contact_id, matter_id, practice_area_id, referral_source, situation, emergency, payment_method, payment_id, calendar_event_id, call_notes, portal_status, force_matter, conflict_hits_json, idempotency_key, created_at, portal_email)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''),NULLIF($10,''),$11,$12,$13,$14,$15,$16,$17)`,
 		id, contactID, matterID, in.PracticeAreaID, in.Referral, in.Situation, in.Emergency, method, paymentID, eventID, in.Notes, portalStatus, in.Force, string(hitsJSON), in.IdempotencyKey, s.now(), in.Email)
@@ -580,7 +604,7 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	}
 	out = map[string]any{
 		"id": id, "contact_id": contactID, "matter_id": matterID, "payment_method": method,
-		"payment_id": paymentID, "calendar_event_id": eventID, "portal_status": portalStatus,
+		"payment_id": firstNonEmpty(paymentID, operatingPaymentID), "calendar_event_id": eventID, "portal_status": portalStatus,
 		"conflict_hits": json.RawMessage(hitsJSON), "idempotency_key": in.IdempotencyKey, "forced": in.Force,
 	}
 	if videoJoin != "" {
@@ -723,7 +747,7 @@ type storedCall struct {
 
 func (s *Server) callByID(ctx context.Context, id string) (storedCall, bool, error) {
 	var c storedCall
-	err := s.c.DB.QueryRowContext(ctx, `SELECT id, contact_id, matter_id, payment_method, payment_id, payment_decline_json, calendar_event_id, portal_status, force_matter, conflict_hits_json, idempotency_key, practice_area_id
+	err := s.c.DB.QueryRowContext(ctx, `SELECT id, contact_id, matter_id, payment_method, COALESCE(payment_id, (SELECT r.operating_payment_id FROM operating_receipts r WHERE r.intake_call_id=intake_calls.id)), payment_decline_json, calendar_event_id, portal_status, force_matter, conflict_hits_json, idempotency_key, practice_area_id
 		FROM intake_calls WHERE id = $1`, id).Scan(&c.ID, &c.ContactID, &c.MatterID, &c.Method, &c.PaymentID, &c.Decline, &c.EventID, &c.Portal, &c.Force, &c.Hits, &c.Key, &c.Practice)
 	if err == sql.ErrNoRows {
 		return storedCall{}, false, nil
@@ -736,7 +760,7 @@ func (s *Server) callByID(ctx context.Context, id string) (storedCall, bool, err
 
 func (s *Server) callByKey(ctx context.Context, key string) (storedCall, bool, error) {
 	var c storedCall
-	err := s.c.DB.QueryRowContext(ctx, `SELECT id, contact_id, matter_id, payment_method, payment_id, payment_decline_json, calendar_event_id, portal_status, force_matter, conflict_hits_json, idempotency_key, practice_area_id
+	err := s.c.DB.QueryRowContext(ctx, `SELECT id, contact_id, matter_id, payment_method, COALESCE(payment_id, (SELECT r.operating_payment_id FROM operating_receipts r WHERE r.intake_call_id=intake_calls.id)), payment_decline_json, calendar_event_id, portal_status, force_matter, conflict_hits_json, idempotency_key, practice_area_id
 		FROM intake_calls WHERE idempotency_key = $1`, key).Scan(&c.ID, &c.ContactID, &c.MatterID, &c.Method, &c.PaymentID, &c.Decline, &c.EventID, &c.Portal, &c.Force, &c.Hits, &c.Key, &c.Practice)
 	if err == sql.ErrNoRows {
 		return storedCall{}, false, nil
@@ -1028,7 +1052,7 @@ func (s *Server) insertBooking(ctx context.Context, leadID, callID, matterID, ev
 }
 
 func (s *Server) paymentMethodsAPI(w http.ResponseWriter, r *http.Request, v viewer) {
-	proc, linked := s.processorLinked(r.Context())
+	proc, linked := s.cardProcessor(r.Context(), v.Token)
 	methods := []string{"check", "cash", "waived", "pro_bono"}
 	if linked {
 		methods = append([]string{"card"}, methods...)
@@ -1037,5 +1061,13 @@ func (s *Server) paymentMethodsAPI(w http.ResponseWriter, r *http.Request, v vie
 	if !linked {
 		msg = "Card payments need a payment processor. Check, cash, waived and pro bono are available."
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"card": linked, "processor_module_id": proc, "methods": methods, "message": msg})
+	out := map[string]any{"card": linked, "processor_module_id": proc, "methods": methods, "message": msg}
+	if proc == coreLawPay {
+		// Built-in LawPay: the browser tokenizes the card with the core's Hosted
+		// Fields (GET /api/v1/payments/hosted-fields); the core sets the fee.
+		if cfg, err := s.hostedFields(r.Context(), v.Token); err == nil {
+			out["card_fees"] = cfg.Fees
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
