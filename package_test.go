@@ -32,7 +32,7 @@ func TestPackageFiles(t *testing.T) {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	want := "migrations/0001_forms.sql migrations/0002_sends_answers.sql migrations/0003_intake_flow.sql migrations/0004_views.sql migrations/0005_workflow_claims.sql migrations/0006_card_intents.sql migrations/0007_card_retries.sql migrations/0008_public_continuations.sql migrations/0009_card_rejections.sql migrations/0010_phone_handoffs.sql migrations/0011_calendar_requests.sql migrations/0012_calendar_video_ownership.sql migrations/0013_direct_video_links.sql migrations/0014_retry_requests.sql migrations/0015_retry_identity.sql migrations/0016_workflow_adoptions.sql migrations/0017_core_lawpay.sql pending.yaml togavsu-module.yaml"
+	want := "migrations/0001_forms.sql migrations/0002_sends_answers.sql migrations/0003_intake_flow.sql migrations/0004_views.sql migrations/0005_workflow_claims.sql migrations/0006_card_intents.sql migrations/0007_card_retries.sql migrations/0008_public_continuations.sql migrations/0009_card_rejections.sql migrations/0010_phone_handoffs.sql migrations/0011_calendar_requests.sql migrations/0012_calendar_video_ownership.sql migrations/0013_direct_video_links.sql migrations/0014_retry_requests.sql migrations/0015_retry_identity.sql migrations/0016_workflow_adoptions.sql migrations/0017_core_lawpay.sql migrations/0018_questionnaire_delivery.sql pending.yaml togavsu-module.yaml"
 	if got := strings.Join(names, " "); got != want {
 		t.Fatalf("package files:\n%s\nwant\n%s", got, want)
 	}
@@ -46,11 +46,11 @@ func TestManifestShape(t *testing.T) {
 			t.Errorf("manifest lacks %q", want)
 		}
 	}
-	if n := strings.Count(m, "  - scope: "); n != 27 {
-		t.Errorf("%d scopes, want 27", n)
+	if n := strings.Count(m, "  - scope: "); n != 29 {
+		t.Errorf("%d scopes, want 29", n)
 	}
-	if n := strings.Count(m, "required: false"); n != 6 {
-		t.Errorf("%d optional scopes, want 6", n)
+	if n := strings.Count(m, "required: false"); n != 8 {
+		t.Errorf("%d optional scopes, want 8", n)
 	}
 	for _, k := range []string{"situation_length", "consult_fees_json", "public_rate_per_minute", "terms_version", "video_day_title"} {
 		if !strings.Contains(m, "key: "+k) {

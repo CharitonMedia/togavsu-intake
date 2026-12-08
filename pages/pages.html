@@ -45,10 +45,7 @@
 <input type="hidden" name="_return" value="/home">
 <button type="submit">Mark resolved</button>
 </form>{{end}}</li>{{end}}</ul>
-<h2>Flags</h2>
-<ul>{{range .Flags}}<li>{{.message}} ({{.question_id}})</li>{{end}}</ul>
-<h2>Submitted</h2>
-<ul>{{range .Submitted}}<li>{{.id}}</li>{{end}}</ul>
+{{template "questionnaire_lists" .}}
 {{template "foot" .}}{{end}}
 
 {{define "phone"}}{{template "head" .}}
@@ -83,43 +80,6 @@
 
 {{define "widget"}}{{template "head" .}}
 <p>{{.Total}} new intake this week ({{.Leads}} leads, {{.Calls}} calls).</p>
-{{template "foot" .}}{{end}}
-
-{{define "matter_q"}}{{template "head" .}}
-{{if .Portal}}<p>{{.Portal}}</p>{{end}}
-<ul>{{range .Sends}}<li>{{.id}} {{.state}}</li>{{end}}</ul>
-{{template "foot" .}}{{end}}
-
-{{define "send"}}{{template "head" .}}
-{{if .Portal}}<p>{{.Portal}}</p>{{end}}
-<form method="post" action="{{prefix}}/api/sends">
-<input type="hidden" name="context" value="{{.Context}}">
-<input type="hidden" name="matter_id" value="{{.MatterID}}">
-<label>Contact <input name="contact_id"></label>
-<label>Form <input name="form_id"></label>
-<button type="submit">Send</button>
-</form>
-{{template "foot" .}}{{end}}
-
-{{define "forms"}}{{template "head" .}}
-<section class="seed">{{.Seed}}</section>
-<h2>Admin settings</h2><dl>{{range $key, $value := .Settings}}<dt>{{$key}}</dt><dd>{{$value}}</dd>{{end}}</dl>
-{{template "foot" .}}{{end}}
-
-{{define "form"}}{{template "head" .}}
-<p>Version {{.Version}}</p>
-<section>{{.Body}}</section>
-{{template "foot" .}}{{end}}
-
-{{define "preview"}}{{template "head" .}}
-<p>Audience {{.Audience}}</p>
-<section>{{.Body}}</section>
-{{template "foot" .}}{{end}}
-
-{{define "client_q"}}{{template "head" .}}
-<section>{{.Body}}</section>
-<script>{{.Offline}}</script>
-<script>{{.Repeat}}</script>
 {{template "foot" .}}{{end}}
 
 {{define "public_start"}}{{template "head" .}}

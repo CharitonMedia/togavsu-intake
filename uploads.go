@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"path"
 	"strings"
+
+	"github.com/CharitonMedia/togavsu/pkg/modulekit/forms"
 )
 
 // Uploads are checked by extension, MIME and magic bytes. A renamed executable is
@@ -57,6 +59,26 @@ func (s *Server) uploadAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 		return
 	}
 	sendID := r.PathValue("id")
+	question := firstNonEmpty(r.FormValue("question_id"), "papers")
+	def, _, err := s.sendForm(r.Context(), sendID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	field, ok := fileField(definitionFields(def), question)
+	if !ok || field.Type != forms.TypeFile {
+		s.fail(w, r, unprocessable("Choose a document question from this questionnaire.", nil))
+		return
+	}
+	answers, err := s.loadAnswers(r.Context(), sendID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if _, _, err := updateFileAnswer(definitionFields(def), answers, question, ""); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	matterID, err := s.sendMatter(r.Context(), sendID)
 	if err != nil {
 		s.fail(w, r, err)
@@ -76,10 +98,6 @@ func (s *Server) uploadAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 		s.fail(w, r, err)
 		return
 	}
-	question := r.FormValue("question_id")
-	if question == "" {
-		question = "papers"
-	}
 	id := newID()
 	_, err = s.c.DB.ExecContext(r.Context(), `INSERT INTO uploads (id, send_id, file_id, question_id, created_by, created_at) VALUES ($1,$2,$3,$4,$5,$6)`,
 		id, sendID, fileID, question, v.UserID, s.now())
@@ -87,7 +105,17 @@ func (s *Server) uploadAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 		s.fail(w, r, err)
 		return
 	}
-	if err := s.saveAnswerValue(r.Context(), sendID, question, fileID, v, false); err != nil {
+	answers, err = s.loadAnswers(r.Context(), sendID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	root, answer, err := updateFileAnswer(definitionFields(def), answers, question, fileID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if err := s.upsertAnswer(r.Context(), sendID, root, answer, v, true); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -99,8 +127,8 @@ func (s *Server) deleteUploadAPI(w http.ResponseWriter, r *http.Request, v viewe
 	if id == "" {
 		id = r.PathValue("id")
 	}
-	var createdBy, fileID, sendID string
-	err := s.c.DB.QueryRowContext(r.Context(), `SELECT created_by, file_id, send_id FROM uploads WHERE id = $1`, id).Scan(&createdBy, &fileID, &sendID)
+	var createdBy, fileID, sendID, question string
+	err := s.c.DB.QueryRowContext(r.Context(), `SELECT created_by, file_id, send_id,question_id FROM uploads WHERE id = $1`, id).Scan(&createdBy, &fileID, &sendID, &question)
 	if err == sql.ErrNoRows {
 		s.fail(w, r, notFound())
 		return
@@ -139,6 +167,27 @@ func (s *Server) deleteUploadAPI(w http.ResponseWriter, r *http.Request, v viewe
 	if trashed.ID != fileID || trashed.TrashedAt == "" {
 		s.fail(w, r, conflictErr("trash_incomplete", "The core did not confirm the file was trashed.", nil))
 		return
+	}
+	answers, err := s.loadAnswers(r.Context(), sendID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	def, _, err := s.sendForm(r.Context(), sendID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if fileAnswerValue(definitionFields(def), answers, question) == fileID {
+		root, answer, err := updateFileAnswer(definitionFields(def), answers, question, "")
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if err := s.upsertAnswer(r.Context(), sendID, root, answer, v, true); err != nil {
+			s.fail(w, r, err)
+			return
+		}
 	}
 	if _, err := s.c.DB.ExecContext(r.Context(), `DELETE FROM uploads WHERE id = $1`, id); err != nil {
 		s.fail(w, r, err)

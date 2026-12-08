@@ -24,7 +24,7 @@ func TestReviewFormRulesAndTriage(t *testing.T) {
 		t.Fatalf("triage did not merge shared screens: %s", page.Body)
 	}
 	k.want(k.do(coretest.Admin, "POST", "/api/forms/"+form, "", map[string]any{"definition": definition, "triage_maps": map[string][]string{"a_dispute": {"b"}}, "disqualifiers": []any{map[string]any{"field_id": "shared_answer", "op": "eq", "value": "review", "message": "Fresh rule for staff"}}}), http.StatusCreated)
-	send2 := k.str(k.want(k.do(coretest.Attorney, "POST", "/api/matters/"+k.Open+"/questionnaires", k.Open, map[string]any{"contact_id": k.ClientContact, "form_id": form, "track": "a_dispute"}), http.StatusCreated), "id")
+	send2 := k.str(k.want(k.do(coretest.Attorney, "POST", "/api/matters/"+k.Open+"/questionnaires", k.Open, map[string]any{"contact_id": k.ClientContact, "form_id": form, "track": "a_dispute", "send_again": true}), http.StatusCreated), "id")
 	k.want(k.saveAnswer(coretest.ClientRole, send2, k.Open, "shared_answer", "review"), http.StatusNoContent)
 	k.want(k.do(coretest.ClientRole, "POST", "/api/sends/"+send2+"/submit", k.Open, map[string]any{}), http.StatusOK)
 	staff := k.want(k.do(coretest.Staff, "GET", "/api/sends/"+send2, k.Open, nil), http.StatusOK)

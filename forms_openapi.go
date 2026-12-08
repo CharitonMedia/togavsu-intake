@@ -1,0 +1,108 @@
+package intake
+
+import "strings"
+
+// questionnaireSchemas supplies the contract for the screens owned by forms.
+func questionnaireSchemas(rt route, op map[string]any) {
+	if !strings.Contains(rt.Path, "forms") && !strings.Contains(rt.Path, "sends") && !strings.Contains(rt.Path, "questionnaires") && rt.Path != "/api/home" && !strings.Contains(rt.Path, "request-details") && !strings.Contains(rt.Path, "/uploads") {
+		return
+	}
+	obj := func(props map[string]any) map[string]any {
+		return map[string]any{"type": "object", "properties": props}
+	}
+	str := map[string]any{"type": "string"}
+	integer := map[string]any{"type": "integer"}
+	boolean := map[string]any{"type": "boolean"}
+	content := func(schema any) map[string]any {
+		return map[string]any{"application/json": map[string]any{"schema": schema}}
+	}
+	answer := obj(map[string]any{"value": map[string]any{}, "unknown": boolean})
+	answers := map[string]any{"type": "object", "additionalProperties": answer}
+	send := obj(map[string]any{"id": str, "matter_id": str, "contact_id": str, "form_name": str, "client_name": str, "matter_name": str, "matter_number": str, "sent_at": str, "state": map[string]any{"type": "string", "enum": []string{"sent", "submitted", "closed"}}, "version": integer, "form_version_id": str, "answers": answers, "history": map[string]any{"type": "array", "items": obj(map[string]any{"question_id": str, "old": str, "new": str, "editor_user_id": str, "editor_name": str, "editor_role": str, "created_at": str})}, "flags": map[string]any{"type": "array", "items": obj(map[string]any{"question_id": str, "message": str})}, "screens": map[string]any{"type": "array", "items": obj(map[string]any{"title": str, "answered": integer, "total": integer})}, "progress": obj(map[string]any{"answered": integer, "total": integer}), "editable": boolean, "submitted_at": str})
+	response := any(send)
+	if rt.Path == "/api/home" {
+		item := obj(map[string]any{"id": str, "send_id": str, "question_id": str, "message": str, "client_name": str, "matter_name": str, "matter_number": str, "matter_id": str, "form_name": str, "date": str})
+		response = obj(map[string]any{"leads": map[string]any{"type": "array", "items": obj(map[string]any{})}, "submitted": map[string]any{"type": "array", "items": item}, "flags": map[string]any{"type": "array", "items": item}})
+	}
+	if rt.Method == "GET" && strings.Contains(rt.Path, "/answers/{question_id}") {
+		response = obj(map[string]any{"value": map[string]any{}, "unknown": boolean, "sealed": boolean})
+	}
+	if rt.Method == "DELETE" {
+		response = obj(map[string]any{"deleted": boolean})
+	}
+	if rt.Method == "GET" && strings.HasSuffix(rt.Path, "/preview") {
+		params, _ := op["parameters"].([]map[string]any)
+		op["parameters"] = append(params, map[string]any{"name": "audience", "in": "query", "schema": map[string]any{"type": "string", "enum": []string{"staff", "client", "public"}, "default": "staff"}})
+	}
+	if strings.Contains(rt.Path, "/forms") {
+		response = obj(map[string]any{"id": str, "title": str, "slug": str, "version": integer, "version_id": str, "definition": formDefinitionSchema(), "archived": boolean, "created_at": str, "updated_at": str, "previous_version_id": str, "triage_maps": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "array", "items": str}}, "disqualifiers": map[string]any{"type": "array", "items": obj(map[string]any{"field_id": str, "op": str, "value": map[string]any{}, "message": str})}})
+	}
+	if rt.Method == "GET" && (rt.Path == "/api/forms" || strings.Contains(rt.Path, "/questionnaires")) {
+		response = obj(map[string]any{"data": map[string]any{"type": "array", "items": response}, "portal": str})
+	}
+	if strings.HasSuffix(rt.Path, "/preview") {
+		response = obj(map[string]any{"audience": str, "version": integer, "html": str})
+	}
+	if rt.Method == "POST" {
+		request := obj(map[string]any{})
+		switch {
+		case strings.Contains(rt.Path, "/forms") && !strings.HasSuffix(rt.Path, "/copy") && !strings.HasSuffix(rt.Path, "/archive"):
+			request = obj(map[string]any{"title": str, "definition": formDefinitionSchema(), "triage_maps": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "array", "items": str}}, "disqualifiers": map[string]any{"type": "array", "items": obj(map[string]any{"field_id": str, "op": str, "value": map[string]any{}, "message": str})}, "draft": str, "editor_action": str})
+		case rt.Path == "/api/sends" || strings.HasSuffix(rt.Path, "/questionnaires"):
+			request = obj(map[string]any{"matter_id": str, "contact_id": str, "form_id": str, "track": str, "idempotency_key": str, "send_again": boolean})
+			request["required"] = []string{"contact_id"}
+			if rt.Path == "/api/sends" {
+				request["required"] = []string{"matter_id", "contact_id"}
+			}
+			response = obj(map[string]any{"id": str, "version": integer, "form_version_id": str, "message": str, "portal": str, "portal_link": str, "replayed": boolean})
+			// Path parameters are added by routes.go; retain the header in that list there.
+			params, _ := op["parameters"].([]map[string]any)
+			op["parameters"] = append(params, map[string]any{"name": "Idempotency-Key", "in": "header", "required": false, "description": "Use this header or the idempotency_key body field. Reusing the key with the same details returns the original send.", "schema": str})
+		case strings.Contains(rt.Path, "/uploads"):
+			request = obj(map[string]any{"question_id": str, "file": map[string]any{"type": "string", "format": "binary"}})
+			request["required"] = []string{"file", "question_id"}
+			response = obj(map[string]any{"id": str, "file_id": str, "question_id": str})
+		case strings.Contains(rt.Path, "/answers/{question_id}"):
+			request = answer
+		case strings.Contains(rt.Path, "request-details"):
+			request = obj(map[string]any{"message": str, "idempotency_key": str})
+			response = obj(map[string]any{"requested": boolean, "portal": str, "message": str})
+		default:
+			request = obj(map[string]any{"answers": answers})
+		}
+		c := content(request)
+		c["application/x-www-form-urlencoded"] = map[string]any{"schema": request}
+		if strings.Contains(rt.Path, "/uploads") {
+			c = map[string]any{"multipart/form-data": map[string]any{"schema": request}}
+		}
+		op["requestBody"] = map[string]any{"required": true, "content": c}
+	}
+	responses := map[string]any{}
+	for _, code := range []string{"200", "201"} {
+		responses[code] = map[string]any{"description": "Success", "content": content(response)}
+	}
+	if strings.HasSuffix(rt.Path, "/autosave") || strings.HasSuffix(rt.Path, "/answers") {
+		responses["204"] = map[string]any{"description": "Answers saved"}
+	}
+	for _, code := range []string{"401", "403", "404", "409", "413", "422", "502"} {
+		responses[code] = map[string]any{"description": "Request could not be completed", "content": content(obj(map[string]any{"code": str, "message": str, "issues": map[string]any{"type": "array", "items": obj(map[string]any{"field": str, "code": str, "message": str})}}))}
+	}
+	op["responses"] = responses
+}
+
+func formDefinitionSchema() map[string]any {
+	str := map[string]any{"type": "string"}
+	// Recursive definitions use local $defs, so the same schema describes nested
+	// repeating questions and all/any conditions without a depth limit.
+	ref := func(name string) map[string]any { return map[string]any{"$ref": "#/$defs/" + name} }
+	array := func(items any) map[string]any { return map[string]any{"type": "array", "items": items} }
+	object := func(p map[string]any) map[string]any { return map[string]any{"type": "object", "properties": p} }
+	condition := object(map[string]any{"field": str, "op": str, "value": map[string]any{}, "all": array(ref("condition")), "any": array(ref("condition"))})
+	field := object(map[string]any{"id": str, "type": map[string]any{"type": "string", "enum": []string{"text", "email", "tel", "textarea", "number", "date", "select", "multi-select", "boolean", "radio", "address", "masked", "read-only", "hidden", "file", "repeating"}}, "label": str, "help": str, "placeholder": str, "required": map[string]any{"type": "boolean"}, "allow_unknown": map[string]any{"type": "boolean"}, "when": ref("condition"), "options": array(object(map[string]any{"value": str, "label": str})), "fields": array(ref("field")), "audiences": array(str), "min": map[string]any{"type": "number"}, "max": map[string]any{"type": "number"}, "min_date": str, "max_date": str, "pattern": str, "secret_key": str, "value": str})
+	sc := object(map[string]any{"id": str, "title": str, "when": ref("condition"), "fields": array(ref("field"))})
+	track := object(map[string]any{"id": str, "title": str, "when": ref("condition"), "screens": array(sc)})
+	def := object(map[string]any{"id": str, "title": str, "tracks": array(track)})
+	def["$id"] = "urn:togavsu:intake:form-definition"
+	def["$defs"] = map[string]any{"field": field, "condition": condition}
+	return def
+}

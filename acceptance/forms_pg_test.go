@@ -31,8 +31,8 @@ func TestMODITK09Questionnaire(t *testing.T) {
 	}
 	staffQ := k.want(k.do(coretest.Staff, "GET", "/matter/questionnaires?matter_id="+k.Open, k.Open, nil), http.StatusOK).Body
 	staffAPI := k.want(k.do(coretest.Staff, "GET", "/api/matters/"+k.Open+"/questionnaires", k.Open, nil), http.StatusOK).Body
-	if !strings.Contains(staffQ+staffAPI, "Client portal not installed") {
-		t.Fatal("staff are not told the client portal is absent")
+	if strings.Contains(staffQ+staffAPI, "Client portal not installed") {
+		t.Fatal("a denied modules-list read must not claim the client portal is absent")
 	}
 
 	send := k.sendForm("", k.Open, k.ClientContact)
