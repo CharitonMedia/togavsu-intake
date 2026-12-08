@@ -188,7 +188,13 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 					if err := s.alertWorkflowConflict(context.WithoutCancel(ctx), in.IdempotencyKey); err != nil {
 						s.c.Log.Print("intake: workflow conflict notification failed; retry will try again")
 					}
-				} else if !isInputCode(resultErr, "slot_unavailable") {
+				} else if isInputCode(resultErr, "slot_unavailable") {
+					// The paid caller keeps the slot refusal so staff can pick a new
+					// time, and the admins hear once that a paid intake has no booking.
+					if err := s.alertApprovedSlotTaken(context.WithoutCancel(ctx), in.IdempotencyKey); err != nil {
+						s.c.Log.Print("intake: approved slot notification failed; retry will try again")
+					}
+				} else {
 					if err := s.alertCardContinuation(context.WithoutCancel(ctx), in.IdempotencyKey, "Card approved but staff intake is incomplete; admin review needed"); err != nil {
 						s.c.Log.Print("intake: approved continuation notification failed; outage watch will retry")
 					}

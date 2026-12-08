@@ -35,6 +35,28 @@ func (s *Server) alertWorkflowConflict(ctx context.Context, key string) error {
 	return nil
 }
 
+// A paid staff intake whose booked time was taken before a retry needs a new
+// time. One durable claim per approved intent; failed delivery stays retryable.
+func (s *Server) alertApprovedSlotTaken(ctx context.Context, key string) error {
+	var id string
+	err := s.c.DB.QueryRowContext(ctx, `INSERT INTO outage_alerts(id,claimed_at)
+ SELECT 'continuation:slot:' || intent_id,$2 FROM card_intents
+ WHERE workflow_key=$1 AND NULLIF(result_json,'')::jsonb->>'status'='approved'
+ AND NOT EXISTS(SELECT 1 FROM intake_calls c WHERE c.idempotency_key=$1 AND c.matter_id IS NOT NULL)
+ ON CONFLICT DO NOTHING RETURNING id`, key, s.now()).Scan(&id)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := s.notifyAdmins(withoutPublicStep(ctx), "Card approved but the consult time was taken; staff must book a new time", "/modules/intake/tabs/home"); err != nil {
+		_, cleanupErr := s.c.DB.ExecContext(context.WithoutCancel(ctx), `DELETE FROM outage_alerts WHERE id=$1`, id)
+		return errors.Join(err, cleanupErr)
+	}
+	return nil
+}
+
 // One claim per lead, shared by immediate notices and periodic reminders. The
 // outage watcher uses separate claims. Resolution and completion are rechecked
 // under the same lock before any reminder is claimed.
