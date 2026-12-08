@@ -48,6 +48,9 @@ func callNote(in phoneRequest) string {
 	if in.Referral != "" {
 		parts = append(parts, "Referral source: "+in.Referral)
 	}
+	if in.Method == "waived" || in.Method == "pro_bono" {
+		parts = append(parts, "Consult fee: "+paymentLabel(in.Method))
+	}
 	return strings.Join(parts, "\n\n")
 }
 func (s *Server) createStaffMatter(ctx context.Context, tok, key, name, opened string, in phoneRequest) (coreMatter, error) {
@@ -58,8 +61,8 @@ func (s *Server) createStaffMatter(ctx context.Context, tok, key, name, opened s
 	if in.Method == "pro_bono" {
 		body["billing_type"] = "pro_bono"
 	}
-	// A returning client's consultation waiver is recorded in the call note and
-	// single timeline entry. It does not waive all future fees on their matter.
+	// A returning client's consultation waiver is recorded in the call note.
+	// It does not waive all future fees on their matter.
 	var matter coreMatter
 	err := s.callIdem(ctx, http.MethodPost, "/api/v1/matters", tok, key, body, &matter)
 	return matter, err

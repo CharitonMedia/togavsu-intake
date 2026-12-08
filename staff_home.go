@@ -163,6 +163,10 @@ func (s *Server) homeAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 		s.fail(w, r, err)
 		return
 	}
+	if err := s.homeStorage(r.Context()); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	leads, next, err := s.intakeList(r.Context(), v, r.URL.Query().Get("cursor"))
 	if err != nil {
 		s.fail(w, r, err)
@@ -244,4 +248,11 @@ func (s *Server) staffHomeExtras(ctx context.Context, v viewer) ([]map[string]an
 		flags = append(flags, map[string]any{"send_id": send, "question_id": q, "message": message, "matter_name": m.Name, "matter_number": m.Number, "url": link(matter)})
 	}
 	return submitted, flags, rows.Err()
+}
+
+// Report broken local home storage before core directory lookups. A core
+// visibility refusal must not turn a storage failure into a missing-record page.
+func (s *Server) homeStorage(ctx context.Context) error {
+	var lead, send, edit sql.NullString
+	return s.c.DB.QueryRowContext(ctx, `SELECT (SELECT id FROM leads LIMIT 1),(SELECT id FROM form_sends LIMIT 1),(SELECT id FROM answer_edits LIMIT 1)`).Scan(&lead, &send, &edit)
 }

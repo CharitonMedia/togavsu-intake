@@ -189,6 +189,9 @@ func TestStaffRenderedPhoneForm(t *testing.T) {
 					t.Fatalf("missing note %q: %s", want, notes)
 				}
 			}
+			if method == "waived" && !strings.Contains(notes, "Consult fee: Waived") {
+				t.Fatal("consultation waiver missing from matter note")
+			}
 			if k.Count(`SELECT count(*) FROM core.events WHERE action='intake.call_taken' AND matter_id=$1`, matter) != 1 {
 				t.Fatal("call wrote duplicate timeline events")
 			}

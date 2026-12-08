@@ -598,9 +598,9 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 			return nil, err
 		}
 	}
-	summary := "Intake call. Consult fee: " + paymentLabel(method)
+	summary := "Intake call"
 	if in.Force {
-		summary = "Forced a new matter despite an existing one in the same practice area. Consult fee: " + paymentLabel(method)
+		summary = "Forced a new matter despite an existing one in the same practice area"
 	}
 	if err := s.writeEvent(ctx, v.Token, in.IdempotencyKey+":timeline", "intake.call_taken", matterID, summary); err != nil {
 		return nil, err

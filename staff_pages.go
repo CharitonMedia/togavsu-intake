@@ -15,6 +15,10 @@ func (s *Server) homePage(w http.ResponseWriter, r *http.Request, v viewer) {
 		s.fail(w, r, err)
 		return
 	}
+	if err := s.homeStorage(r.Context()); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	leads, next, err := s.intakeList(r.Context(), v, r.URL.Query().Get("cursor"))
 	if err != nil {
 		s.fail(w, r, err)
