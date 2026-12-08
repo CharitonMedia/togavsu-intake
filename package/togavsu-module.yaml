@@ -212,7 +212,7 @@ help:
       covers: [/modules/intake/tabs/forms]
       body: |
         Admins create, copy and archive forms, and edit tracks, screens, fields, conditions, triage maps and flag rules. Staff and attorneys can read forms and preview them as staff, client or public. Save new version keeps older sends on their original questions. Masked SSN values stay sealed.
-        On a matter, choose Send another, pick a form and a client by name, and send it. A second send needs the Send again confirmation. The result says whether portal access was checked and whether a questionnaire email was sent. An admin can approve optional client_access:read and mail:send permissions in Intake settings.
+        On a matter, choose Send another, pick a form and a client by name, and send it. A second send needs the Send again confirmation. The result says whether portal access was checked and whether a questionnaire email was sent. An admin can approve optional client_access:read, client_access:write and mail:send permissions in Intake settings. When a recipient has no portal account, Intake makes access if permitted and an email address is available.
         Clients open Intake questionnaire in the portal. They can choose a matter when needed, save answers offline, submit once, and return to edit. Staff read answers and edit history on the matter's Questionnaires tab. Submitted and Flagged on Intake home link to those answers.
     - id: agents
       title: Agent endpoints

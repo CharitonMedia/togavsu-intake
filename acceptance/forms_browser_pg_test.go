@@ -488,3 +488,30 @@ func TestFormsBrowserDocumentUpload(t *testing.T) {
 		t.Fatal("deleting the document kept its answer")
 	}
 }
+
+func TestFormsBrowserMakesPortalAccess(t *testing.T) {
+	k := installed(t)
+	k.firm()
+	contact := k.person("Avery", "Sample", k.email("questionnaire"), k.phone())
+	k.Admin.Must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": k.Open, "contact_id": contact, "role": "client"})
+	if k.Admin.Do("GET", "/api/v1/client-access?contact_id="+contact, nil).Code != http.StatusNotFound {
+		t.Fatal("fixture already has portal access")
+	}
+	page := browserGet(t, k, coretest.Staff, "/matter/send?matter_id="+k.Open, k.Open)
+	f := browserFormAt(t, page, "/api/sends")
+	browserField(t, &f, "contact_id", contact)
+	page = browserPost(t, k, k.Staff, f, http.StatusOK)
+	if !strings.Contains(page, "Portal access was made") || !strings.Contains(page, "An email with the portal link was sent") {
+		t.Fatalf("portal send result: %s", page)
+	}
+	access := k.Admin.Must(http.StatusOK, "GET", "/api/v1/client-access?contact_id="+contact, nil)
+	if access.JSON["active"] != true {
+		t.Fatal("questionnaire recipient cannot sign in")
+	}
+	user := access.JSON["user_id"].(string)
+	before := len(k.Mail.Messages())
+	browserPost(t, k, k.Staff, f, http.StatusOK)
+	if k.Admin.Must(http.StatusOK, "GET", "/api/v1/client-access?contact_id="+contact, nil).JSON["user_id"] != user || len(k.Mail.Messages()) != before {
+		t.Fatal("send replay repeated the portal grant or email")
+	}
+}

@@ -211,13 +211,42 @@ func (s *Server) deliverQuestionnaire(ctx context.Context, v viewer, id, matter,
 	}
 	err := s.call(ctx, http.MethodGet, "/api/v1/client-access?contact_id="+url.QueryEscape(contact), v.Token, nil, &access)
 	message = "The questionnaire is ready in the client portal."
-	if err != nil {
-		if isStatus(err, http.StatusNotFound) {
-			message = "The questionnaire was saved, but this client has no portal access. Give the client portal access before asking them to complete it."
-		} else {
-			message = "The questionnaire was saved. Intake could not check this client's portal access. Ask an admin to check their access."
+	if isStatus(err, http.StatusNotFound) {
+		emails, readErr := listAll[struct {
+			Email       string  `json:"email"`
+			Primary     bool    `json:"primary"`
+			EffectiveTo *string `json:"effective_to"`
+		}](ctx, s, "/api/v1/contact-emails", url.Values{"contact_id": {contact}}, v.Token)
+		email := ""
+		if readErr == nil {
+			for _, row := range emails {
+				if row.EffectiveTo != nil && *row.EffectiveTo != "" {
+					continue
+				}
+				if email == "" || row.Primary {
+					email = row.Email
+				}
+				if row.Primary && email != "" {
+					break
+				}
+			}
 		}
+		switch {
+		case readErr != nil || email == "":
+			message = "The questionnaire was saved, but this client has no portal access. Add an email address to their contact and give them portal access."
+		default:
+			if grantErr := s.grantPortal(ctx, v.Token, id+":questionnaire-portal", contact, email); grantErr != nil {
+				message = "The questionnaire was saved, but Intake could not make this client's portal access. Ask an admin to grant access or approve Intake's client access permission."
+			} else {
+				err = nil
+				access.Active = true
+				message = "Portal access was made. The questionnaire is ready in the client portal."
+			}
+		}
+	} else if err != nil {
+		message = "The questionnaire was saved. Intake could not check this client's portal access. Ask an admin to check their access."
 	}
+
 	if err == nil && !access.Active {
 		message = "The questionnaire was saved, but this client's portal account is inactive. Ask an admin to restore their access."
 	}
