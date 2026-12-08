@@ -277,8 +277,16 @@ func TestReviewFeeChoices(t *testing.T) {
 			if k.payments() != before {
 				t.Fatal("waiver created a payment")
 			}
-			if k.Count(`SELECT count(*) FROM core.events WHERE matter_id=$1 AND summary LIKE $2`, matter, "%"+method+"%") != 1 {
-				t.Fatal("fee choice missing from timeline")
+			label := "Waived (returning client)"
+			if method == "pro_bono" {
+				label = "Pro bono"
+			}
+			// Fee choices now share the single intake event (F11).
+			if k.Count(`SELECT count(*) FROM core.events WHERE matter_id=$1 AND action='intake.call_taken' AND summary=$2`, matter, "Intake call. Consult fee: "+label) != 1 {
+				t.Fatal("fee choice missing from the intake event")
+			}
+			if k.Count(`SELECT count(*) FROM core.events WHERE matter_id=$1 AND action='intake.call_taken'`, matter) != 1 {
+				t.Fatal("fee choice created a second intake event")
 			}
 		} else if k.Count(`SELECT count(*) FROM core.payments WHERE matter_id=$1 AND method=$2 AND status='completed'`, matter, method) != 1 {
 			t.Fatal("staff payment method missing")

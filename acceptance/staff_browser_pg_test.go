@@ -353,6 +353,21 @@ func TestStaffRenderedCardDecline(t *testing.T) {
 	if k.moduleCount(`SELECT count(*) FROM intake_calls WHERE payment_decline_json<>''`) != 1 {
 		t.Fatal("decline record missing")
 	}
+	detail := k.want(k.do(coretest.Staff, "GET", "/api/phone-intake/"+k.staffCallID(f), "", nil), http.StatusOK)
+	doc := k.moduleDoc()
+	operation := doc["paths"].(map[string]any)["/api/phone-intake/{id}"].(map[string]any)["get"].(map[string]any)
+	schema := operation["responses"].(map[string]any)["200"].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
+	states := schema["properties"].(map[string]any)["portal_status"].(map[string]any)["enum"].([]any)
+	admitted := false
+	for _, state := range states {
+		if state == detail.JSON["portal_status"] {
+			admitted = true
+		}
+	}
+	if !admitted {
+		t.Fatalf("declined call's portal status is rejected by the served schema: %s", detail.Body)
+	}
+
 }
 
 type staffCoreReads struct{ details atomic.Int64 }

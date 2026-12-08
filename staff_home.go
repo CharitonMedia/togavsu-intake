@@ -89,7 +89,7 @@ func (s *Server) intakeList(ctx context.Context, v viewer, cursor string) ([]map
 	for id := range contacts {
 		contactIDs = append(contactIDs, id)
 	}
-	rows, err := s.c.DB.QueryContext(ctx, `SELECT kind,id,contact_id,matter_id,practice_area_id,source,status,fee_status,payload,at,
+	rows, err := s.c.DB.QueryContext(ctx, `SELECT kind,id,contact_id,matter_id,practice_area_id,source,status,fee_status,payload,at,hits,
  (SELECT count(*) FROM card_declines d WHERE kind='lead' AND d.workflow_key='public:'||items.id),
  (SELECT count(*) FROM card_rejections r WHERE kind='lead' AND r.workflow_key='public:'||items.id),
  EXISTS(SELECT 1 FROM card_intents i JOIN card_rejections r USING(intent_id) WHERE kind='lead' AND i.workflow_key='public:'||items.id)
@@ -98,9 +98,9 @@ func (s *Server) intakeList(ctx context.Context, v viewer, cursor string) ([]map
  AND NOT paid AND status NOT IN ('paid','booked') AND NOT EXISTS(SELECT 1 FROM bookings b WHERE b.lead_id=items.id)
  AND NOT EXISTS(SELECT 1 FROM approval_resolutions r WHERE r.lead_id=items.id)
  FROM (
- SELECT 'lead' AS kind,id,contact_id,matter_id,practice_area_id,source,step_reached AS status,fee_status,payload_json AS payload,created_at AS at,paid FROM leads
+ SELECT 'lead' AS kind,id,contact_id,matter_id,practice_area_id,source,step_reached AS status,fee_status,payload_json AS payload,created_at AS at,conflict_hits_json AS hits,paid FROM leads
  UNION ALL
- SELECT 'call',id,contact_id,matter_id,practice_area_id,'Phone call' || CASE WHEN referral_source<>'' THEN ': '||referral_source ELSE '' END,CASE WHEN payment_decline_json<>'' THEN 'Card declined' WHEN calendar_event_id IS NOT NULL THEN 'Appointment booked' ELSE 'Call saved' END,payment_method,'{}',created_at,false FROM intake_calls
+ SELECT 'call',id,contact_id,matter_id,practice_area_id,'Phone call' || CASE WHEN referral_source<>'' THEN ': '||referral_source ELSE '' END,CASE WHEN payment_decline_json<>'' THEN 'Card declined' WHEN calendar_event_id IS NOT NULL THEN 'Appointment booked' ELSE 'Call saved' END,payment_method,'{}',created_at,conflict_hits_json,false FROM intake_calls
  ) items WHERE ($1::timestamptz IS NULL OR (at,kind,id)<($1,$2,$3)) AND (matter_id IS NULL OR matter_id=ANY($5::text[])) AND (contact_id IS NULL OR contact_id=ANY($6::text[])) ORDER BY at DESC,kind DESC,id DESC LIMIT $4`, nullableTime(after.At), after.Kind, after.ID, size+one, matterIDs, contactIDs)
 	if err != nil {
 		return nil, "", err
@@ -112,12 +112,12 @@ func (s *Server) intakeList(ctx context.Context, v viewer, cursor string) ([]map
 	count := zero
 	loc := s.location(ctx, v.Token)
 	for rows.Next() {
-		var kind, id, source, status, feeStatus, payload string
+		var kind, id, source, status, feeStatus, payload, hits string
 		var contact, matter, area sql.NullString
 		var at time.Time
 		var declines, rejections int
 		var rejected, pending bool
-		if err := rows.Scan(&kind, &id, &contact, &matter, &area, &source, &status, &feeStatus, &payload, &at, &declines, &rejections, &rejected, &pending); err != nil {
+		if err := rows.Scan(&kind, &id, &contact, &matter, &area, &source, &status, &feeStatus, &payload, &at, &hits, &declines, &rejections, &rejected, &pending); err != nil {
 			return nil, "", err
 		}
 		if count == size {
@@ -147,7 +147,7 @@ func (s *Server) intakeList(ctx context.Context, v viewer, cursor string) ([]map
 		if kind == "call" {
 			path = "/phone-intake/" + id + "?" + url.Values{"context": {v.Token}}.Encode()
 		}
-		out = append(out, map[string]any{"id": id, "kind": kind, "name": name, "practice_area": areas[area.String], "source": source, "date": at.In(loc).Format("Jan 2, 2006 3:04 PM MST"), "created_at": at, "status": status, "step": status, "fee_status": feeStatus, "url": Prefix + path, "declined_attempts": declines, "rejected_attempts": rejections, "card_rejection_unresolved": rejected, "approval_pending": pending})
+		out = append(out, map[string]any{"id": id, "kind": kind, "name": name, "practice_area": areas[area.String], "source": source, "date": at.In(loc).Format("Jan 2, 2006 3:04 PM MST"), "created_at": at, "status": status, "step": status, "fee_status": feeStatus, "conflict_hits": json.RawMessage(hits), "url": Prefix + path, "declined_attempts": declines, "rejected_attempts": rejections, "card_rejection_unresolved": rejected, "approval_pending": pending})
 	}
 	return out, next, rows.Err()
 }
