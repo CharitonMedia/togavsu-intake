@@ -1,0 +1,79 @@
+package intake
+
+import "strings"
+
+type staffSchema = map[string]any
+
+func staffObject(properties staffSchema, required ...string) staffSchema {
+	s := staffSchema{"type": "object", "properties": properties}
+	if len(required) > 0 {
+		s["required"] = required
+	}
+	return s
+}
+func staffArray(item staffSchema) staffSchema { return staffSchema{"type": "array", "items": item} }
+func staffString() staffSchema                { return staffSchema{"type": "string"} }
+func staffBool() staffSchema                  { return staffSchema{"type": "boolean"} }
+func staffInt() staffSchema                   { return staffSchema{"type": "integer"} }
+func staffResponse(description string, schema staffSchema) staffSchema {
+	return staffSchema{"description": description, "content": staffSchema{"application/json": staffSchema{"schema": schema}}}
+}
+func staffParameter(name, where, description string, schema staffSchema) staffSchema {
+	return staffSchema{"name": name, "in": where, "description": description, "schema": schema}
+}
+
+// Staff schema additions are separate from the forms/public endpoint schemas.
+func staffOperation(rt route, op map[string]any, params []map[string]any) {
+	text := staffString()
+	boolean := staffBool()
+	integer := staffInt()
+	pick := staffObject(staffSchema{"id": text, "name": text, "number": text}, "id", "name")
+	errorSchema := staffObject(staffSchema{"code": text, "message": text, "contacts": staffArray(pick), "matters": staffArray(pick)}, "code", "message")
+	conflict := staffObject(staffSchema{"name": text, "matched_record_type": text, "matched_id": text, "score": integer}, "name")
+	call := staffObject(staffSchema{"id": text, "contact_id": text, "matter_id": staffSchema{"type": []string{"string", "null"}}, "payment_method": text, "payment_id": text, "calendar_event_id": text, "portal_status": staffSchema{"type": "string", "enum": []string{"made", "not_made", "not_yet"}}, "message": text, "retry": text, "idempotency_key": text, "forced": boolean, "replayed": boolean, "declined": boolean, "decline": staffObject(staffSchema{"method": text, "outcome": text, "amount_cents": integer}), "conflict_hits": staffObject(staffSchema{"names": staffArray(text), "hits": staffArray(conflict)}), "video_join_url": text, "video_message": text}, "id", "contact_id", "payment_method", "portal_status")
+	lead := staffObject(staffSchema{"lead_id": text, "name": text, "phone": text, "contact_id": text, "contact_name": text, "matter_id": text, "matter_name": text, "matter_number": text, "source": text, "step": text, "video_join_url": text, "video_message": text}, "lead_id", "source", "step")
+	item := staffObject(staffSchema{"id": text, "kind": staffSchema{"type": "string", "enum": []string{"call", "lead"}}, "name": text, "practice_area": text, "source": text, "date": text, "created_at": staffSchema{"type": "string", "format": "date-time"}, "status": text, "step": text, "fee_status": text, "url": text, "declined_attempts": integer, "rejected_attempts": integer, "approval_pending": boolean, "card_rejection_unresolved": boolean}, "id", "kind", "name", "status", "url")
+	var response, request staffSchema
+	switch rt.Path {
+	case "/api/phone-intake":
+		response = call
+		request = staffObject(staffSchema{"idempotency_key": text, "first_name": text, "last_name": text, "email": staffSchema{"type": "string", "format": "email"}, "phone": text, "practice_area_id": text, "referral_source": text, "referral_other": text, "appointment_choice": staffSchema{"type": "string", "enum": []string{"none", "book"}}, "situation": text, "emergency": boolean, "notes": text, "others": staffArray(text), "contact_id": text, "new_contact": boolean, "attach_matter_id": text, "force_matter": boolean, "format": staffSchema{"type": "string", "enum": []string{"in_person", "video", "telephone"}}, "date": staffSchema{"type": "string", "description": "Firm-zone calendar date, YYYY-MM-DD. Omit date and time for no appointment."}, "time": staffSchema{"type": "string", "description": "Firm-zone clock time, HH:MM."}, "attorney_user_id": text, "method": staffSchema{"type": "string", "enum": []string{"card", "check", "cash", "waived", "pro_bono"}}, "payment_token": staffSchema{"type": "string", "writeOnly": true}, "caller": staffObject(staffSchema{"given_name": text, "family_name": text, "email": text, "phone": text}), "appointment": staffObject(staffSchema{"date": text, "time": text, "format": text, "starts_at": text}), "payment": staffObject(staffSchema{"method": text, "token": staffSchema{"type": "string", "writeOnly": true}})}, "practice_area_id")
+		request["description"] = "Caller fields may be flat or nested under caller. Supply an Idempotency-Key header or idempotency_key field; retain it on every retry. Amounts are set by the server. Contact/matter choices follow a 409 guard response."
+		params = append(params, staffParameter("Idempotency-Key", "header", "Required unless idempotency_key is supplied in the body.", text))
+	case "/api/phone-intake/{id}":
+		response = call
+	case "/api/phone-intake/{id}/portal-retry", "/api/calls/{id}/portal":
+		request = staffObject(staffSchema{})
+		response = staffObject(staffSchema{"id": text, "matter_id": text, "portal_status": text, "message": text}, "id", "matter_id", "portal_status")
+	case "/api/leads/{id}":
+		response = lead
+	case "/api/leads/{id}/resolve":
+		request = staffObject(staffSchema{})
+		response = staffObject(staffSchema{"lead_id": text, "resolved": boolean, "message": text})
+	case "/api/home":
+		response = staffObject(staffSchema{"leads": staffArray(item), "next_cursor": text, "submitted": staffArray(staffObject(staffSchema{"id": text, "matter_id": text, "matter_name": text, "matter_number": text, "form_title": text, "submitted_at": staffSchema{"type": "string", "format": "date-time"}, "url": text})), "flags": staffArray(staffObject(staffSchema{"send_id": text, "question_id": text, "message": text, "matter_name": text, "matter_number": text, "url": text}))}, "leads", "next_cursor", "submitted", "flags")
+		params = append(params, staffParameter("cursor", "query", "Opaque next_cursor from the previous page. Empty starts at the newest intake.", text))
+	case "/api/widget/week":
+		response = staffObject(staffSchema{"leads": integer, "calls": integer, "total": integer, "since": staffSchema{"type": "string", "format": "date"}}, "leads", "calls", "total", "since")
+	case "/api/payment-methods":
+		response = staffObject(staffSchema{"card": boolean, "processor_module_id": text, "methods": staffArray(text), "message": text, "card_fees": staffSchema{"type": "object", "additionalProperties": integer}}, "card", "methods", "message")
+	case "/api/slots":
+		response = staffObject(staffSchema{"time_zone": text, "slots": staffArray(staffObject(staffSchema{"date": staffSchema{"type": "string", "format": "date"}, "time": text, "starts_at": staffSchema{"type": "string", "format": "date-time"}, "duration_minutes": integer, "format": text, "formats": staffArray(text), "video_only_day": boolean}, "date", "time", "starts_at", "duration_minutes", "format"))}, "time_zone", "slots")
+		params = append(params, staffParameter("format", "query", "Chosen appointment format.", staffSchema{"type": "string", "enum": []string{"in_person", "video", "telephone"}}), staffParameter("emergency", "query", "Use the emergency booking window.", boolean), staffParameter("attorney_user_id", "query", "Video attorney. Omit to use the module default.", text))
+	default:
+		return
+	}
+	op["parameters"] = params
+	responses := map[string]any{"200": staffResponse("Success", response), "401": staffResponse("Sign in through Togavsu", errorSchema), "403": staffResponse("Permission refused", errorSchema), "404": staffResponse("Record unavailable", errorSchema), "409": staffResponse("Duplicate choice or retry required", errorSchema), "422": staffResponse("Correct the request", errorSchema), "502": staffResponse("Core unavailable; retry the same operation", errorSchema)}
+	if request != nil {
+		op["requestBody"] = staffSchema{"required": rt.Path == "/api/phone-intake", "content": staffSchema{"application/json": staffSchema{"schema": request}, "application/x-www-form-urlencoded": staffSchema{"schema": request}}}
+	}
+	if rt.Path == "/api/phone-intake" {
+		responses["201"] = staffResponse("Call saved", response)
+		responses["402"] = staffResponse("Card declined or rejected; no matter written", errorSchema)
+	}
+	if strings.HasSuffix(rt.Path, "portal-retry") || rt.Path == "/api/calls/{id}/portal" || rt.Path == "/api/leads/{id}/resolve" || rt.Path == "/api/phone-intake" {
+		responses["303"] = map[string]any{"description": "Browser form saved; follow Location to the result page", "headers": staffSchema{"Location": staffSchema{"schema": text}}}
+	}
+	op["responses"] = responses
+}

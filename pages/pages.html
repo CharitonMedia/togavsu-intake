@@ -35,56 +35,6 @@
 </html>
 {{end}}
 
-{{define "home"}}{{template "head" .}}
-<p>Leads, submitted questionnaires and flags.</p>
-<h2>Leads</h2>
-<ul>{{range .Leads}}<li>{{.id}}: {{.step}}, {{.fee_status}}{{if .declined_attempts}}; {{.declined_attempts}} declined card attempt(s){{end}}{{if .rejected_attempts}}; {{.rejected_attempts}} card attempt(s) could not be processed{{end}}{{if or .approval_pending .card_rejection_unresolved}}
-<form method="post" action="{{prefix}}/api/leads/{{.id}}/resolve">
-<input type="hidden" name="context" value="{{$.Context}}">
-<input type="hidden" name="csrf" value="{{$.CSRF}}">
-<input type="hidden" name="_return" value="/home">
-<button type="submit">Mark resolved</button>
-</form>{{end}}</li>{{end}}</ul>
-<h2>Flags</h2>
-<ul>{{range .Flags}}<li>{{.message}} ({{.question_id}})</li>{{end}}</ul>
-<h2>Submitted</h2>
-<ul>{{range .Submitted}}<li>{{.id}}</li>{{end}}</ul>
-{{template "foot" .}}{{end}}
-
-{{define "phone"}}{{template "head" .}}
-{{if .Note}}<p>{{.Note}}</p>{{end}}
-<form method="post" action="{{prefix}}/api/phone-intake">
-<input type="hidden" name="context" value="{{.Context}}">
-<input type="hidden" name="_return" value="/phone-intake">
-<label>First name <input name="first_name" required></label>
-<label>Last name <input name="last_name" required></label>
-<label>Email <input name="email" type="email" required></label>
-<label>Phone <input name="phone" required></label>
-<label>Practice area <input name="practice_area_id"></label>
-<label>Situation <textarea name="situation"></textarea></label>
-<fieldset>
-<legend>Payment</legend>
-{{range .Methods}}<label><input type="radio" name="method" value="{{.}}"> {{.}}</label>{{end}}
-</fieldset>
-<button type="submit">Save the call</button>
-</form>
-{{template "foot" .}}{{end}}
-
-{{define "phone_detail"}}{{template "head" .}}
-{{with index .Call "video_join_url"}}<p><a href="{{.}}">Join video consult</a></p>{{end}}
-{{with index .Call "video_message"}}<p class="problem">{{.}}</p>{{end}}
-<pre>{{index .Call "conflict_hits"}}</pre>
-{{if .Portal}}<p class="problem">{{.Portal}}</p>
-<form method="post" action="{{prefix}}{{.Retry}}">
-<input type="hidden" name="context" value="{{.Context}}">
-<button type="submit">Retry</button>
-</form>{{end}}
-{{template "foot" .}}{{end}}
-
-{{define "widget"}}{{template "head" .}}
-<p>{{.Total}} new intake this week ({{.Leads}} leads, {{.Calls}} calls).</p>
-{{template "foot" .}}{{end}}
-
 {{define "matter_q"}}{{template "head" .}}
 {{if .Portal}}<p>{{.Portal}}</p>{{end}}
 <ul>{{range .Sends}}<li>{{.id}} {{.state}}</li>{{end}}</ul>
@@ -165,14 +115,4 @@
 
 {{define "public_off"}}{{template "head" .}}
 <p>{{.Message}}</p>
-{{template "foot" .}}{{end}}
-
-{{define "lead"}}{{template "head" .}}
-<p>Lead {{index .Lead "lead_id"}}</p>
-<label>Phone <input name="phone" value="{{index .Lead "phone"}}" readonly></label>
-{{if index .Lead "contact_id"}}<p>Contact: {{index .Lead "contact_id"}}</p>{{end}}
-{{if index .Lead "matter_id"}}<p>Matter: {{index .Lead "matter_id"}}</p>{{end}}
-<p>Source: {{index .Lead "source"}}; step: {{index .Lead "step"}}</p>
-{{with index .Lead "video_join_url"}}<p><a href="{{.}}">Join video consult</a></p>{{end}}
-{{with index .Lead "video_message"}}<p class="problem">{{.}}</p>{{end}}
 {{template "foot" .}}{{end}}

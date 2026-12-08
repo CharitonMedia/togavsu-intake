@@ -200,7 +200,25 @@ func (s *Server) leadView(ctx context.Context, v viewer, id string) (map[string]
 	if err := json.Unmarshal([]byte(lead.Payload), &payload); err != nil {
 		return nil, err
 	}
-	out := map[string]any{"lead_id": lead.ID, "phone": payload["phone"], "contact_id": lead.ContactID.String, "matter_id": matter.String, "source": lead.Source, "step": lead.Step}
+	caller := parsePhone(payload)
+	name := firstNonEmpty(caller.First+" "+caller.Last, caller.Phone, "Caller details not entered")
+	out := map[string]any{"name": name, "lead_id": lead.ID, "phone": payload["phone"], "contact_id": lead.ContactID.String, "matter_id": matter.String, "source": lead.Source, "step": lead.Step}
+	if lead.ContactID.Valid {
+		var c coreContact
+		if err := s.call(ctx, http.MethodGet, "/api/v1/contacts/"+url.PathEscape(lead.ContactID.String), v.Token, nil, &c); err != nil {
+			return nil, err
+		}
+		out["contact_name"] = c.label()
+		out["name"] = c.label()
+	}
+	if matter.Valid {
+		var m coreMatter
+		if err := s.call(ctx, http.MethodGet, "/api/v1/matters/"+url.PathEscape(matter.String), v.Token, nil, &m); err != nil {
+			return nil, err
+		}
+		out["matter_name"] = m.Name
+		out["matter_number"] = m.Number
+	}
 	var event string
 	err = s.c.DB.QueryRowContext(ctx, `SELECT calendar_event_id FROM bookings WHERE lead_id=$1 AND format='video'`, id).Scan(&event)
 	if err != nil && err != sql.ErrNoRows {
@@ -235,10 +253,14 @@ func (s *Server) leadAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 }
 
 func (s *Server) leadPage(w http.ResponseWriter, r *http.Request, v viewer) {
+	if r.URL.Query().Get("lead") == "" {
+		s.homePage(w, r, v)
+		return
+	}
 	out, err := s.leadView(r.Context(), v, r.URL.Query().Get("lead"))
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	s.render(w, http.StatusOK, "lead", map[string]any{"Title": "Intake lead", "Lead": out, "Context": v.Token})
+	s.render(w, http.StatusOK, "lead", map[string]any{"Title": "Intake lead", "Lead": out, "Context": v.Token, "CallURL": Prefix + "/phone-intake?" + url.Values{"context": {v.Token}, "lead": {r.URL.Query().Get("lead")}}.Encode()})
 }

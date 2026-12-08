@@ -6,3 +6,22 @@ input, textarea, button { font: inherit; }
 .note, .problem { padding: 0.6rem 0.8rem; background: #fff; border: 1px solid #d6d3d1; }
 .problem { border-color: #b45309; }
 button { background: #1c1917; color: #faf7f2; border: 0; padding: 0.4rem 0.8rem; }
+/* Staff intake forms use the same plain controls as the module's other pages. */
+main:has(#phone-intake), main:has(table) { max-width: 68rem; }
+.staff-columns { display: grid; grid-template-columns: 2fr 1fr; gap: 1rem; }
+.fields { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+fieldset { border: 1px solid #d6d3d1; background: white; margin: 1rem 0; padding: 1rem; border-radius: .3rem; }
+legend { font-weight: bold; }
+select, input, textarea { box-sizing: border-box; font: inherit; padding: .4rem; max-width: 100%; }
+input:not([type=radio]):not([type=checkbox]):not([type=hidden]), textarea, select { width: 100%; }
+textarea { resize: vertical; }
+button, .button { cursor: pointer; border-radius: .25rem; }
+button:disabled { opacity: .6; cursor: wait; }
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: .7rem 0; }
+.chips button[aria-pressed=true] { outline: 3px solid #a16207; }
+.guard { border-color: #a16207; }
+.hosted-field { display: block; height: 2.5rem; border: 1px solid #d6d3d1; }
+table { border-collapse: collapse; width: 100%; text-align: left; }
+th, td { padding: .6rem; border-bottom: 1px solid #d6d3d1; vertical-align: top; }
+.button { display: inline-block; padding: .5rem .8rem; background: #1c1917; color: white; text-decoration: none; }
+@media (max-width: 650px) { .staff-columns, .fields { grid-template-columns: 1fr; } table { font-size: .85rem; } }

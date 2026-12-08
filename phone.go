@@ -16,9 +16,10 @@ import (
 // decline record and no matter. A portal-account failure leaves the paid matter.
 
 const (
-	portalNotMade = "not_made"
-	portalMade    = "made"
-	portalMessage = "Portal account not made"
+	portalNotMade  = "not_made"
+	portalMade     = "made"
+	portalDeferred = "not_yet"
+	portalMessage  = "Portal account not made"
 )
 
 type phoneRequest struct {
@@ -32,6 +33,11 @@ type phoneRequest struct {
 	Situation      string
 	Emergency      bool
 	Notes          string
+	NewContact     bool   `json:",omitempty"`
+	BillingAddress string `json:"-"`
+	BillingZIP     string `json:"-"`
+	ExpMonth       string `json:"-"`
+	ExpYear        string `json:"-"`
 	ContactID      string
 	Force          bool
 	AttachMatterID string
@@ -68,6 +74,10 @@ func parsePhone(m map[string]any) phoneRequest {
 	}
 	var others []string
 	switch raw := m["others"].(type) {
+	case string:
+		if strings.TrimSpace(raw) != "" {
+			others = append(others, strings.TrimSpace(raw))
+		}
 	case []any:
 		for _, item := range raw {
 			switch p := item.(type) {
@@ -89,10 +99,12 @@ func parsePhone(m map[string]any) phoneRequest {
 		Email:          strings.ToLower(firstNonEmpty(str(caller, "email"), str(m, "email"))),
 		Phone:          firstNonEmpty(str(caller, "phone"), str(m, "phone")),
 		PracticeAreaID: firstNonEmpty(str(m, "practice_area_id"), str(appt, "practice_area_id")),
-		Referral:       str(m, "referral_source"),
+		Referral:       firstNonEmpty(str(m, "referral_other"), str(m, "referral_source")),
 		Situation:      str(m, "situation"),
 		Emergency:      truth(m, "emergency"),
 		Notes:          firstNonEmpty(str(m, "notes"), str(m, "call_notes")),
+		NewContact:     truth(m, "new_contact"),
+		BillingAddress: str(m, "billing_address"), BillingZIP: str(m, "billing_zip"), ExpMonth: str(m, "exp_month"), ExpYear: str(m, "exp_year"),
 		ContactID:      str(m, "contact_id"),
 		Force:          truth(m, "force_matter") || truth(m, "force"),
 		AttachMatterID: str(m, "attach_matter_id"),
@@ -143,13 +155,32 @@ func (s *Server) phoneIntakeAPI(w http.ResponseWriter, r *http.Request, v viewer
 		return
 	}
 	in := parsePhone(m)
+	if choice := str(m, "appointment_choice"); choice == "none" {
+		in.Date = ""
+		in.Time = ""
+	} else if choice == "book" && (in.Date == "" || in.Time == "") {
+		err := unprocessable("Choose a date and time, or choose No appointment yet.", nil)
+		if wantsPage(r) != "" {
+			s.renderPhone(w, r, v, in, err)
+		} else {
+			s.fail(w, r, err)
+		}
+		return
+	}
 	if key := strings.TrimSpace(r.Header.Get("Idempotency-Key")); key != "" {
 		in.IdempotencyKey = key
 	}
 	out, err := s.takeCall(r.Context(), v, in)
 	if err != nil {
+		if wantsPage(r) != "" {
+			s.renderPhone(w, r, v, in, err)
+			return
+		}
 		s.fail(w, r, err)
 		return
+	}
+	if wantsPage(r) != "" {
+		r.Form.Set("_return", "/phone-intake/"+str(out, "id"))
 	}
 	status := http.StatusCreated
 	if replayed, _ := out["replayed"].(bool); replayed {
@@ -264,10 +295,25 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	if hadCard && in.Method != "card" {
 		return nil, conflictErr("idempotency_conflict", "Recover the original card attempt with the same key and method.", nil)
 	}
+	method := in.Method
+	if method == "" {
+		method = "check"
+	}
+	var provider string
+	if hadTerms {
+		if method != terms.Method {
+			return nil, conflictErr("idempotency_conflict", "Recover the original intake with the same payment method.", nil)
+		}
+		provider = terms.Provider
+	} else if hadCard {
+		provider = originalProvider
+	} else if method == "card" {
+		provider, _ = s.cardProcessor(ctx, v.Token)
+	}
 	if hadTerms {
 		fee = terms.Fee
-	} else if !hadCard {
-		fee, err = s.consultFee(ctx, in.PracticeAreaID)
+	} else if !hadCard && method != "waived" && method != "pro_bono" {
+		fee, err = (feeLookup{s, v.Token, in.PracticeAreaID, provider}).feeFor(ctx, in.Emergency)
 		if err != nil {
 			return nil, err
 		}
@@ -311,16 +357,28 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	if err != nil {
 		return nil, err
 	}
-	if in.ContactID == "" {
+	if !in.NewContact && in.ContactID == "" {
 		switch len(matches) {
 		case zero:
 		case one:
-			in.ContactID = matches[zero].ID
+			row := matches[0]
+			emails, err := s.listContactsByEmail(ctx, v.Token, in.Email)
+			if err != nil {
+				return nil, err
+			}
+			if pickListed(emails, row.ID) || strings.EqualFold(strings.Join(strings.Fields(row.label()), " "), strings.Join(strings.Fields(in.First+" "+in.Last), " ")) {
+				in.ContactID = row.ID
+			} else {
+				return nil, conflictErr("ambiguous_contact", "This phone number belongs to a different name. Pick the caller or make a new person.", map[string]any{"contacts": contactPicks(matches)})
+			}
 		default:
-			return nil, conflictErr("ambiguous_contact", "more than one contact matches this caller", map[string]any{"contacts": contactPicks(matches)})
+			return nil, conflictErr("ambiguous_contact", "Pick the caller or make a new person.", map[string]any{"contacts": contactPicks(matches)})
 		}
-	} else if len(matches) > one && !pickListed(matches, in.ContactID) {
-		return nil, conflictErr("ambiguous_contact", "pick one of the matching contacts", map[string]any{"contacts": contactPicks(matches)})
+	} else if !in.NewContact && len(matches) > one && !pickListed(matches, in.ContactID) && !resuming {
+		return nil, conflictErr("ambiguous_contact", "Pick one of the matching contacts.", map[string]any{"contacts": contactPicks(matches)})
+	}
+	if in.NewContact {
+		in.ContactID = ""
 	}
 
 	if in.ContactID != "" && in.AttachMatterID == "" && !resuming {
@@ -338,37 +396,9 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	if resumeContact.Valid {
 		in.ContactID = resumeContact.String
 	}
-	method := in.Method
-	if method == "" {
-		method = "check"
-	}
-	var provider string
-	if hadTerms {
-		if method != terms.Method {
-			return nil, conflictErr("idempotency_conflict", "Recover the original intake with the same payment method.", nil)
-		}
-		provider = terms.Provider
-	} else if hadCard {
-		provider = originalProvider
-	} else if method == "card" {
-		provider, _ = s.cardProcessor(ctx, v.Token)
-	}
+
 	if method == "card" && provider == "" {
 		return nil, unprocessable("card payments need a payment processor; check, cash, waived and pro bono are available", nil)
-	}
-	if method == "card" && provider == coreLawPay && !hadTerms && !hadCard {
-		// Built-in LawPay charges the core's own consult fee, as Unified did.
-		fee, err = s.lawPayFee(ctx, v.Token, lawPayFeeType(in.Emergency))
-		if err != nil {
-			return nil, err
-		}
-		in.AmountCents = fee
-		if legacyDigest, err = legacyCardDigest(in); err != nil {
-			return nil, err
-		}
-		if requestDigest, err = cardDigest(in); err != nil {
-			return nil, err
-		}
 	}
 
 	if method != "card" && method != "check" && method != "cash" && method != "waived" && method != "pro_bono" {
@@ -376,7 +406,7 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	}
 
 	if (method == "check" || method == "cash") && in.AmountCents <= zero {
-		return nil, unprocessable("no consult fee is set for this practice area", nil)
+		return nil, unprocessable("Set the consultation fee in Admin > Modules > Intake settings, or choose waived or pro bono.", nil)
 	}
 	if err := s.bindWorkflow(ctx, in.IdempotencyKey, "user:"+v.UserID, callerInput); err != nil {
 		return nil, err
@@ -459,7 +489,7 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	matterID := in.AttachMatterID
 	if matterID == "" {
 		name := strings.TrimSpace(in.First + " " + in.Last)
-		m, err := s.createMatter(ctx, v.Token, in.IdempotencyKey+":matter", name, in.PracticeAreaID, opened)
+		m, err := s.createStaffMatter(ctx, v.Token, in.IdempotencyKey+":matter", name, opened, in)
 		if err != nil {
 			return nil, err
 		}
@@ -485,12 +515,9 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 			return nil, err
 		}
 	case "waived", "pro_bono":
-		if err := s.writeEvent(ctx, v.Token, in.IdempotencyKey+":fee-choice", "intake.call_taken", matterID, "Consult fee choice: "+method); err != nil {
-			return nil, err
-		}
 	default:
 		if in.AmountCents <= zero {
-			return nil, unprocessable("no consult fee is set for this practice area", nil)
+			return nil, unprocessable("Set the consultation fee in Admin > Modules > Intake settings, or choose waived or pro bono.", nil)
 		}
 		pay, err := s.createPayment(ctx, v.Token, in.IdempotencyKey+":pay", map[string]any{"contact_id": contactID, "matter_id": matterID, "amount_cents": in.AmountCents, "destination": "operating", "method": method, "source": "intake", "status": "completed"})
 		if err != nil {
@@ -556,14 +583,29 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 		}
 	}
 
-	if in.Notes != "" {
-		if err := s.createNote(ctx, v.Token, in.IdempotencyKey+":note", matterID, "Intake call", in.Notes); err != nil {
+	// Assign the attorney only after the keyed calendar write fixes the booking.
+	// Applying a pro bono choice also works when staff attach this call to a matter.
+	matterChanges := map[string]any{}
+	if method == "pro_bono" {
+		matterChanges["billing_type"] = "pro_bono"
+	}
+	if eventID != "" && in.AttorneyUserID != "" {
+		matterChanges["responsible_attorney_user_id"] = in.AttorneyUserID
+	}
+	if len(matterChanges) > 0 {
+		if err := s.callIdem(ctx, http.MethodPatch, "/api/v1/matters/"+matterID, v.Token, in.IdempotencyKey+":matter-intake", matterChanges, nil); err != nil {
 			return nil, err
 		}
 	}
-	summary := "Intake call"
+
+	if note := callNote(in); note != "" {
+		if err := s.createNote(ctx, v.Token, in.IdempotencyKey+":note", matterID, "Intake call", note); err != nil {
+			return nil, err
+		}
+	}
+	summary := "Intake call. Consult fee: " + paymentLabel(method)
 	if in.Force {
-		summary = "Forced a new matter despite an existing one in the same practice area"
+		summary = "Forced a new matter despite an existing one in the same practice area. Consult fee: " + paymentLabel(method)
 	}
 	if err := s.writeEvent(ctx, v.Token, in.IdempotencyKey+":timeline", "intake.call_taken", matterID, summary); err != nil {
 		return nil, err
@@ -574,16 +616,18 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 		return nil, err
 	}
 
-	portalStatus := portalMade
+	portalStatus := portalDeferred
 	portalMsg := ""
-	if err := s.grantPortal(ctx, v.Token, in.IdempotencyKey+":portal", contactID, in.Email); err != nil {
-		if isInputCode(err, "idempotency_conflict") {
-			return nil, err
+	if eventID != "" || paymentID != "" || operatingPaymentID != "" {
+		portalStatus = portalMade
+		if err := s.grantPortal(ctx, v.Token, in.IdempotencyKey+":portal", contactID, in.Email); err != nil {
+			if isInputCode(err, "idempotency_conflict") {
+				return nil, err
+			}
+			portalStatus = portalNotMade
+			portalMsg = portalMessage
 		}
-		portalStatus = portalNotMade
-		portalMsg = portalMessage
 	}
-
 	id := newID()
 	hitsJSON, err := json.Marshal(map[string]any{
 		"names": append([]string{strings.TrimSpace(in.First + " " + in.Last)}, in.Others...),
@@ -612,6 +656,10 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	}
 	if videoMessage != "" {
 		out["video_message"] = videoMessage
+	}
+	if portalStatus == portalDeferred {
+		out["message"] = "Portal account not made yet"
+		out["retry"] = "/api/phone-intake/" + id + "/portal-retry"
 	}
 	if portalMsg != "" {
 		out["message"] = portalMsg
@@ -716,18 +764,26 @@ func (s *Server) retryPortalAPI(w http.ResponseWriter, r *http.Request, v viewer
 		return
 	}
 	if email == "" {
-		writeJSON(w, http.StatusOK, map[string]any{"id": id, "matter_id": matterID, "portal_status": portalNotMade, "message": portalMessage})
+		s.done(w, r, http.StatusOK, map[string]any{"id": id, "matter_id": matterID, "portal_status": portalNotMade, "message": portalMessage})
+		return
+	}
+	if status == portalMade {
+		s.done(w, r, http.StatusOK, map[string]any{"id": id, "matter_id": matterID, "portal_status": portalMade})
 		return
 	}
 	if err := s.grantPortal(r.Context(), v.Token, "portal-retry:"+id+":"+newID(), contactID, email); err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"id": id, "matter_id": matterID, "portal_status": portalNotMade, "message": portalMessage})
+		if _, saveErr := s.c.DB.ExecContext(r.Context(), `UPDATE intake_calls SET portal_status=$2 WHERE id=$1`, id, portalNotMade); saveErr != nil {
+			s.fail(w, r, saveErr)
+			return
+		}
+		s.done(w, r, http.StatusOK, map[string]any{"id": id, "matter_id": matterID, "portal_status": portalNotMade, "message": portalMessage})
 		return
 	}
 	if _, err := s.c.DB.ExecContext(r.Context(), `UPDATE intake_calls SET portal_status = $2 WHERE id = $1`, id, portalMade); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": id, "matter_id": matterID, "portal_status": portalMade})
+	s.done(w, r, http.StatusOK, map[string]any{"id": id, "matter_id": matterID, "portal_status": portalMade})
 }
 
 type storedCall struct {
@@ -803,6 +859,10 @@ func (s *Server) callView(ctx context.Context, v viewer, c storedCall, fresh boo
 	}
 	if v.firm() && c.Hits != "" && c.Hits != "[]" {
 		out["conflict_hits"] = json.RawMessage(c.Hits)
+	}
+	if c.Portal == portalDeferred {
+		out["message"] = "Portal account not made yet"
+		out["retry"] = "/api/phone-intake/" + c.ID + "/portal-retry"
 	}
 	if c.Portal == portalNotMade {
 		out["message"] = portalMessage
@@ -972,14 +1032,20 @@ func (s *Server) consultFee(ctx context.Context, areaID string) (int, error) {
 }
 
 func (s *Server) conflictPeople(ctx context.Context, tok, matterID, key string, names []string) ([]any, error) {
+	own := map[string]bool{}
 	for i, name := range names {
 		name = strings.TrimSpace(name)
 		if name == "" {
 			continue
 		}
-		if err := s.createConflictRecord(ctx, tok, key+":conflict:"+strconvI(i), name, matterID); err != nil {
+		var record struct {
+			ID string `json:"id"`
+		}
+		body := map[string]any{"name": name, "source": "intake", "relationship": "other", "scope": "matter", "matter_id": matterID}
+		if err := s.callIdem(ctx, http.MethodPost, "/api/v1/conflict-records", tok, key+":conflict:"+strconvI(i), body, &record); err != nil {
 			return nil, err
 		}
+		own[record.ID] = true
 	}
 	raw, err := s.runConflictCheck(ctx, tok, matterID, names)
 	if err != nil {
@@ -994,7 +1060,15 @@ func (s *Server) conflictPeople(ctx context.Context, tok, matterID, key string, 
 	if doc.Hits == nil {
 		doc.Hits = []any{}
 	}
-	return doc.Hits, nil
+	filtered := []any{}
+	for _, h := range doc.Hits {
+		hit, ok := h.(map[string]any)
+		if ok && str(hit, "matched_record_type") == "conflict_record" && own[str(hit, "matched_id")] {
+			continue
+		}
+		filtered = append(filtered, h)
+	}
+	return filtered, nil
 }
 
 func strconvI(n int) string {

@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/CharitonMedia/togavsu/pkg/modulekit/forms"
 )
@@ -944,67 +943,6 @@ func (s *Server) requestDetailsAPI(w http.ResponseWriter, r *http.Request, v vie
 	writeJSON(w, http.StatusCreated, map[string]any{"requested": true, "portal": note})
 }
 
-// homeAPI lists leads, submitted questionnaires and flagged answers.
-func (s *Server) homeAPI(w http.ResponseWriter, r *http.Request, v viewer) {
-	if err := s.ensureSeed(r.Context()); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	leads, err := s.recentLeads(r.Context(), v)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	submitted, err := s.recentSubmitted(r.Context(), v)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	flags, err := s.recentFlags(r.Context(), v)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"leads": leads, "submitted": submitted, "flags": flags})
-}
-
-func (s *Server) recentLeads(ctx context.Context, v viewer) ([]map[string]any, error) {
-	rows, err := s.c.DB.QueryContext(ctx, `SELECT id, source, step_reached, created_at, matter_id, fee_status, conflict_hits_json,
- (SELECT count(*) FROM card_declines d WHERE d.workflow_key='public:' || leads.id),
- (SELECT count(*) FROM card_rejections r WHERE r.workflow_key='public:' || leads.id),
- EXISTS(SELECT 1 FROM card_intents i JOIN card_rejections r USING (intent_id) WHERE i.workflow_key='public:' || leads.id)
- AND paid=false AND step_reached NOT IN ('paid','booked')
- AND NOT EXISTS(SELECT 1 FROM approval_resolutions r WHERE r.lead_id=leads.id),
- EXISTS(SELECT 1 FROM card_intents i WHERE i.workflow_key='public:' || leads.id AND NULLIF(i.result_json,'')::jsonb->>'status'='approved')
- AND paid=false AND step_reached NOT IN ('paid','booked')
- AND NOT EXISTS(SELECT 1 FROM bookings b WHERE b.lead_id=leads.id)
- AND NOT EXISTS(SELECT 1 FROM approval_resolutions r WHERE r.lead_id=leads.id)
- FROM leads ORDER BY created_at DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []map[string]any
-	for rows.Next() {
-		var id, source, step, feeStatus, hits string
-		var matter sql.NullString
-		var declines, rejections int
-		var approvalPending, rejectionUnresolved bool
-		var at sql.NullTime
-		if err := rows.Scan(&id, &source, &step, &at, &matter, &feeStatus, &hits, &declines, &rejections, &rejectionUnresolved, &approvalPending); err != nil {
-			return nil, err
-		}
-		if matter.Valid && s.matterVisible(ctx, v.Token, matter.String) != nil {
-			continue
-		}
-		out = append(out, map[string]any{"id": id, "source": source, "step": step, "fee_status": feeStatus, "declined_attempts": declines, "approval_pending": approvalPending, "rejected_attempts": rejections, "card_rejection_unresolved": rejectionUnresolved, "conflict_hits": json.RawMessage(hits)})
-	}
-	if out == nil {
-		out = []map[string]any{}
-	}
-	return out, rows.Err()
-}
-
 func (s *Server) recentSubmitted(ctx context.Context, v viewer) ([]map[string]any, error) {
 	rows, err := s.c.DB.QueryContext(ctx, `SELECT id, matter_id, submitted_at FROM form_sends WHERE state = 'submitted' ORDER BY submitted_at DESC`)
 	if err != nil {
@@ -1051,26 +989,6 @@ func (s *Server) recentFlags(ctx context.Context, v viewer) ([]map[string]any, e
 		out = []map[string]any{}
 	}
 	return out, rows.Err()
-}
-
-func (s *Server) widgetAPI(w http.ResponseWriter, r *http.Request, v viewer) {
-	loc := s.location(r.Context(), v.Token)
-	now := s.now().In(loc)
-	start := weekStart(now)
-	leads, calls, err := s.visibleIntakeCounts(r.Context(), v, start.UTC())
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"leads": leads, "calls": calls, "total": leads + calls, "since": start.Format("2006-01-02")})
-}
-
-func weekStart(now time.Time) time.Time {
-	wd := int(now.Weekday())
-	if now.Weekday() == time.Sunday {
-		wd = seven
-	}
-	return time.Date(now.Year(), now.Month(), now.Day(), zero, zero, zero, zero, now.Location()).AddDate(zero, zero, -(wd - one))
 }
 
 func eventToken(v viewer) string {

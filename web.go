@@ -244,7 +244,7 @@ func (s *Server) guard(kind audience, h func(http.ResponseWriter, *http.Request,
 
 func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	name := path.Base(r.PathValue("name"))
-	if name != "style.css" && name != "app.js" {
+	if name != "style.css" && name != "app.js" && name != "staff.js" {
 		http.NotFound(w, r)
 		return
 	}
@@ -272,7 +272,8 @@ func pageTemplates() (*template.Template, error) {
 		return nil, err
 	}
 	return template.New("pages").Funcs(template.FuncMap{
-		"prefix": func() string { return Prefix },
+		"prefix":       func() string { return Prefix },
+		"paymentLabel": paymentLabel,
 		"link": func(ctx, p string) string {
 			q := url.Values{}
 			if ctx != "" {

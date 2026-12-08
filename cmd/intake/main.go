@@ -91,11 +91,26 @@ func serve(args []string) {
 	srv := intake.New(intake.Config{Core: *core, Token: secret(*dir, "togavsu_api_token"),
 		WebhookSecret: secret(*dir, "togavsu_webhook_secret"), DB: db,
 		Log: log.New(os.Stderr, "", log.LstdFlags)})
-	if err := srv.Seed(context.Background()); err != nil {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	log.Printf("intake listening on %s", *listen)
+	log.Fatal(serveModule(ctx, srv, func(h http.Handler) error { return http.ListenAndServe(*listen, h) }))
+}
+
+type moduleServer interface {
+	Seed(context.Context) error
+	StartWatches(context.Context) error
+	Handler() http.Handler
+}
+
+func serveModule(ctx context.Context, srv moduleServer, listen func(http.Handler) error) error {
+	if err := srv.Seed(ctx); err != nil {
 		log.Printf("intake: seed questionnaire: %v", err)
 	}
-	log.Printf("intake listening on %s", *listen)
-	log.Fatal(http.ListenAndServe(*listen, srv.Handler()))
+	if err := srv.StartWatches(ctx); err != nil {
+		return err
+	}
+	return listen(srv.Handler())
 }
 
 func pack(args []string) {

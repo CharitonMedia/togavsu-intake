@@ -124,6 +124,7 @@ func (s *Server) openapi(w http.ResponseWriter, r *http.Request) {
 				op["x-roles"] = []string{"admin", "attorney", "staff"}
 			}
 		}
+		staffOperation(rt, op, params)
 		paths[p][strings.ToLower(rt.Method)] = op
 		// Agents and the help guide also look up paths under /m/intake/.
 		framed := "/m/" + ID + p

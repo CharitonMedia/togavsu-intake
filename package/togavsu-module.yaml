@@ -191,7 +191,9 @@ help:
       keywords: [phone, call, duplicate]
       covers: [/modules/intake/quick_create/phone-intake]
       body: |
-        Take a call on one form: caller, matter, appointment, payment and notes. The duplicate guard runs before any write.
+        Take a call on one form: caller, matter, appointment, payment and notes. Open New intake call on Intake home. Pick a matching caller or choose New person; add to an existing matter or open a separate one. No appointment yet is allowed.
+
+        A booked or paid call makes portal access after the matter exists. Other calls show Make it now. Failed portal access shows Retry. The confirmation links to the matter and lists advisory conflict hits.
 
         **Card payments:** when Administrative > Payments selects built-in LawPay and its keys are set, the card is tokenized with the core's Hosted Fields and charged the core's consultation fee (standard or emergency) before any matter is written. Otherwise an admin-linked payment processor module takes the card. With neither, card is hidden and check, cash, waived and pro bono remain.
     - id: public
@@ -213,7 +215,7 @@ help:
       body: |
         Staff can mark an approved attempt or a card processing rejection resolved on the Leads list or with POST /m/intake/api/leads/{id}/resolve. This records the resolving staff member; it does not alter the payment or booking. A card processing rejection means no charge was sent; the lead can try a fresh card. Pending payments must be recovered with the same key.
         Open a phone handoff on the Intake lead tab, or GET /m/intake/api/leads/{id}. Linked phone modules call intake.handoff.v1/start_from_call through the core broker.
-        Every action on an Intake screen is a JSON endpoint under `/m/intake/api/`, including `/api/phone-intake`. List them at `/m/intake/api/openapi.json`.
+        Every action on an Intake screen is a JSON endpoint under `/m/intake/api/`, including POST `/api/phone-intake`, GET `/api/phone-intake/{id}`, POST `/api/phone-intake/{id}/portal-retry` (alias `/api/calls/{id}/portal`), GET `/api/slots`, GET `/api/payment-methods`, GET `/api/home` (use next_cursor as cursor for older calls and leads), and GET `/api/widget/week`. List their request and response schemas at `/m/intake/api/openapi.json`. Send Idempotency-Key or idempotency_key for a phone intake and keep that key on retries.
         Retry a phone intake with its original caller and matter details and the same idempotency key. Booking choices may change before the keyed calendar write. When an approved intake belongs to another staff member, an admin can adopt it by submitting that retry to `/m/intake/api/phone-intake`; ownership changes are audited with the previous principal, admin principal and time. Adoption is available before the first record write and for completed replays. Partially written workflows must be retried by their original staff member until core supports cross-viewer replay. Do not pay again.
 events: [matter.closed, file.trashed]
 emits: [intake.call_taken, intake.lead_recorded, intake.questionnaire_sent, intake.questionnaire_submitted, intake.flagged]
@@ -227,6 +229,14 @@ data:
         - name: form
         - name: submitted_at
 settings:
+  - key: referral_sources_json
+    label: Referral source choices (JSON names; Other is always available)
+    type: string
+    default: '["Website","Returning client","Referral","Google","Advertisement"]'
+  - key: intake_list_page_size
+    label: Calls and leads per page
+    type: int
+    default: "25"
   - key: booking_attorney_user_id
     label: Default booked attorney (active core user id; required for video without an explicit attorney)
     type: string
