@@ -190,3 +190,22 @@ func tokenFingerprint(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
 }
+
+// insertCall writes the call row and, for a built-in LawPay card, its core
+// receipt link in one transaction.
+func (s *Server) insertCall(ctx context.Context, operatingPaymentID, query string, args ...any) error {
+	tx, err := s.c.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+		return err
+	}
+	if operatingPaymentID != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO operating_receipts(intake_call_id,operating_payment_id) VALUES ($1,$2)`, args[zero], operatingPaymentID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

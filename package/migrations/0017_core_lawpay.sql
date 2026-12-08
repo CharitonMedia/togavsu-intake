@@ -10,5 +10,8 @@ CREATE TABLE lawpay_charges (
 );
 
 -- The core keeps a pre-matter LawPay receipt in its billing store, outside
--- core.payments, so it is linked here by id without a foreign key.
-ALTER TABLE intake_calls ADD COLUMN operating_payment_id TEXT NOT NULL DEFAULT '';
+-- core.payments, so the call links it by id without a core foreign key.
+CREATE TABLE operating_receipts (
+ intake_call_id TEXT PRIMARY KEY REFERENCES intake_calls (id) ON DELETE RESTRICT,
+ operating_payment_id TEXT NOT NULL UNIQUE
+);

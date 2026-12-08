@@ -99,11 +99,11 @@ func TestIntakeBuiltinLawPayPhone(t *testing.T) {
 			t.Fatal("approved LawPay intake did not write exactly one matter")
 		}
 		receipt := k.str(paid, "payment_id")
-		if receipt == "" || k.moduleCount(`SELECT count(*) FROM intake_calls WHERE operating_payment_id=$1 AND payment_id IS NULL`, receipt) != 1 {
+		if receipt == "" || k.moduleCount(`SELECT count(*) FROM intake_calls c JOIN operating_receipts r ON r.intake_call_id=c.id WHERE r.operating_payment_id=$1 AND c.payment_id IS NULL`, receipt) != 1 {
 			t.Fatalf("the core LawPay receipt was not linked: %s", paid.Body)
 		}
 		again := k.want(k.postPhone(coretest.Staff, in), http.StatusOK)
-		if fake.count() != 1 || k.matters() != beforeM+1 || k.str(again, "matter_id") != k.str(paid, "matter_id") {
+		if fake.count() != 1 || k.matters() != beforeM+1 || k.str(again, "matter_id") != k.str(paid, "matter_id") || k.str(again, "payment_id") != receipt {
 			t.Fatal("a retry charged again or wrote another matter")
 		}
 	})

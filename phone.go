@@ -592,10 +592,10 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	if err != nil {
 		return nil, err
 	}
-	_, err = s.c.DB.ExecContext(ctx, `INSERT INTO intake_calls
-		(id, contact_id, matter_id, practice_area_id, referral_source, situation, emergency, payment_method, payment_id, calendar_event_id, call_notes, portal_status, force_matter, conflict_hits_json, idempotency_key, created_at, portal_email, operating_payment_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''),NULLIF($10,''),$11,$12,$13,$14,$15,$16,$17,$18)`,
-		id, contactID, matterID, in.PracticeAreaID, in.Referral, in.Situation, in.Emergency, method, paymentID, eventID, in.Notes, portalStatus, in.Force, string(hitsJSON), in.IdempotencyKey, s.now(), in.Email, operatingPaymentID)
+	err = s.insertCall(ctx, operatingPaymentID, `INSERT INTO intake_calls
+		(id, contact_id, matter_id, practice_area_id, referral_source, situation, emergency, payment_method, payment_id, calendar_event_id, call_notes, portal_status, force_matter, conflict_hits_json, idempotency_key, created_at, portal_email)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''),NULLIF($10,''),$11,$12,$13,$14,$15,$16,$17)`,
+		id, contactID, matterID, in.PracticeAreaID, in.Referral, in.Situation, in.Emergency, method, paymentID, eventID, in.Notes, portalStatus, in.Force, string(hitsJSON), in.IdempotencyKey, s.now(), in.Email)
 	if err != nil {
 		if existing, ok, err2 := s.callByKey(ctx, in.IdempotencyKey); err2 == nil && ok {
 			return s.callView(ctx, v, existing, false), nil
@@ -747,7 +747,7 @@ type storedCall struct {
 
 func (s *Server) callByID(ctx context.Context, id string) (storedCall, bool, error) {
 	var c storedCall
-	err := s.c.DB.QueryRowContext(ctx, `SELECT id, contact_id, matter_id, payment_method, payment_id, payment_decline_json, calendar_event_id, portal_status, force_matter, conflict_hits_json, idempotency_key, practice_area_id
+	err := s.c.DB.QueryRowContext(ctx, `SELECT id, contact_id, matter_id, payment_method, COALESCE(payment_id, (SELECT r.operating_payment_id FROM operating_receipts r WHERE r.intake_call_id=intake_calls.id)), payment_decline_json, calendar_event_id, portal_status, force_matter, conflict_hits_json, idempotency_key, practice_area_id
 		FROM intake_calls WHERE id = $1`, id).Scan(&c.ID, &c.ContactID, &c.MatterID, &c.Method, &c.PaymentID, &c.Decline, &c.EventID, &c.Portal, &c.Force, &c.Hits, &c.Key, &c.Practice)
 	if err == sql.ErrNoRows {
 		return storedCall{}, false, nil
@@ -760,7 +760,7 @@ func (s *Server) callByID(ctx context.Context, id string) (storedCall, bool, err
 
 func (s *Server) callByKey(ctx context.Context, key string) (storedCall, bool, error) {
 	var c storedCall
-	err := s.c.DB.QueryRowContext(ctx, `SELECT id, contact_id, matter_id, payment_method, payment_id, payment_decline_json, calendar_event_id, portal_status, force_matter, conflict_hits_json, idempotency_key, practice_area_id
+	err := s.c.DB.QueryRowContext(ctx, `SELECT id, contact_id, matter_id, payment_method, COALESCE(payment_id, (SELECT r.operating_payment_id FROM operating_receipts r WHERE r.intake_call_id=intake_calls.id)), payment_decline_json, calendar_event_id, portal_status, force_matter, conflict_hits_json, idempotency_key, practice_area_id
 		FROM intake_calls WHERE idempotency_key = $1`, key).Scan(&c.ID, &c.ContactID, &c.MatterID, &c.Method, &c.PaymentID, &c.Decline, &c.EventID, &c.Portal, &c.Force, &c.Hits, &c.Key, &c.Practice)
 	if err == sql.ErrNoRows {
 		return storedCall{}, false, nil
