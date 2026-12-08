@@ -66,8 +66,8 @@
 <div id="hosted-config" data-url="{{.Hosted.HostedFieldsURL}}" data-key="{{.Hosted.PublicKey}}" data-standard="{{index .CardFees "standard"}}" data-emergency="{{index .CardFees "emergency"}}"></div>
 <label>Card number <span id="card-number" class="hosted-field"></span></label>
 <label>CVV <span id="card-cvv" class="hosted-field"></span></label>
-<div class="fields"><label>Expiration month <input id="exp-month" name="exp_month" value="{{.Input.ExpMonth}}" inputmode="numeric" placeholder="MM"></label><label>Expiration year <input id="exp-year" name="exp_year" value="{{.Input.ExpYear}}" inputmode="numeric" placeholder="YYYY"></label></div>
-<label>Billing address <input id="billing-address" name="billing_address" value="{{.Input.BillingAddress}}"></label><label>Billing ZIP <input id="billing-zip" name="billing_zip" value="{{.Input.BillingZIP}}" autocomplete="postal-code"></label>
+<div class="fields"><label>Expiration month <input id="exp-month" name="exp_month" value="{{.ExpMonth}}" inputmode="numeric" placeholder="MM"></label><label>Expiration year <input id="exp-year" name="exp_year" value="{{.ExpYear}}" inputmode="numeric" placeholder="YYYY"></label></div>
+<label>Billing address <input id="billing-address" name="billing_address" value="{{.BillingAddress}}"></label><label>Billing ZIP <input id="billing-zip" name="billing_zip" value="{{.BillingZIP}}" autocomplete="postal-code"></label>
 <p id="card-message" role="status">Choose card to load secure card fields.</p>
 {{else}}<label>Secure payment token <input name="processor_token" autocomplete="off"></label><p>Use the token from the linked payment processor's secure card entry.</p>{{end}}
 </div>{{end}}

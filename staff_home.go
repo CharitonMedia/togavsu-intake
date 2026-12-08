@@ -109,7 +109,7 @@ func (s *Server) intakeList(ctx context.Context, v viewer, cursor string) ([]map
 	out := []map[string]any{}
 	next := ""
 	var last intakeCursor
-	count := 0
+	count := zero
 	loc := s.location(ctx, v.Token)
 	for rows.Next() {
 		var kind, id, source, status, feeStatus, payload string

@@ -33,11 +33,7 @@ type phoneRequest struct {
 	Situation      string
 	Emergency      bool
 	Notes          string
-	NewContact     bool   `json:",omitempty"`
-	BillingAddress string `json:"-"`
-	BillingZIP     string `json:"-"`
-	ExpMonth       string `json:"-"`
-	ExpYear        string `json:"-"`
+	NewContact     bool `json:",omitempty"`
 	ContactID      string
 	Force          bool
 	AttachMatterID string
@@ -104,7 +100,6 @@ func parsePhone(m map[string]any) phoneRequest {
 		Emergency:      truth(m, "emergency"),
 		Notes:          firstNonEmpty(str(m, "notes"), str(m, "call_notes")),
 		NewContact:     truth(m, "new_contact"),
-		BillingAddress: str(m, "billing_address"), BillingZIP: str(m, "billing_zip"), ExpMonth: str(m, "exp_month"), ExpYear: str(m, "exp_year"),
 		ContactID:      str(m, "contact_id"),
 		Force:          truth(m, "force_matter") || truth(m, "force"),
 		AttachMatterID: str(m, "attach_matter_id"),
