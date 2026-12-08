@@ -73,11 +73,15 @@ func readProblem(resp *http.Response, path string) error {
 		Code    string `json:"code"`
 		Detail  string `json:"detail"`
 		Message string `json:"message"`
+		Error   string `json:"error"` // the core's payment routes
 	}
 	_ = json.Unmarshal(raw, &p)
 	detail := p.Detail
 	if detail == "" {
 		detail = p.Message
+	}
+	if detail == "" {
+		detail = p.Error
 	}
 	return &coreError{Status: resp.StatusCode, Code: p.Code, Detail: detail, Path: path}
 }

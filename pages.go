@@ -38,7 +38,7 @@ func (s *Server) homePage(w http.ResponseWriter, r *http.Request, v viewer) {
 }
 
 func (s *Server) phonePage(w http.ResponseWriter, r *http.Request, v viewer) {
-	proc, linked := s.processorLinked(r.Context())
+	proc, linked := s.cardProcessor(r.Context(), v.Token)
 	methods := []string{"check", "cash", "waived", "pro_bono"}
 	if linked {
 		methods = append([]string{"card"}, methods...)

@@ -72,7 +72,7 @@ func TestReviewCardAuthorizeClassification(t *testing.T) {
 			}))
 			defer fake.Close()
 			s.c.Core = fake.URL
-			_, err := s.authorizeCard(ctx, "", key, "synthetic", "synthetic", token, hundred)
+			_, err := s.authorizeCard(ctx, "", key, "synthetic", "synthetic", token, hundred, chargeTerms{})
 			terminal := tc.terminal
 			var failure *inputError
 			if terminal && (!errors.As(err, &failure) || failure.Code != "card_rejected") {
@@ -88,7 +88,7 @@ func TestReviewCardAuthorizeClassification(t *testing.T) {
 			if (count == 1) != terminal {
 				t.Fatal("wrong terminal classification")
 			}
-			_, err = s.authorizeCard(ctx, "", key, "synthetic", "synthetic", token, hundred)
+			_, err = s.authorizeCard(ctx, "", key, "synthetic", "synthetic", token, hundred, chargeTerms{})
 			if terminal {
 				var intent string
 				if err := s.c.DB.QueryRow(`SELECT intent_id FROM card_intents WHERE workflow_key=$1`, key).Scan(&intent); err != nil {
@@ -106,7 +106,7 @@ func TestReviewCardAuthorizeClassification(t *testing.T) {
 				if !errors.As(err, &failure) || failure.Code != "card_rejected" || authorizations != 1 || recoveries != 0 || notices != 1 {
 					t.Fatalf("rejection replay: %v auth=%d recover=%d notices=%d", err, authorizations, recoveries, notices)
 				}
-				_, err = s.authorizeCard(ctx, "", key, "synthetic", "synthetic", newID(), hundred)
+				_, err = s.authorizeCard(ctx, "", key, "synthetic", "synthetic", newID(), hundred, chargeTerms{})
 				if !errors.As(err, &failure) || failure.Code != "card_rejected" || authorizations != 2 || notices != 2 {
 					t.Fatalf("fresh rejected attempt: %v", err)
 				}
@@ -117,7 +117,7 @@ func TestReviewCardAuthorizeClassification(t *testing.T) {
 				if rotated == intent {
 					t.Fatal("fresh token reused rejected intent")
 				}
-				_, err = s.authorizeCard(ctx, "", key, "synthetic", "synthetic", token, hundred)
+				_, err = s.authorizeCard(ctx, "", key, "synthetic", "synthetic", token, hundred, chargeTerms{})
 				if !errors.As(err, &failure) || failure.Code != "card_rejected" || authorizations != 2 || recoveries != 0 {
 					t.Fatal("historical rejected token was reused")
 				}
@@ -125,7 +125,7 @@ func TestReviewCardAuthorizeClassification(t *testing.T) {
 				if !errors.As(err, &failure) || failure.Code != "payment_pending" || authorizations != 1 || recoveries != 1 {
 					t.Fatalf("uncertain intent was reauthorized: %v auth=%d recover=%d", err, authorizations, recoveries)
 				}
-				_, err = s.authorizeCard(ctx, "", key, "synthetic", "synthetic", newID(), hundred)
+				_, err = s.authorizeCard(ctx, "", key, "synthetic", "synthetic", newID(), hundred, chargeTerms{})
 				if !errors.As(err, &failure) || failure.Code != "payment_pending" || authorizations != 1 || recoveries != 2 {
 					t.Fatalf("fresh card reauthorized uncertain intent: %v", err)
 				}

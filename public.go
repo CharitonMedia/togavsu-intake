@@ -537,7 +537,7 @@ func (s *Server) payPublic(ctx context.Context, lead leadRow, p leadPayload, m m
 		if _, err := s.c.DB.ExecContext(ctx, `INSERT INTO card_attempts(id,lead_id,attempted_at) VALUES ($1,$2,$3)`, attempt, lead.ID, s.now()); err != nil {
 			return nil, err
 		}
-		receipt, err := s.authorizeCard(ctx, "", key, provider, digest, firstNonEmpty(str(m, "payment_token"), str(m, "token")), fee, legacyDigest)
+		receipt, err := s.authorizeCard(ctx, "", key, provider, digest, firstNonEmpty(str(m, "payment_token"), str(m, "token")), fee, chargeTerms{}, legacyDigest)
 		if err != nil {
 			return nil, err
 		}
