@@ -321,7 +321,17 @@ func (s *Server) clientQuestionnairePage(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	matter := firstNonEmpty(r.URL.Query().Get("matter_id"), v.MatterID)
-	rows, err := s.c.DB.QueryContext(r.Context(), `SELECT id FROM form_sends WHERE state <> 'closed' AND ($1='' OR matter_id=$1) ORDER BY created_at DESC`, matter)
+	contact := ""
+	if v.client() && !v.firm() {
+		me, err := s.currentClient(r.Context(), v)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		contact = me.Contact
+		r = r.WithContext(context.WithValue(r.Context(), clientIdentityKey{}, me))
+	}
+	rows, err := s.c.DB.QueryContext(r.Context(), `SELECT id FROM form_sends WHERE state <> 'closed' AND ($1='' OR matter_id=$1) AND ($2='' OR contact_id=$2) ORDER BY created_at DESC`, matter, contact)
 	if err != nil {
 		s.fail(w, r, err)
 		return

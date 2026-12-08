@@ -60,7 +60,7 @@ func (s *Server) routes() []route {
 		{Method: "POST", Path: "/api/sends/{id}/autosave", Summary: "Autosave questionnaire answers", Kind: audEither, h: s.autosaveAPI},
 		{Method: "POST", Path: "/api/sends/{id}/submit", Summary: "Submit a questionnaire; it stays editable", Kind: audEither, h: s.submitAPI},
 		{Method: "GET", Path: "/api/sends/{id}/answers/{question_id}", Summary: "Read one answer; sensitive values stay masked", Kind: audEither, h: s.answerAPI},
-		{Method: "POST", Path: "/api/sends/{id}/answers/{question_id}", Summary: "Edit one answer; the edit is audited", Kind: audEither, h: s.editAnswerAPI},
+		{Method: "POST", Path: "/api/sends/{id}/answers/{question_id}", Summary: "Edit one answer as staff; the edit is audited", h: s.editAnswerAPI},
 		{Method: "POST", Path: "/api/sends/{id}/uploads", Summary: "Upload a file answer onto the matter", Kind: audEither, h: s.uploadAPI},
 		{Method: "DELETE", Path: "/api/sends/{id}/uploads/{upload_id}", Summary: "Delete an upload the caller created", Kind: audEither, h: s.deleteUploadAPI},
 		{Method: "DELETE", Path: "/api/uploads/{id}", Summary: "Delete an upload the caller created", Kind: audEither, h: s.deleteUploadAPI},

@@ -159,7 +159,7 @@ tabs:
     placement: home
     path: /forms
   - id: questionnaire
-    title: Intake questionnaire
+    title: Your questionnaire
     placement: client
     path: /client/questionnaire
     params: [matter_id]
@@ -211,9 +211,9 @@ help:
       keywords: [form, questionnaire, upload, SSN]
       covers: [/modules/intake/tabs/forms]
       body: |
-        Admins create, copy and archive forms, and edit tracks, screens, fields, conditions, triage maps and flag rules. Staff and attorneys can read forms and preview them as staff, client or public. Save new version keeps older sends on their original questions. Masked SSN values stay sealed.
-        On a matter, choose Send another, pick a form and a client by name, and send it. A second send needs the Send again confirmation. The result says whether portal access was checked and whether a questionnaire email was sent. An admin can approve optional client_access:read, client_access:write and mail:send permissions in Intake settings. When a recipient has no portal account, Intake makes access if permitted and an email address is available.
-        Clients open Intake questionnaire in the portal. They can choose a matter when needed, save answers offline, submit once, and return to edit. Staff read answers and edit history on the matter's Questionnaires tab. Submitted and Flagged on Intake home link to those answers.
+        Admins create, copy and archive forms, and edit tracks, screens, fields, conditions, triage maps and flag rules. Staff and attorneys can read forms and preview them as staff, client or public. Create, copy and Save new version accept a request key so a double click saves once. Save new version keeps older sends on their original questions. Masked SSN values stay sealed.
+        On a matter, choose Send another, pick a form and a client by name, and send it. A second send needs the Send again confirmation. The result says whether portal access was checked and whether a questionnaire email was sent. An admin can approve optional client_access:read, client_access:write and mail:send permissions in Intake settings. When a recipient has no portal account, Intake makes access if permitted and an email address is available. Email is sent only when the recipient has active portal access. It names the firm and includes the portal link.
+        Clients select Open your questionnaire in the portal. They can choose a matter when needed, save answers offline, submit once, and return to edit. Staff read answers and edit history on the matter's Questionnaires tab. Submitted and Flagged on Intake home link to those answers.
     - id: agents
       title: Agent endpoints
       keywords: [api, agent, openapi]
@@ -222,8 +222,8 @@ help:
         Staff can mark an approved attempt or a card processing rejection resolved on the Leads list or with POST /m/intake/api/leads/{id}/resolve. This records the resolving staff member; it does not alter the payment or booking. A card processing rejection means no charge was sent; the lead can try a fresh card. Pending payments must be recovered with the same key.
         Open a phone handoff on the Intake lead tab, or GET /m/intake/api/leads/{id}. Linked phone modules call intake.handoff.v1/start_from_call through the core broker.
         Every action on an Intake screen is a JSON endpoint under `/m/intake/api/`, including `/api/phone-intake`. List them at `/m/intake/api/openapi.json`.
-        Forms: GET/POST /m/intake/api/forms; GET/POST /m/intake/api/forms/{id}; POST /m/intake/api/forms/{id}/versions, /copy and /archive; GET /m/intake/api/forms/{id}/preview?audience=staff|client|public.
-        Questionnaires: GET/POST /m/intake/api/matters/{matter_id}/questionnaires; POST /m/intake/api/sends; GET /m/intake/api/sends/{id}; POST /m/intake/api/sends/{id}/autosave, /answers and /submit; GET/POST /m/intake/api/sends/{id}/answers/{question_id}; POST /m/intake/api/matters/{matter_id}/request-details. Send accepts an Idempotency-Key header or idempotency_key body field and send_again confirmation.
+        Forms: GET/POST /m/intake/api/forms; GET/POST /m/intake/api/forms/{id}; POST /m/intake/api/forms/{id}/versions, /copy and /archive; GET /m/intake/api/forms/{id}/preview?audience=staff|client|public. Create, copy and new versions accept an Idempotency-Key header or idempotency_key body field. Reusing a key returns the first result; changed details return 409.
+        Questionnaires: GET/POST /m/intake/api/matters/{matter_id}/questionnaires; POST /m/intake/api/sends; GET /m/intake/api/sends/{id}; POST /m/intake/api/sends/{id}/autosave, /answers and /submit; GET/POST /m/intake/api/sends/{id}/answers/{question_id}; POST /m/intake/api/matters/{matter_id}/request-details. Editing one answer is staff only. Clients use autosave and submit. Send accepts an Idempotency-Key header or idempotency_key body field and send_again confirmation.
         Documents: POST /m/intake/api/sends/{id}/uploads (multipart file and question_id); DELETE /m/intake/api/sends/{id}/uploads/{upload_id} or /m/intake/api/uploads/{id}. GET /m/intake/api/home lists submitted sends and flagged answers with client and matter names.
         Retry a phone intake with its original caller and matter details and the same idempotency key. Booking choices may change before the keyed calendar write. When an approved intake belongs to another staff member, an admin can adopt it by submitting that retry to `/m/intake/api/phone-intake`; ownership changes are audited with the previous principal, admin principal and time. Adoption is available before the first record write and for completed replays. Partially written workflows must be retried by their original staff member until core supports cross-viewer replay. Do not pay again.
 events: [matter.closed, file.trashed]

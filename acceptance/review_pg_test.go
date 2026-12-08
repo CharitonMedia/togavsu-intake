@@ -40,8 +40,12 @@ func TestReviewSendWallsAndOwnership(t *testing.T) {
 			{"DELETE", "/uploads/unknown", nil},
 		} {
 			r := k.do(target.who, route.method, "/api/sends/"+target.send+route.path, "", route.body)
-			if r.Code != http.StatusNotFound {
-				t.Errorf("%s %s %s: %d %s", target.who, route.method, route.path, r.Code, r.Body)
+			want := http.StatusNotFound
+			if target.who == coretest.ClientRole && route.method == http.MethodPost && route.path == "/answers/situation" {
+				want = http.StatusForbidden
+			}
+			if r.Code != want {
+				t.Errorf("%s %s %s: %d want %d: %s", target.who, route.method, route.path, r.Code, want, r.Body)
 			}
 		}
 	}

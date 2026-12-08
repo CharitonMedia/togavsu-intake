@@ -71,6 +71,16 @@ func (s *Server) createFormAPI(w http.ResponseWriter, r *http.Request, v viewer)
 	if !ok {
 		return
 	}
+	tx, key, out, err := s.beginFormRequest(r, v, "create", raw)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	defer tx.Rollback()
+	if out != nil {
+		s.finishFormRequest(w, r, tx, key, out)
+		return
+	}
 	def, title, rules, err := decodeFormBody(raw)
 	if err != nil {
 		s.fail(w, r, err)
@@ -81,11 +91,11 @@ func (s *Server) createFormAPI(w http.ResponseWriter, r *http.Request, v viewer)
 	if slug == "" {
 		slug = id
 	}
-	if err := s.insertForm(r.Context(), id, slug, title, def, rules, raw); err != nil {
+	if err := s.insertFormTx(r.Context(), tx, id, slug, title, def, rules, raw); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	s.formSaved(w, r, id, one)
+	s.finishFormRequest(w, r, tx, key, map[string]any{"id": id, "version": one})
 }
 
 func (s *Server) formAPI(w http.ResponseWriter, r *http.Request, v viewer) {
@@ -112,6 +122,16 @@ func (s *Server) saveFormAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 	if !ok {
 		return
 	}
+	tx, key, out, err := s.beginFormRequest(r, v, "save:"+head.ID, raw)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	defer tx.Rollback()
+	if out != nil {
+		s.finishFormRequest(w, r, tx, key, out)
+		return
+	}
 	def, title, rules, err := decodeFormBody(raw)
 	if err != nil {
 		s.fail(w, r, err)
@@ -125,12 +145,6 @@ func (s *Server) saveFormAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 	}
 	verID := newID()
 	now := s.now()
-	tx, err := s.c.DB.BeginTx(r.Context(), nil)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	defer tx.Rollback()
 	var current int
 	if err := tx.QueryRowContext(r.Context(), `SELECT (SELECT max(version_number) FROM form_versions WHERE form_id=f.id) FROM forms f WHERE id=$1 FOR UPDATE`, head.ID).Scan(&current); err != nil {
 		s.fail(w, r, err)
@@ -167,15 +181,7 @@ func (s *Server) saveFormAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 		return
 	}
 
-	if err := tx.Commit(); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	if wantsPage(r) != "" {
-		s.formSaved(w, r, head.ID, next)
-		return
-	}
-	writeJSON(w, http.StatusCreated, map[string]any{"id": head.ID, "version": next, "version_id": verID, "previous_version_id": prev.ID})
+	s.finishFormRequest(w, r, tx, key, map[string]any{"id": head.ID, "version": next, "version_id": verID, "previous_version_id": prev.ID})
 }
 
 func (s *Server) previewAPI(w http.ResponseWriter, r *http.Request, v viewer) {
@@ -838,16 +844,11 @@ func decodeFormBody(raw []byte) (forms.Form, string, []disqRule, error) {
 	return def, def.Title, wrap.Disqualifiers, nil
 }
 
-func (s *Server) insertForm(ctx context.Context, id, slug, title string, def forms.Form, rules []disqRule, raw []byte) error {
+func (s *Server) insertFormTx(ctx context.Context, tx *sql.Tx, id, slug, title string, def forms.Form, rules []disqRule, raw []byte) error {
 	b, err := json.Marshal(def)
 	if err != nil {
 		return err
 	}
-	tx, err := s.c.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	now := s.now()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO forms (id, slug, title, created_at, updated_at) VALUES ($1,$2,$3,$4,$4)`, id, slug, title, now); err != nil {
 		return err
@@ -863,7 +864,7 @@ func (s *Server) insertForm(ctx context.Context, id, slug, title string, def for
 	if err := saveTriage(ctx, tx, verID, raw); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 func insertRules(ctx context.Context, tx *sql.Tx, verID string, rules []disqRule) error {

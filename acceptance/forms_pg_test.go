@@ -56,7 +56,11 @@ func TestMODITK09Questionnaire(t *testing.T) {
 		t.Fatalf("synced value: %s", got)
 	}
 	k.submitQuestionnaire(coretest.ClientRole, send, k.Open)
-	k.want(k.editAnswer(coretest.ClientRole, send, k.Open, "situation", "Still editable after submit."), http.StatusOK)
+	k.want(k.editAnswer(coretest.ClientRole, send, k.Open, "situation", "Staff endpoint is forbidden."), http.StatusForbidden)
+	k.want(k.saveAnswer(coretest.ClientRole, send, k.Open, "situation", "Still editable after submit."), http.StatusNoContent)
+	if got := k.answer(coretest.ClientRole, send, k.Open, "situation"); got != "Still editable after submit." {
+		t.Fatalf("post-submit client autosave: %s", got)
+	}
 	if k.moduleCount(`SELECT count(*) FROM answer_edits e JOIN answers a ON a.id = e.answer_id
 		WHERE a.send_id = $1 AND a.question_id = 'situation' AND e.old_value_json <> e.new_value_json AND e.editor_role <> ''`, send) < 1 {
 		t.Fatal("an edit was not audited with the old value, the new value and the editor role")

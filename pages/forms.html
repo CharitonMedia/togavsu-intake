@@ -10,7 +10,7 @@
 <p><a href="{{link .Context (printf "/matter/send?matter_id=%s" .MatterID)}}">Send another</a></p>
 {{range .Sends}}<section>
 <h2><a href="{{link $.Context (printf "/matter/answers/%s" .id)}}">{{.form_name}}</a></h2>
-<p>{{.client_name}}. Sent {{.sent_at}}. {{.state}}. Version {{.version}}.</p>
+<p>{{.client_name}}. Sent {{.sent_at}}. {{.state_label}}. Version {{.version}}.</p>
 <ul>{{range .screens}}<li>{{.title}}: {{.answered}} of {{.total}} answered</li>{{end}}</ul>
 {{range .flags}}<p class="problem">{{.message}}</p>{{end}}
 </section>{{else}}<p>No questionnaires have been sent.</p>{{end}}
@@ -53,12 +53,12 @@
 {{if .ID}}<p>Preview: <a href="{{link .Context (printf "/forms/%s/preview?audience=staff" .ID)}}">Staff</a>, <a href="{{link .Context (printf "/forms/%s/preview?audience=client" .ID)}}">Client</a>, <a href="{{link .Context (printf "/forms/%s/preview?audience=public" .ID)}}">Public</a></p>{{end}}
 {{if .Admin}}
 <form method="post" action="{{prefix}}/api/forms{{if .ID}}/{{.ID}}{{end}}">
-<input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/forms"><input type="hidden" name="draft" value="{{.Draft}}">
+<input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/forms"><input type="hidden" name="idempotency_key" value="{{.Key}}"><input type="hidden" name="draft" value="{{.Draft}}">
 {{.Editor}}
 <button type="submit" name="editor_action" value="save">{{if .Version}}Save new version{{else}}Create form{{end}}</button>
 </form>
 {{if .ID}}
-<form method="post" action="{{prefix}}/api/forms/{{.ID}}/copy"><input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/forms"><button type="submit">Copy form</button></form>
+<form method="post" action="{{prefix}}/api/forms/{{.ID}}/copy"><input type="hidden" name="idempotency_key" value="{{.CopyKey}}"><input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/forms"><button type="submit">Copy form</button></form>
 <form method="post" action="{{prefix}}/api/forms/{{.ID}}/archive"><input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/forms"><button type="submit">Archive form</button></form>
 {{end}}
 {{else}}<p>Only admins can change forms.</p>{{.Preview}}{{end}}
@@ -74,7 +74,7 @@
 
 {{define "answers"}}{{template "head" .}}
 <p>{{.Send.client_name}}. {{.Send.matter_number}} {{.Send.matter_name}}. Version {{.Send.version}}.</p>
-<p>Sent {{.Send.sent_at}}. {{.Send.state}}.</p>
+<p>Sent {{.Send.sent_at}}. {{.Send.state_label}}.</p>
 {{range .Send.flags}}<p class="problem">{{.message}}</p>{{end}}
 {{range .Sections}}<section><h2>{{.Title}}</h2>
 {{range .Fields}}<h3>{{.Label}}</h3><p class="answer">{{.Value}}</p>
@@ -91,7 +91,7 @@
 {{template "foot" .}}{{end}}
 
 {{define "client_sends"}}{{template "head" .}}
-<p>Choose a questionnaire.</p><ul>{{range .Sends}}<li><a href="{{link $.Context (printf "/client/questionnaire?send_id=%s" .id)}}">{{.matter_number}} {{.matter_name}}. {{.form_name}}</a>, sent {{.sent_at}}, {{.state}}</li>{{else}}<li>No open questionnaire has been sent. Please contact the firm if you expected one.</li>{{end}}</ul>
+<p>Choose a questionnaire.</p><ul>{{range .Sends}}<li><a href="{{link $.Context (printf "/client/questionnaire?send_id=%s" .id)}}">{{.matter_number}} {{.matter_name}}. {{.form_name}}</a>, sent {{.sent_at}}, {{.state_label}}</li>{{else}}<li>No open questionnaire has been sent. Please contact the firm if you expected one.</li>{{end}}</ul>
 {{template "foot" .}}{{end}}
 
 {{define "client_q"}}{{template "head" .}}

@@ -257,7 +257,7 @@ func TestFormsBrowserEditorAndQuestionnaire(t *testing.T) {
 		t.Fatal("old send changed version")
 	}
 	page = browserGet(t, k, coretest.Staff, "/matter/questionnaires?matter_id="+k.Open, k.Open)
-	for _, word := range []string{"General firm questions", "Avery Sample", "submitted", "1 of 1 answered", "Send another"} {
+	for _, word := range []string{"General firm questions", "Avery Sample", "Submitted", "1 of 1 answered", "Send another"} {
 		if !strings.Contains(page, word) {
 			t.Fatalf("matter tab omitted %s", word)
 		}
@@ -340,7 +340,7 @@ func TestFormsBrowserConditionsFlagsAndMailPermission(t *testing.T) {
 	sf := browserFormAt(t, page, "/api/sends")
 	browserField(t, &sf, "form_id", id)
 	result := browserPost(t, k, k.Staff, sf, http.StatusOK)
-	if !strings.Contains(result, "No questionnaire email was sent") || !strings.Contains(html.UnescapeString(result), "could not check this client's portal access") || strings.Contains(result, "Client portal not installed") {
+	if !strings.Contains(result, "No email was sent because this client can&#39;t sign in to the portal yet.") || !strings.Contains(html.UnescapeString(result), "could not check this client's portal access") || strings.Contains(result, "Client portal not installed") {
 		t.Fatalf("permission result: %s", result)
 	}
 	send := k.moduleString(`SELECT id FROM form_sends LIMIT 1`)

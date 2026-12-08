@@ -18,7 +18,7 @@ func questionnaireSchemas(rt route, op map[string]any) {
 	}
 	answer := obj(map[string]any{"value": map[string]any{}, "unknown": boolean})
 	answers := map[string]any{"type": "object", "additionalProperties": answer}
-	send := obj(map[string]any{"id": str, "matter_id": str, "contact_id": str, "form_name": str, "client_name": str, "matter_name": str, "matter_number": str, "sent_at": str, "state": map[string]any{"type": "string", "enum": []string{"sent", "submitted", "closed"}}, "version": integer, "form_version_id": str, "answers": answers, "history": map[string]any{"type": "array", "items": obj(map[string]any{"question_id": str, "old": str, "new": str, "editor_user_id": str, "editor_name": str, "editor_role": str, "created_at": str})}, "flags": map[string]any{"type": "array", "items": obj(map[string]any{"question_id": str, "message": str})}, "screens": map[string]any{"type": "array", "items": obj(map[string]any{"title": str, "answered": integer, "total": integer})}, "progress": obj(map[string]any{"answered": integer, "total": integer}), "editable": boolean, "submitted_at": str})
+	send := obj(map[string]any{"id": str, "matter_id": str, "contact_id": str, "form_name": str, "client_name": str, "matter_name": str, "matter_number": str, "sent_at": str, "state_label": str, "state": map[string]any{"type": "string", "enum": []string{"sent", "submitted", "closed"}}, "version": integer, "form_version_id": str, "answers": answers, "history": map[string]any{"type": "array", "items": obj(map[string]any{"question_id": str, "old": str, "new": str, "editor_user_id": str, "editor_name": str, "editor_role": str, "created_at": str})}, "flags": map[string]any{"type": "array", "items": obj(map[string]any{"question_id": str, "message": str})}, "screens": map[string]any{"type": "array", "items": obj(map[string]any{"title": str, "answered": integer, "total": integer})}, "progress": obj(map[string]any{"answered": integer, "total": integer}), "editable": boolean, "submitted_at": str})
 	response := any(send)
 	if rt.Path == "/api/home" {
 		item := obj(map[string]any{"id": str, "send_id": str, "question_id": str, "message": str, "client_name": str, "matter_name": str, "matter_number": str, "matter_id": str, "form_name": str, "date": str})
@@ -46,6 +46,8 @@ func questionnaireSchemas(rt route, op map[string]any) {
 	if rt.Method == "POST" {
 		request := obj(map[string]any{})
 		switch {
+		case strings.HasSuffix(rt.Path, "/copy") || strings.HasSuffix(rt.Path, "/archive"):
+			request = obj(map[string]any{})
 		case strings.Contains(rt.Path, "/forms") && !strings.HasSuffix(rt.Path, "/copy") && !strings.HasSuffix(rt.Path, "/archive"):
 			request = obj(map[string]any{"title": str, "definition": formDefinitionSchema(), "triage_maps": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "array", "items": str}}, "disqualifiers": map[string]any{"type": "array", "items": obj(map[string]any{"field_id": str, "op": str, "value": map[string]any{}, "message": str})}, "draft": str, "editor_action": str})
 		case rt.Path == "/api/sends" || strings.HasSuffix(rt.Path, "/questionnaires"):
@@ -69,6 +71,11 @@ func questionnaireSchemas(rt route, op map[string]any) {
 			response = obj(map[string]any{"requested": boolean, "portal": str, "message": str})
 		default:
 			request = obj(map[string]any{"answers": answers})
+		}
+		if strings.Contains(rt.Path, "/forms") && !strings.HasSuffix(rt.Path, "/archive") {
+			request["properties"].(map[string]any)["idempotency_key"] = str
+			params, _ := op["parameters"].([]map[string]any)
+			op["parameters"] = append(params, map[string]any{"name": "Idempotency-Key", "in": "header", "description": "Use this header or the idempotency_key body field. Reusing the key returns the first saved result. Changed details return 409.", "schema": str})
 		}
 		c := content(request)
 		c["application/x-www-form-urlencoded"] = map[string]any{"schema": request}

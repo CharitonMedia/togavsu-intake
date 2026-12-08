@@ -14,14 +14,23 @@ import (
 	"github.com/CharitonMedia/togavsu/pkg/modulekit/forms"
 )
 
-func (s *Server) formSaved(w http.ResponseWriter, r *http.Request, id string, version int) {
-	if wantsPage(r) != "" {
-		s.render(w, http.StatusOK, "form_saved", map[string]any{"Title": "Form saved", "Context": contextToken(r), "ID": id, "Version": version})
+func (s *Server) copyFormAPI(w http.ResponseWriter, r *http.Request, v viewer) {
+	m, err := formOrJSON(r)
+	if err != nil {
+		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "version": version})
-}
-func (s *Server) copyFormAPI(w http.ResponseWriter, r *http.Request, v viewer) {
+	rawRequest, _ := json.Marshal(map[string]any{"idempotency_key": str(m, "idempotency_key")})
+	tx, key, out, err := s.beginFormRequest(r, v, "copy:"+r.PathValue("id"), rawRequest)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	defer tx.Rollback()
+	if out != nil {
+		s.finishFormRequest(w, r, tx, key, out)
+		return
+	}
 	h, ver, err := s.formHead(r.Context(), r.PathValue("id"))
 	if err != nil {
 		s.fail(w, r, err)
@@ -41,11 +50,11 @@ func (s *Server) copyFormAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 	def.Title = h.Title + " copy"
 	raw, _ := json.Marshal(editorDraft{def, triage, rules})
 	id := newID()
-	if err := s.insertForm(r.Context(), id, def.ID, def.Title, def, rules, raw); err != nil {
+	if err := s.insertFormTx(r.Context(), tx, id, def.ID, def.Title, def, rules, raw); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	s.formSaved(w, r, id, one)
+	s.finishFormRequest(w, r, tx, key, map[string]any{"id": id, "version": one})
 }
 func (s *Server) archiveFormAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 	h, _, err := s.formHead(r.Context(), r.PathValue("id"))
@@ -238,9 +247,12 @@ func (s *Server) deliverQuestionnaire(ctx context.Context, v viewer, id, matter,
 			if grantErr := s.grantPortal(ctx, v.Token, id+":questionnaire-portal", contact, email); grantErr != nil {
 				message = "The questionnaire was saved, but Intake could not make this client's portal access. Ask an admin to grant access or approve Intake's client access permission."
 			} else {
-				err = nil
-				access.Active = true
-				message = "Portal access was made. The questionnaire is ready in the client portal."
+				err = s.call(ctx, http.MethodGet, "/api/v1/client-access?contact_id="+url.QueryEscape(contact), v.Token, nil, &access)
+				if err != nil {
+					message = "The questionnaire was saved. Intake could not check this client's portal access after making the account. Ask an admin to check their access."
+				} else {
+					message = "Portal access was made. The questionnaire is ready in the client portal."
+				}
 			}
 		}
 	} else if err != nil {
@@ -250,24 +262,31 @@ func (s *Server) deliverQuestionnaire(ctx context.Context, v viewer, id, matter,
 	if err == nil && !access.Active {
 		message = "The questionnaire was saved, but this client's portal account is inactive. Ask an admin to restore their access."
 	}
-	// Mail is independently optional. The public core mail API resolves the address
-	// and appends a firm-domain portal link without exposing credentials or addresses.
-	var mail struct {
-		Results []struct {
-			Status string `json:"status"`
-		} `json:"results"`
-	}
-	err = s.callIdem(ctx, http.MethodPost, "/api/v1/mail/messages", v.Token, id+":questionnaire-mail", map[string]any{"subject": "Your intake questionnaire", "text": "Please sign in to the client portal and open Intake questionnaire. You can save your answers and return later.", "link_path": "/portal/intake/questionnaire", "matter_id": matter, "to_contact_ids": []string{contact}}, &mail)
-	sent := false
-	for _, result := range mail.Results {
-		if result.Status == "sent" {
-			sent = true
-		}
-	}
-	if err == nil && sent {
-		message += " An email with the portal link was sent."
+	if err != nil || !access.Active {
+		message += " No email was sent because this client can't sign in to the portal yet."
 	} else {
-		message += " No questionnaire email was sent. Ask an admin to check Intake's mail permission and the firm's email settings."
+		var firm firmProfile
+		if err := s.call(ctx, http.MethodGet, "/api/v1/firm-profile", v.Token, nil, &firm); err != nil || strings.TrimSpace(firm.Name) == "" {
+			message += " No questionnaire email was sent. Ask an admin to check the firm's name and Intake's firm profile permission."
+		} else {
+			var mail struct {
+				Results []struct {
+					Status string `json:"status"`
+				} `json:"results"`
+			}
+			err = s.callIdem(ctx, http.MethodPost, "/api/v1/mail/messages", v.Token, id+":questionnaire-mail", map[string]any{"subject": firm.Name + ": your questionnaire is ready", "text": "Sign in to your client portal and open your questionnaire. Your answers save as you go, so you can finish later.", "link_path": "/portal/intake/questionnaire", "matter_id": matter, "to_contact_ids": []string{contact}}, &mail)
+			sent := false
+			for _, result := range mail.Results {
+				if result.Status == "sent" {
+					sent = true
+				}
+			}
+			if err == nil && sent {
+				message += " An email with the portal link was sent."
+			} else {
+				message += " No questionnaire email was sent. Ask an admin to check Intake's mail permission and the firm's email settings."
+			}
+		}
 	}
 	if _, err := s.c.DB.ExecContext(ctx, `UPDATE questionnaire_requests SET delivery_message=$2 WHERE send_id=$1`, id, message); err != nil {
 		return message
@@ -285,9 +304,17 @@ func (s *Server) describeSend(ctx context.Context, v viewer, id string, out map[
 	if err := s.call(ctx, http.MethodGet, "/api/v1/matters/"+url.PathEscape(matter), v.Token, nil, &m); err != nil {
 		return err
 	}
+	switch out["state"] {
+	case "sent":
+		out["state_label"] = "Waiting for your answers"
+	case "submitted":
+		out["state_label"] = "Submitted"
+	default:
+		out["state_label"] = "Closed"
+	}
 	out["matter_name"] = m.Name
 	out["matter_number"] = m.Number
-	out["sent_at"] = at.Format("2006-01-02 15:04 MST")
+	out["sent_at"] = at.In(s.location(ctx, v.Token)).Format("Jan. 2, 2006")
 	if v.firm() {
 		var c coreContact
 		if err := s.call(ctx, http.MethodGet, "/api/v1/contacts/"+url.PathEscape(contact), v.Token, nil, &c); err != nil {

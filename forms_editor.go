@@ -68,6 +68,8 @@ func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, v viewer, 
 	d["ID"] = id
 	d["Version"] = version
 	d["Problem"] = problem
+	d["Key"] = firstNonEmpty(r.FormValue("idempotency_key"), newID())
+	d["CopyKey"] = newID()
 	draft := editorDraft{def, triage, rules}
 	raw, _ := json.Marshal(draft)
 	d["Draft"] = string(raw)

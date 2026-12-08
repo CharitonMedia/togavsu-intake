@@ -7,6 +7,26 @@ import (
 	"strings"
 )
 
+type clientIdentity struct {
+	ID      string `json:"id"`
+	Contact string `json:"linked_contact_id"`
+}
+type clientIdentityKey struct{}
+
+func (s *Server) currentClient(ctx context.Context, v viewer) (clientIdentity, error) {
+	if me, ok := ctx.Value(clientIdentityKey{}).(clientIdentity); ok {
+		return me, nil
+	}
+	var me clientIdentity
+	if err := s.call(ctx, http.MethodGet, "/api/v1/me", v.Token, nil, &me); err != nil {
+		return me, notFound()
+	}
+	if me.ID != v.UserID || me.Contact == "" {
+		return me, notFound()
+	}
+	return me, nil
+}
+
 func (s *Server) sendAccess(ctx context.Context, v viewer, id string) error {
 	var matter, contact string
 	err := s.c.DB.QueryRowContext(ctx, `SELECT matter_id, contact_id FROM form_sends WHERE id = $1`, id).Scan(&matter, &contact)
@@ -20,12 +40,9 @@ func (s *Server) sendAccess(ctx context.Context, v viewer, id string) error {
 		return err
 	}
 	if v.client() && !v.firm() {
-		var me struct {
-			ID      string `json:"id"`
-			Contact string `json:"linked_contact_id"`
-		}
-		if err := s.call(ctx, http.MethodGet, "/api/v1/me", v.Token, nil, &me); err != nil {
-			return notFound()
+		me, err := s.currentClient(ctx, v)
+		if err != nil {
+			return err
 		}
 		if me.ID != v.UserID || me.Contact == "" || me.Contact != contact || (v.MatterID != "" && v.MatterID != matter) {
 			return notFound()
