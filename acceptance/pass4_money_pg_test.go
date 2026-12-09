@@ -119,6 +119,10 @@ func TestPass4MoneyFeesOffAtPay(t *testing.T) {
 			} else {
 				k.coreFees(false, 16300, 42700)
 			}
+			if when == "before submit" {
+				page = k.want(p.browser("POST", "", &f), 409)
+				f = publicFormP2(t, page.Body, "/p/intake/api/public/pay")
+			}
 			page = k.want(p.browser("POST", "", &f), 200)
 			if !strings.Contains(page.Body, "No charge was made.") || len(k.LawPay.Charges()) != 0 || k.payments() != 0 || k.moduleString(`SELECT fee_status FROM leads WHERE id=$1`, lead) != "off" {
 				t.Fatal(page.Body)
@@ -265,7 +269,7 @@ func TestPass4MoneyStaffUnsetPriceReview(t *testing.T) {
 			}
 			k.coreFees(true, 19300, 42700)
 			f.set(t, "payment_token", fakeCardToken(t))
-			page := k.want(k.submitStaffForm(f), 409)
+			page := k.want(k.submitStaffForm(f), 400)
 			if len(k.LawPay.Charges()) != 0 || !strings.Contains(page.Body, "$193.00") {
 				t.Fatal("newly set price was not reviewed before charging")
 			}

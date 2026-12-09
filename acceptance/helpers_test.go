@@ -228,6 +228,10 @@ func (k *kit) phoneBody(in phoneIn) map[string]any {
 		"payment":          pay,
 		"call_notes":       in.notes,
 	}
+	if in.method == "card" {
+		fees := k.want(k.do(coretest.Staff, "GET", "/api/payment-methods", "", nil), 200).JSON["consult_fees"].(map[string]any)
+		body["quoted_standard_cents"], body["quoted_emergency_cents"] = fees["standard_cents"], fees["emergency_cents"]
+	}
 	if len(in.others) > 0 {
 		body["others"] = in.others
 	}

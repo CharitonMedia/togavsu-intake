@@ -137,9 +137,6 @@ func TestPass5ConfirmedChargePrice(t *testing.T) {
 				}
 				f.set(t, "payment_token", fakeCardToken(t))
 				code := 409
-				if channel == "public" && scenario == "after page load" {
-					code = 422
-				}
 				page := k.want(submitMoneyP5(k, p, f), code)
 				if len(k.LawPay.Charges()) != 0 || k.payments() != 0 {
 					t.Fatal("charged unconfirmed terms")

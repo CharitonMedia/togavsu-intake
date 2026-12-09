@@ -117,14 +117,14 @@ func (s *Server) publicBookingFollowup(ctx context.Context, lead leadRow, p lead
 	}
 	mailStatus, mailReason := "not_yet", ""
 	if err == nil {
-		mailStatus, mailReason = s.consultationConfirmation(ctx, "", event, lead.ContactID.String, p.MatterID, method, fee, status, link)
+		mailStatus, mailReason = s.consultationConfirmation(ctx, "", event, lead.ContactID.String, p.MatterID, method, fee, status, link, mail)
 	} else {
 		s.c.Log.Print("intake: booked consultation follow-up lookup failed")
 	}
 	return map[string]any{"portal_status": status, "portal_reason": reason, "portal_mail_status": mail, "confirmation_status": mailStatus, "confirmation_reason": mailReason}
 }
 
-func (s *Server) consultationConfirmation(ctx context.Context, tok, event, contact, matter, method string, fee int, portal, staffLink string) (status, reason string) {
+func (s *Server) consultationConfirmation(ctx context.Context, tok, event, contact, matter, method string, fee int, portal, staffLink string, portalMail ...string) (status, reason string) {
 	// Mail is a documented service operation to parties of this matter. It has
 	// its own optional mail:send approval and is not a public invitation.
 	ctx = withoutPublicStep(ctx)
@@ -141,8 +141,19 @@ func (s *Server) consultationConfirmation(ctx context.Context, tok, event, conta
 		reason = "The confirmation could not be recorded. Contact the client."
 		return
 	}
-	var request string
-	if err := s.c.DB.QueryRowContext(ctx, `SELECT request_json,status,reason FROM booking_confirmations WHERE calendar_event_id=$1`, event).Scan(&request, &status, &reason); err != nil {
+	mail := ""
+	if len(portalMail) > zero {
+		mail = portalMail[zero]
+	}
+	outcome := portal + ":" + mail
+	if _, err := s.c.DB.ExecContext(ctx, `INSERT INTO confirmation_delivery(calendar_event_id) VALUES($1) ON CONFLICT DO NOTHING`, event); err != nil {
+		reason = "The confirmation could not be recorded. Contact the client."
+		return
+	}
+	var request, savedOutcome string
+	var uncertain bool
+	var revision int
+	if err := s.c.DB.QueryRowContext(ctx, `SELECT b.request_json,b.status,b.reason,d.portal_outcome,d.delivery_uncertain,d.request_revision FROM booking_confirmations b JOIN confirmation_delivery d USING(calendar_event_id) WHERE calendar_event_id=$1`, event).Scan(&request, &status, &reason, &savedOutcome, &uncertain, &revision); err != nil {
 		status, reason = "not_sent", "The confirmation could not be read. Contact the client."
 		return
 	}
@@ -150,37 +161,67 @@ func (s *Server) consultationConfirmation(ctx context.Context, tok, event, conta
 		return
 	}
 	status = "not_sent"
-	if request == "" {
-		var err error
-		request, err = s.confirmationRequest(ctx, tok, event, contact, matter, method, fee, portal)
-		if err != nil {
-			reason = followupReason(err) + " Contact the client to confirm the appointment."
-			return
+	// Resolve an uncertain old request before changing any content or key.
+	// A definite non-delivery may then send the updated portal instructions.
+	for attempt := zero; attempt < two; attempt++ {
+		if request == "" || (!uncertain && savedOutcome != outcome) {
+			var err error
+			fresh, err := s.confirmationRequest(ctx, tok, event, contact, matter, method, fee, portal, mail)
+			if err != nil {
+				reason = followupReason(err) + " Contact the client to confirm the appointment."
+				return
+			}
+			if request != "" {
+				revision++
+			}
+			request, savedOutcome, uncertain = fresh, outcome, false
+			if _, err = s.c.DB.ExecContext(ctx, `WITH body AS (UPDATE booking_confirmations SET request_json=$2 WHERE calendar_event_id=$1 RETURNING calendar_event_id) UPDATE confirmation_delivery SET portal_outcome=$3,delivery_uncertain=false,request_revision=$4 WHERE calendar_event_id IN (SELECT calendar_event_id FROM body)`, event, request, outcome, revision); err != nil {
+				reason = "The confirmation could not be recorded. Contact the client."
+				return
+			}
 		}
-		if _, err = s.c.DB.ExecContext(ctx, `UPDATE booking_confirmations SET request_json=$2 WHERE calendar_event_id=$1 AND request_json=''`, event, request); err != nil {
+		if _, err := s.c.DB.ExecContext(ctx, `UPDATE confirmation_delivery SET delivery_uncertain=true WHERE calendar_event_id=$1`, event); err != nil {
 			reason = "The confirmation could not be recorded. Contact the client."
 			return
 		}
-	}
-	var out struct {
-		Results []struct {
-			Status string `json:"status"`
-		} `json:"results"`
-	}
-	err := s.callHdr(ctx, http.MethodPost, "/api/v1/mail/messages", tok, map[string]string{"Idempotency-Key": "intake-confirmation:" + event}, json.RawMessage(request), &out)
-	if err != nil {
-		reason = followupReason(err) + " Check Intake's mail permission and email settings, then contact the client."
-		return
-	}
-	for _, r := range out.Results {
-		if r.Status == "sent" {
-			return "sent", ""
+		var out struct {
+			Results []struct {
+				Status string `json:"status"`
+			} `json:"results"`
+		}
+		key := "intake-confirmation:" + event
+		if revision > zero {
+			key += ":" + strconvI(revision)
+		}
+		err := s.callHdr(ctx, http.MethodPost, "/api/v1/mail/messages", tok, map[string]string{"Idempotency-Key": key}, json.RawMessage(request), &out)
+		if err != nil {
+			var ce *coreError
+			// Transport and server errors can hide a delivered message.
+			if errors.As(err, &ce) && ce.Status >= http.StatusBadRequest && ce.Status < http.StatusInternalServerError && ce.Code != "idempotency_conflict" {
+				_, _ = s.c.DB.ExecContext(context.WithoutCancel(ctx), `UPDATE confirmation_delivery SET delivery_uncertain=false WHERE calendar_event_id=$1`, event)
+			}
+			reason = followupReason(err) + " Check Intake's mail permission and email settings, then contact the client."
+			return
+		}
+		for _, r := range out.Results {
+			if r.Status == "sent" {
+				return "sent", ""
+			}
+		}
+		// Core has definitively answered that this keyed request sent nothing.
+		if _, err := s.c.DB.ExecContext(ctx, `UPDATE confirmation_delivery SET delivery_uncertain=false WHERE calendar_event_id=$1`, event); err != nil {
+			reason = "The confirmation outcome could not be recorded. Contact the client."
+			return
+		}
+		uncertain = false
+		if savedOutcome == outcome {
+			break
 		}
 	}
 	return "not_sent", "Core did not send the confirmation. Check the contact's email and the firm's email settings, then contact the client."
 }
 
-func (s *Server) confirmationRequest(ctx context.Context, tok, event, contact, matter, method string, fee int, portal string) (string, error) {
+func (s *Server) confirmationRequest(ctx context.Context, tok, event, contact, matter, method string, fee int, portal, portalMail string) (string, error) {
 	var firm firmProfile
 	if err := s.call(ctx, http.MethodGet, "/api/v1/firm-profile", tok, nil, &firm); err != nil {
 		return "", err
@@ -212,6 +253,9 @@ func (s *Server) confirmationRequest(ctx context.Context, tok, event, contact, m
 		}
 	}
 	paid := "no charge"
+	if method == "unpaid" {
+		paid = "none yet"
+	}
 	if method == "card" || method == "check" || method == "cash" {
 		paid = money(fee)
 	}
@@ -221,7 +265,11 @@ func (s *Server) confirmationRequest(ctx context.Context, tok, event, contact, m
 	}
 	body := map[string]any{"subject": firm.Name + ": Consultation Confirmed", "text": text, "matter_id": matter, "to_contact_ids": []string{contact}}
 	if portal == "created" {
-		body["text"] = text + "\nYour sign-in details arrive in a separate email from the firm."
+		if portalMail == "sent" {
+			body["text"] = text + "\nYour sign-in details arrive in a separate email from the firm."
+		} else {
+			body["text"] = text + "\nThe firm will help you sign in."
+		}
 	}
 	if portal == portalMade || portal == "created" || portal == "conflict" {
 		body["link_path"] = "/portal/intake/questionnaire?matter_id=" + matter

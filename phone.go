@@ -192,32 +192,24 @@ func (s *Server) phoneIntakeAPI(w http.ResponseWriter, r *http.Request, v viewer
 	if key := strings.TrimSpace(r.Header.Get("Idempotency-Key")); key != "" {
 		in.IdempotencyKey = key
 	}
-	// A fresh browser form carries both displayed prices, so switching Emergency
-	// still submits the price staff saw. Existing intents remain recovery-only.
-	if wantsPage(r) != "" && in.Method == "card" {
+	if in.Method == "card" {
 		quote := "quoted_standard_cents"
 		if in.Emergency {
 			quote = "quoted_emergency_cents"
 		}
-		quoted, knownQuote := num(m, quote)
-		if _, hasQuote := m[quote]; hasQuote {
-			var exists bool
-			err := s.c.DB.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM card_intents i WHERE workflow_key=$1 AND (NULLIF(result_json,'')::jsonb->>'status'='approved' OR (COALESCE(NULLIF(result_json,'')::jsonb->>'status','')<>'declined' AND NOT EXISTS(SELECT 1 FROM card_rejections r WHERE r.intent_id=i.intent_id) AND EXISTS(SELECT 1 FROM card_tokens t WHERE t.workflow_key=i.workflow_key))))`, in.IdempotencyKey).Scan(&exists)
-			if err == nil && !exists {
-				var fees consultFees
-				fees, err = s.consultFees(r.Context(), v.Token)
-				if err == nil && fees.Enabled {
-					var current int
-					current, err = fees.amount(in.Emergency)
-					if err == nil && (!knownQuote || quoted != current) {
-						err = conflictErr("consult_fee_changed", "The consultation fee has changed. Review the current fee, then try again.", nil)
-					}
-				}
-			}
-			if err != nil {
+		quoted, known := num(m, quote)
+		if !known {
+			err = missingQuote(quote)
+		} else {
+			err = s.checkCardQuote(r.Context(), v.Token, in.IdempotencyKey, in.Emergency, quoted, nil)
+		}
+		if err != nil {
+			if wantsPage(r) != "" {
 				s.renderPhone(w, r, v, in, err)
-				return
+			} else {
+				s.fail(w, r, err)
 			}
+			return
 		}
 	}
 	out, err := s.takeCall(r.Context(), v, in)
@@ -343,7 +335,7 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	}
 	var fee int
 	var originalProvider string
-	err = s.c.DB.QueryRowContext(ctx, `SELECT amount_cents,provider_module_id FROM card_intents WHERE workflow_key=$1 AND NOT EXISTS(SELECT 1 FROM card_rejections r WHERE r.intent_id=card_intents.intent_id AND r.code IN ('consult_fee_off','consult_fee_unset','consult_fee_changed'))`, in.IdempotencyKey).Scan(&fee, &originalProvider)
+	err = s.c.DB.QueryRowContext(ctx, `SELECT amount_cents,provider_module_id FROM card_intents WHERE workflow_key=$1 AND NOT EXISTS(SELECT 1 FROM card_rejections r WHERE r.intent_id=card_intents.intent_id AND r.code IN ('consult_fee_off','consult_fee_unset','consult_fee_changed')) AND NOT EXISTS(SELECT 1 FROM card_fee_resets f WHERE f.intent_id=card_intents.intent_id)`, in.IdempotencyKey).Scan(&fee, &originalProvider)
 	hadCard := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -386,7 +378,7 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 			return nil, unprocessable("Choose a payment method.", nil)
 		}
 	}
-	// A number from the caller is ignored. The original firm price is the amount.
+	// The quote guards confirmation; the server alone sets the charge amount.
 	in.AmountCents = fee
 	legacyDigest, err := legacyCardDigest(in)
 	if err != nil {

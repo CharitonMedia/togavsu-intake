@@ -383,6 +383,12 @@ func (s *Server) publicPay(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	if str(m, "method") == "card" {
+		if _, known := num(m, "amount_cents"); !known {
+			s.fail(w, r, missingQuote("amount_cents"))
+			return
+		}
+	}
 	lead, err := s.leadForStep(r, str(m, "lead_id"))
 	if err != nil {
 		s.fail(w, r, err)
@@ -420,6 +426,12 @@ func (s *Server) publicPay(w http.ResponseWriter, r *http.Request) {
 	if err := json.Unmarshal([]byte(lead.Payload), &p); err != nil {
 		s.fail(w, r, err)
 		return
+	}
+	if p.Paid {
+		if _, known := num(m, "amount_cents"); !known {
+			s.fail(w, r, missingQuote("amount_cents"))
+			return
+		}
 	}
 	if lead.Step == "booked" || lead.Step == "paid" {
 		followup := s.publicBookingFollowup(r.Context(), lead, p)
@@ -500,7 +512,7 @@ func (s *Server) payPublic(ctx context.Context, lead leadRow, p leadPayload, m m
 	}
 	var fee int
 	var provider, storedReceipt string
-	err = s.c.DB.QueryRowContext(ctx, `SELECT amount_cents,provider_module_id,result_json FROM card_intents WHERE workflow_key=$1 AND NOT EXISTS(SELECT 1 FROM card_rejections r WHERE r.intent_id=card_intents.intent_id AND r.code IN ('consult_fee_off','consult_fee_unset','consult_fee_changed'))`, key).Scan(&fee, &provider, &storedReceipt)
+	err = s.c.DB.QueryRowContext(ctx, `SELECT amount_cents,provider_module_id,result_json FROM card_intents WHERE workflow_key=$1 AND NOT EXISTS(SELECT 1 FROM card_rejections r WHERE r.intent_id=card_intents.intent_id AND r.code IN ('consult_fee_off','consult_fee_unset','consult_fee_changed')) AND NOT EXISTS(SELECT 1 FROM card_fee_resets f WHERE f.intent_id=card_intents.intent_id)`, key).Scan(&fee, &provider, &storedReceipt)
 	hadCard := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -532,22 +544,30 @@ func (s *Server) payPublic(ctx context.Context, lead leadRow, p leadPayload, m m
 	if feeDue {
 		fee, provider = zero, ""
 	}
-	if sent, ok := num(m, "amount_cents"); ok && sent != fee && feesEnabled && !feeDue && !hadTerms {
-		return nil, &inputError{Status: http.StatusUnprocessableEntity, Code: "consult_fee_changed", Msg: "The consultation fee has changed. Review the current fee, then try again."}
-	}
 	if a := str(m, "practice_area_id"); a != "" && a != areaOf(lead) {
 		return nil, unprocessable("The practice area is fixed on the lead.", nil)
 	}
 	method := str(m, "method")
-	if method != "" && method != "card" {
-		return nil, unprocessable("Public intake accepts card only. Staff can record other arrangements.", nil)
-	}
 	if hadTerms {
 		provider = terms.Provider
 	} else if !hadCard {
 		if feesEnabled && !feeDue {
 			provider, _ = s.cardProcessor(ctx, "")
 		}
+	}
+	quoted, known := num(m, "amount_cents")
+	freshTerms := !hadTerms && !hadCard
+	cardPayment := provider != "" || (method == "card" && freshTerms)
+	if !feeDue && (cardPayment || (feesEnabled && known && freshTerms)) {
+		if !known {
+			return nil, missingQuote("amount_cents")
+		}
+		if err := s.checkCardQuote(ctx, "", key, p.Emergency, quoted, &fee); err != nil {
+			return nil, err
+		}
+	}
+	if method != "" && method != "card" {
+		return nil, unprocessable("Public intake accepts card only. Staff can record other arrangements.", nil)
 	}
 	if feesEnabled && !feeDue && provider == "" && method == "card" {
 		return nil, unprocessable("Card payments need a payment processor. Please contact the firm.", nil)

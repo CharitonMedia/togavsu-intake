@@ -3,6 +3,7 @@ package intake
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -53,10 +54,14 @@ func lawPayFeeType(emergency bool) string {
 func (s *Server) lawPayCharge(ctx context.Context, tok, key, intent, token string, amount int) (modulekit.ProcessorPaymentResult, error) {
 	result := modulekit.ProcessorPaymentResult{IntentID: intent, AmountCents: modulekit.Cents(amount), Destination: "operating"}
 	var feeType, contactID string
-	if err := s.c.DB.QueryRowContext(ctx, `SELECT fee_type,COALESCE(contact_id,'') FROM lawpay_charges WHERE intent_id=$1`, intent).Scan(&feeType, &contactID); err != nil {
+	var expectedSent sql.NullBool
+	if err := s.c.DB.QueryRowContext(ctx, `SELECT c.fee_type,COALESCE(c.contact_id,''),s.expected_amount_sent FROM lawpay_charges c LEFT JOIN lawpay_charge_shapes s USING(intent_id) WHERE c.intent_id=$1`, intent).Scan(&feeType, &contactID, &expectedSent); err != nil {
 		return result, err
 	}
-	body := operatingChargeRequest{TokenID: token, FeeType: feeType, ContactID: contactID, IntakeReference: key, ExpectedAmountCents: amount}
+	body := operatingChargeRequest{TokenID: token, FeeType: feeType, ContactID: contactID, IntakeReference: key}
+	if expectedSent.Valid && expectedSent.Bool {
+		body.ExpectedAmountCents = &amount
+	}
 	var out struct {
 		OK            bool   `json:"ok"`
 		PaymentID     string `json:"payment_id"`
@@ -66,6 +71,18 @@ func (s *Server) lawPayCharge(ctx context.Context, tok, key, intent, token strin
 		Processor     string `json:"processor"`
 	}
 	err := s.callHdr(ctx, http.MethodPost, "/api/v1/operating/pay", tok, map[string]string{"Idempotency-Key": "intake-lawpay:" + intent}, body, &out)
+	// Existing rows predate body-shape tracking. Replay the older body first.
+	// A core idempotency conflict proves that body was never accepted, so it
+	// is safe to try the Pass 5 shape with the same key and token.
+	if !expectedSent.Valid && isCode(err, "idempotency_conflict") {
+		body.ExpectedAmountCents = &amount
+		err = s.callHdr(ctx, http.MethodPost, "/api/v1/operating/pay", tok, map[string]string{"Idempotency-Key": "intake-lawpay:" + intent}, body, &out)
+	}
+	if !expectedSent.Valid && err == nil {
+		if _, saveErr := s.c.DB.ExecContext(ctx, `INSERT INTO lawpay_charge_shapes(intent_id,expected_amount_sent) VALUES($1,$2) ON CONFLICT DO NOTHING`, intent, body.ExpectedAmountCents != nil); saveErr != nil {
+			return result, saveErr
+		}
+	}
 	if feeRefusal(err) {
 		return result, s.rejectFeeIntent(ctx, key, intent, tokenFingerprint(token), err)
 	}
@@ -102,7 +119,7 @@ func (s *Server) lawPayCharge(ctx context.Context, tok, key, intent, token strin
 // bindLawPayCharge fixes the fee type and contact of a new intent before its
 // first charge request, so every replay sends the same body.
 func (s *Server) bindLawPayCharge(ctx context.Context, key, intent, feeType, contactID string) error {
-	_, err := s.c.DB.ExecContext(ctx, `INSERT INTO lawpay_charges(intent_id,workflow_key,fee_type,contact_id,created_at) VALUES ($1,$2,$3,NULLIF($4,''),$5) ON CONFLICT (intent_id) DO NOTHING`, intent, key, feeType, contactID, s.now())
+	_, err := s.c.DB.ExecContext(ctx, `WITH fresh AS (INSERT INTO lawpay_charges(intent_id,workflow_key,fee_type,contact_id,created_at) VALUES ($1,$2,$3,NULLIF($4,''),$5) ON CONFLICT (intent_id) DO NOTHING RETURNING intent_id) INSERT INTO lawpay_charge_shapes(intent_id,expected_amount_sent) SELECT intent_id,true FROM fresh`, intent, key, feeType, contactID, s.now())
 	return err
 }
 
@@ -179,9 +196,9 @@ func (s *Server) insertCall(ctx context.Context, operatingPaymentID, query strin
 	return tx.Commit()
 }
 
-// Every new charge and recovery sends the original confirmed price.
+// New charges send the confirmed price; recovery preserves the original shape.
 type operatingChargeRequest struct {
-	ExpectedAmountCents int    `json:"expected_amount_cents"`
+	ExpectedAmountCents *int   `json:"expected_amount_cents,omitempty"`
 	TokenID             string `json:"token_id"`
 	FeeType             string `json:"fee_type"`
 	ContactID           string `json:"contact_id,omitempty"`

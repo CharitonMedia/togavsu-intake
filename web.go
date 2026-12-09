@@ -137,7 +137,11 @@ func statusOf(err error) (int, map[string]any) {
 			return ce.Status, map[string]any{"code": ce.Code, "message": feeOffMessage}
 		}
 		if ce.Code == "consult_fee_changed" {
-			return http.StatusConflict, map[string]any{"code": ce.Code, "message": "The consultation fee has changed. Review the current fee, then try again."}
+			body := map[string]any{"code": ce.Code, "message": "The consultation fee has changed. Review the current fee, then try again."}
+			for k, v := range ce.Details {
+				body[k] = v
+			}
+			return http.StatusConflict, body
 		}
 		if ce.Code == "consult_fee_unset" {
 			return ce.Status, map[string]any{"code": ce.Code, "message": feeUnsetMessage}

@@ -64,7 +64,7 @@ func (s *Server) authorizeCard(ctx context.Context, tok, key, provider, digest, 
 	// These refusals happen before the processor. No financial outcome needs
 	// recovery, so a new attempt may use the current fee and a fresh core key.
 	var feeRefused bool
-	if err := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM card_rejections WHERE intent_id=$1 AND code IN ('consult_fee_off','consult_fee_unset','consult_fee_changed'))`, intent).Scan(&feeRefused); err != nil {
+	if err := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM card_rejections WHERE intent_id=$1 AND code IN ('consult_fee_off','consult_fee_unset','consult_fee_changed') UNION ALL SELECT 1 FROM card_fee_resets WHERE intent_id=$1)`, intent).Scan(&feeRefused); err != nil {
 		return result, err
 	}
 	if feeRefused {
@@ -238,7 +238,11 @@ func (s *Server) authorizeCard(ctx context.Context, tok, key, provider, digest, 
 					status, body = statusOf(feeErr)
 					code, message = str(body, "code"), feeErr.Error()
 				}
-				priceRefusal = &coreError{Status: status, Code: code, Detail: message}
+				currentAmount := fees.Standard
+				if terms.FeeType == feeEmergency {
+					currentAmount = fees.Emergency
+				}
+				priceRefusal = &coreError{Status: status, Code: code, Detail: message, Details: map[string]any{"amount_cents": currentAmount, "enabled": fees.Enabled}}
 			}
 		}
 
@@ -506,6 +510,9 @@ func (s *Server) rejectFeeIntent(ctx context.Context, key, intent, fingerprint s
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO card_rejections(intent_id,workflow_key,token_sha256,http_status,code,attempted_at) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (intent_id) DO NOTHING`, intent, key, fingerprint, refusal.Status, refusal.Code, s.now()); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO card_fee_resets(intent_id,workflow_key) VALUES($1,$2) ON CONFLICT DO NOTHING`, intent, key); err != nil {
 		return err
 	}
 	for _, table := range []string{"continuation_decisions", "continuation_terms"} {

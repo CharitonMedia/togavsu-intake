@@ -115,7 +115,7 @@ func TestPass2StaffFeesFromRenderedForms(t *testing.T) {
 			if urgent {
 				f.set(t, "emergency", "true")
 			}
-			r := k.want(k.submitStaffForm(f), 422)
+			r := k.want(k.submitStaffForm(f), 400)
 			if !strings.Contains(r.Body, "Set the consultation fee in Admin &gt; Payments.") || k.matters() != beforeM || len(k.LawPay.Charges()) != beforeC {
 				t.Fatal(r.Body)
 			}
@@ -372,6 +372,10 @@ func TestPass2PublicServerFees(t *testing.T) {
 					t.Fatal(paymentPage.Body)
 				}
 				body["method"], body["payment_token"] = "card", fakeCardToken(t)
+				body["amount_cents"] = 16300
+				if urgent {
+					body["amount_cents"] = 42700
+				}
 			}
 			beforeP := k.payments()
 			if !enabled {

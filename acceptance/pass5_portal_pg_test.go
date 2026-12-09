@@ -225,6 +225,11 @@ func TestPass5PublicPortalInvitation(t *testing.T) {
 			if scenario == "sent" && !strings.Contains(mails[0], "sign-in details arrive in a separate email from the firm") {
 				t.Fatal(mails[0])
 			}
+			if scenario == "skipped" || scenario == "failed" {
+				if strings.Contains(mails[0], "sign-in details arrive") || !strings.Contains(mails[0], "The firm will help you sign in.") {
+					t.Fatal(mails[0])
+				}
+			}
 			for _, msg := range mails {
 				if strings.Contains(msg, "Temporary password:") {
 					t.Fatal("intake sent credentials")

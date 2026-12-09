@@ -37,7 +37,16 @@ func publicOperation(rt route, op map[string]any) {
 		if rt.Path == "/api/public/lead" {
 			required = append(required, "practice_area_id")
 		}
-		op["requestBody"] = staffSchema{"required": true, "content": staffSchema{"application/json": staffSchema{"schema": staffObject(props, required...)}, "application/x-www-form-urlencoded": staffSchema{"schema": staffObject(props, required...)}}}
+		op["requestBody"] = staffSchema{"required": true, "content": staffSchema{"application/json": staffSchema{"schema": publicRequestSchema(rt.Path, props, required)}, "application/x-www-form-urlencoded": staffSchema{"schema": publicRequestSchema(rt.Path, props, required)}}}
 	}
-	op["responses"] = staffSchema{"200": staffResponse("Success", response), "201": staffResponse("Created", response), "303": staffSchema{"description": "Follow Location to the next public page"}, "409": staffResponse("Review the current consultation fee before a new charge", staffObject(staffSchema{"code": text, "message": text})), "422": staffResponse("Correct the request", staffObject(staffSchema{"code": text, "message": text}))}
+	op["responses"] = staffSchema{"400": staffResponse("Card requests require amount_cents with the amount the caller reviewed", staffObject(staffSchema{"code": text, "message": text})), "200": staffResponse("Success", response), "201": staffResponse("Created", response), "303": staffSchema{"description": "Follow Location to the next public page"}, "409": staffResponse("Review the current consultation fee before a new charge", staffObject(staffSchema{"code": text, "message": text, "amount_cents": staffSchema{"type": []string{"integer", "null"}}, "enabled": boolean})), "422": staffResponse("Correct the request", staffObject(staffSchema{"code": text, "message": text}))}
+}
+
+func publicRequestSchema(path string, props staffSchema, required []string) staffSchema {
+	schema := staffObject(props, required...)
+	if path == "/api/public/pay" {
+		schema["description"] = "For every card request, send amount_cents from the payment page. Missing amounts return 400 validation; a changed amount returns 409 consult_fee_changed with current amount_cents and enabled before a new intent or charge. No amount is needed for a fee-due or fees-off booking."
+		schema["allOf"] = []any{staffSchema{"if": staffObject(staffSchema{"method": staffSchema{"const": "card"}}, "method"), "then": staffSchema{"required": []string{"amount_cents"}}}}
+	}
+	return schema
 }

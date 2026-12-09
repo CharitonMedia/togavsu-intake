@@ -38,7 +38,7 @@ func TestReviewPublicCardRecording(t *testing.T) {
 			token := fakeCardToken(t)
 			body := map[string]any{"step_token": p.tok, "lead_id": lead, "method": "card", "payment_token": token, "amount_cents": feeCents}
 			body["amount_cents"] = 1
-			k.want(p.do("POST", "/p/intake/api/public/pay", body), http.StatusUnprocessableEntity)
+			k.want(p.do("POST", "/p/intake/api/public/pay", body), http.StatusConflict)
 			if ctl.processor.Charges() != 0 || k.matters() != beforeM {
 				t.Fatal("changed amount reached processor or created matter")
 			}

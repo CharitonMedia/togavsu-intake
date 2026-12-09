@@ -35,6 +35,8 @@ type intakeSettingsStatus struct {
 	PracticeAreasAvailable bool        `json:"practice_areas_available"`
 	Message                string      `json:"message"`
 	ConsultFees            consultFees `json:"consult_fees"`
+	ConsultFeesAvailable   bool        `json:"consult_fees_available"`
+	ConsultFeesMessage     string      `json:"consult_fees_message"`
 }
 
 func (s *Server) settingsStatus(ctx context.Context) (intakeSettingsStatus, error) {
@@ -47,7 +49,11 @@ func (s *Server) settingsStatus(ctx context.Context) (intakeSettingsStatus, erro
 		status.Message = "Online intake is unavailable because the firm has no active practice areas. Ask an admin to activate a practice area in core."
 	}
 	status.ConsultFees, err = s.consultFees(ctx, "")
-	return status, err
+	status.ConsultFeesAvailable = err == nil
+	if err != nil {
+		status.ConsultFeesMessage = "Consultation fees are unavailable. Check Admin > Payments or try again."
+	}
+	return status, nil
 }
 
 func (s *Server) settingsStatusAPI(w http.ResponseWriter, r *http.Request, v viewer) {
@@ -68,12 +74,17 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, v viewer) 
 	data := s.formPageData(r, v, "Intake settings")
 	data["DirectoryMessage"] = status.Message
 	data["ChargingEnabled"] = status.ConsultFees.Enabled
+	data["FeesAvailable"] = status.ConsultFeesAvailable
+	data["FeesMessage"] = status.ConsultFeesMessage
 	data["StandardFee"], data["EmergencyFee"] = "Not set", "Not set"
 	if status.ConsultFees.Standard != nil {
 		data["StandardFee"] = money(*status.ConsultFees.Standard)
 	}
 	if status.ConsultFees.Emergency != nil {
 		data["EmergencyFee"] = money(*status.ConsultFees.Emergency)
+	}
+	if !status.ConsultFeesAvailable {
+		data["StandardFee"], data["EmergencyFee"] = "Unavailable", "Unavailable"
 	}
 	if v.admin() {
 		settings, err := s.settings(r.Context())

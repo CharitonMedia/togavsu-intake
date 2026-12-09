@@ -47,10 +47,11 @@ func publicStepOf(ctx context.Context) string {
 
 // coreError is a non-success answer from the core, with its Problem code.
 type coreError struct {
-	Status int
-	Code   string
-	Detail string
-	Path   string
+	Details map[string]any
+	Status  int
+	Code    string
+	Detail  string
+	Path    string
 }
 
 func (e *coreError) Error() string {
@@ -70,10 +71,11 @@ func isCode(err error, code string) bool {
 func readProblem(resp *http.Response, path string) error {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, int64(mbBytes)))
 	var p struct {
-		Code    string `json:"code"`
-		Detail  string `json:"detail"`
-		Message string `json:"message"`
-		Error   string `json:"error"` // the core's payment routes
+		Details map[string]any `json:"details"`
+		Code    string         `json:"code"`
+		Detail  string         `json:"detail"`
+		Message string         `json:"message"`
+		Error   string         `json:"error"` // the core's payment routes
 	}
 	_ = json.Unmarshal(raw, &p)
 	detail := p.Detail
@@ -83,7 +85,7 @@ func readProblem(resp *http.Response, path string) error {
 	if detail == "" {
 		detail = p.Error
 	}
-	return &coreError{Status: resp.StatusCode, Code: p.Code, Detail: detail, Path: path}
+	return &coreError{Status: resp.StatusCode, Code: p.Code, Detail: detail, Path: path, Details: p.Details}
 }
 
 func success(code int) bool { return code >= http.StatusOK && code < http.StatusMultipleChoices }

@@ -100,7 +100,7 @@ func TestPass2Fix1FeeRefusalRetry(t *testing.T) {
 				} else {
 					// Agents retain the fee refusal. Browser off/unset fallback is
 					// covered separately and now finishes without a card charge.
-					k.want(p.do("POST", "/p/intake/api/public/pay", map[string]any{"step_token": p.tok, "lead_id": lead, "method": "card", "payment_token": token}), 422)
+					k.want(p.do("POST", "/p/intake/api/public/pay", map[string]any{"step_token": p.tok, "lead_id": lead, "method": "card", "payment_token": token, "amount_cents": 16300}), 422)
 				}
 				old := k.moduleString(`SELECT intent_id FROM card_intents WHERE workflow_key=$1`, key)
 				if k.moduleCount(`SELECT count(*) FROM card_rejections WHERE intent_id=$1 AND code=$2`, old, code) != 1 || len(k.LawPay.Charges()) != 0 {
@@ -119,7 +119,7 @@ func TestPass2Fix1FeeRefusalRetry(t *testing.T) {
 					f.set(t, "payment_token", token)
 					k.want(k.submitStaffForm(f), 200)
 				} else {
-					page := k.want(p.browser("POST", "", &f), 422)
+					page := k.want(p.browser("POST", "", &f), 409)
 					if len(k.LawPay.Charges()) != 0 || !strings.Contains(page.Body, "$191.00") {
 						t.Fatal("new price not reviewed")
 					}
@@ -300,7 +300,7 @@ func TestPass2Fix1FeeResetPreservesCardHistory(t *testing.T) {
 	k.LawPay.Approve()
 	transport.beforeCharge = func() { k.coreFees(false, 16300, 42700) }
 	transport.armed.Store(true)
-	k.want(p.do("POST", "/p/intake/api/public/pay", map[string]any{"step_token": p.tok, "lead_id": lead, "method": "card", "payment_token": fresh}), 422)
+	k.want(p.do("POST", "/p/intake/api/public/pay", map[string]any{"step_token": p.tok, "lead_id": lead, "method": "card", "payment_token": fresh, "amount_cents": 16300}), 422)
 	// Resolve the refused intent through the rendered staff form.
 	home := k.want(k.do(coretest.Staff, "GET", "/home", "", nil), 200)
 	resolve := publicFormP2(t, home.Body, "/m/intake/api/leads/"+lead+"/resolve")
@@ -309,7 +309,7 @@ func TestPass2Fix1FeeResetPreservesCardHistory(t *testing.T) {
 		t.Fatal("staff did not resolve the old refusal")
 	}
 	k.coreFees(true, 19100, 42700)
-	k.want(p.do("POST", "/p/intake/api/public/pay", map[string]any{"step_token": p.tok, "lead_id": lead, "method": "card", "payment_token": declined}), 402)
+	k.want(p.do("POST", "/p/intake/api/public/pay", map[string]any{"step_token": p.tok, "lead_id": lead, "method": "card", "payment_token": declined, "amount_cents": 19100}), 402)
 	if len(k.LawPay.Charges()) != 1 {
 		t.Fatal("price reset reused an older declined token")
 	}

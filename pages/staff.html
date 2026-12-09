@@ -99,7 +99,7 @@
 <p>Source: {{index .Lead "source"}}; status: {{statusLabel (index .Lead "step")}}</p>
 <dl>{{with index .Lead "street_address"}}<dt>Street address</dt><dd>{{.}}</dd>{{end}}{{with index .Lead "city"}}<dt>City</dt><dd>{{.}}</dd>{{end}}{{with index .Lead "region"}}<dt>State</dt><dd>{{.}}</dd>{{end}}{{with index .Lead "postal_code"}}<dt>ZIP</dt><dd>{{.}}</dd>{{end}}{{with index .Lead "referral_source"}}<dt>Referral source</dt><dd>{{.}}</dd>{{end}}{{with index .Lead "other_party_date_of_birth"}}<dt>Other party's date of birth</dt><dd>{{.}}</dd>{{end}}</dl>
 {{with index .Lead "address_reason"}}<p>{{.}}</p>{{end}}
-{{with index .Lead "portal_status"}}<p>{{if eq . "created"}}Portal account created. Invitation email: {{index $.Lead "portal_mail_status"}}. {{index $.Lead "portal_reason"}}{{else if eq . "conflict"}}Portal account already exists or email is in use. {{index $.Lead "portal_reason"}}{{else if eq . "made"}}Portal access made.{{else}}Portal access not made. {{index $.Lead "portal_reason"}}{{end}}</p>{{end}}
+{{with index .Lead "portal_status"}}{{if ne . "not_yet"}}<p>{{if eq . "created"}}Portal account created. Invitation email: {{index $.Lead "portal_mail_status"}}. {{index $.Lead "portal_reason"}}{{else if eq . "conflict"}}Portal account already exists or email is in use. {{index $.Lead "portal_reason"}}{{else if eq . "made"}}Portal access made.{{else}}Portal access not made. {{index $.Lead "portal_reason"}}{{end}}</p>{{end}}{{end}}
 {{with index .Lead "confirmation_status"}}<p>{{if eq . "sent"}}Confirmation email sent.{{else}}Confirmation email not sent. {{index $.Lead "confirmation_reason"}}{{end}}</p>{{end}}
 {{with index .Lead "video_join_url"}}<p><a href="{{.}}">Join video consult</a></p>{{end}}
 {{with index .Lead "video_message"}}<p class="problem">{{.}}</p>{{end}}
@@ -108,7 +108,7 @@
 {{define "settings"}}{{template "head" .}}
 <h2>Online intake</h2>
 <p>{{.DirectoryMessage}}</p>
-<p>Consultation charging: {{if .ChargingEnabled}}on{{else}}off{{end}}.</p>
+{{if .FeesAvailable}}<p>Consultation charging: {{if .ChargingEnabled}}on{{else}}off{{end}}.</p>{{else}}<p>{{.FeesMessage}}</p>{{end}}
 <dl><dt>Standard consultation</dt><dd>{{.StandardFee}}</dd><dt>Emergency consultation</dt><dd>{{.EmergencyFee}}</dd></dl>
 <p>Change the public intake switch and booking rules in Admin &gt; Modules. Change consultation fees in Admin &gt; Payments.</p>
 {{if .Admin}}<details><summary>Current module settings</summary><dl>{{range $key, $value := .Settings}}<dt>{{$key}}</dt><dd>{{$value}}</dd>{{end}}</dl></details>{{end}}
