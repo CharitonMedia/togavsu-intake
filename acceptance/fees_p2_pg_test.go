@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -175,7 +176,7 @@ func TestPass2PublicRenderedFlows(t *testing.T) {
 			k.coreFees(mode != "off", 16300, 42700)
 			p := k.public("pass2-browser")
 			page := k.want(p.browser("GET", "/p/intake/start", nil), 200)
-			if mode == "off" && strings.Contains(strings.ToLower(page.Body), "fee") {
+			if mode == "off" && mentionsFeeP2(page.Body) {
 				t.Fatal("off flow mentioned fees")
 			}
 			f := publicFormP2(t, page.Body, "/p/intake/triage")
@@ -227,7 +228,7 @@ func TestPass2PublicRenderedFlows(t *testing.T) {
 				if k.LawPay.Charges()[0].Amount != jsonNumberP2(want) {
 					t.Fatal(k.LawPay.Charges())
 				}
-			} else if strings.Contains(strings.ToLower(page.Body), "fee") || !strings.Contains(page.Loc, "/questionnaire") || len(k.LawPay.Charges()) != 0 || k.payments() != beforeP {
+			} else if mentionsFeeP2(page.Body) || !strings.Contains(page.Loc, "/questionnaire") || len(k.LawPay.Charges()) != 0 || k.payments() != beforeP {
 				t.Fatal(page.Body)
 			}
 			f = publicFormP2(t, page.Body, "/p/intake/api/public/questionnaire")
@@ -382,7 +383,7 @@ func TestPass2PublicServerFees(t *testing.T) {
 				bookingPage := k.want(p.browser("GET", "/p/intake/booking?lead="+lead+"&step_token="+p.tok, nil), 200)
 				bookingForm := publicFormP2(t, bookingPage.Body, "/p/intake/api/public/book")
 				questionnaire := k.want(p.browser("POST", "", &bookingForm), 200)
-				if !strings.Contains(questionnaire.Loc, "/questionnaire") || strings.Contains(strings.ToLower(questionnaire.Body), "fee") {
+				if !strings.Contains(questionnaire.Loc, "/questionnaire") || mentionsFeeP2(questionnaire.Body) {
 					t.Fatal(questionnaire.Body)
 				}
 				p.tok = stepToken(questionnaire.Body)
@@ -464,3 +465,11 @@ func TestPass2PublicUnsetFee(t *testing.T) {
 		})
 	}
 }
+
+// mentionsFeeP2 reports whether a page talks about a fee. It matches whole
+// words only, so a random hex token such as a CSRF value cannot trip it.
+func mentionsFeeP2(body string) bool {
+	return feeWordP2.MatchString(body)
+}
+
+var feeWordP2 = regexp.MustCompile(`(?i)\bfees?\b`)
