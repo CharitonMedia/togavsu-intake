@@ -3,7 +3,7 @@ module github.com/CharitonMedia/togavsu-intake
 go 1.27
 
 require (
-	github.com/CharitonMedia/togavsu v1.0.1-0.20261208025904-5c8791867e70
+	github.com/CharitonMedia/togavsu v1.0.1-0.20261209105401-47366bf2d3a3
 	github.com/jackc/pgx/v5 v5.13.0
 )
 
@@ -21,6 +21,3 @@ require (
 	golang.org/x/text v0.44.0 // indirect
 	rsc.io/qr v0.2.0 // indirect
 )
-
-// local core snapshot; replaced by a pinned version before merge
-replace github.com/CharitonMedia/togavsu => /work/zz-intake/core-snap4
