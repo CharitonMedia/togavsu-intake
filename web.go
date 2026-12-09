@@ -68,7 +68,7 @@ func contextToken(r *http.Request) string {
 	return ""
 }
 
-var errNoViewer = errors.New("sign in through Togavsu")
+var errNoViewer = errors.New("Sign in through Togavsu and open Intake again.")
 
 func (s *Server) viewer(r *http.Request) (viewer, error) {
 	tok := contextToken(r)
@@ -100,11 +100,11 @@ type inputError struct {
 func (e *inputError) Error() string { return e.Msg }
 
 func notFound() error {
-	return &inputError{Status: http.StatusNotFound, Code: "not_found", Msg: "not found"}
+	return &inputError{Status: http.StatusNotFound, Code: "not_found", Msg: "This record is unavailable. Open Intake and choose another record."}
 }
 
 func forbidden() error {
-	return &inputError{Status: http.StatusForbidden, Code: "forbidden", Msg: "you can't do that"}
+	return &inputError{Status: http.StatusForbidden, Code: "forbidden", Msg: "You do not have permission for this action. Ask an admin for access."}
 }
 
 func unprocessable(msg string, extra map[string]any) error {
@@ -131,7 +131,7 @@ func statusOf(err error) (int, map[string]any) {
 	if errors.As(err, &ce) {
 		switch ce.Status {
 		case http.StatusNotFound, http.StatusForbidden:
-			return http.StatusNotFound, map[string]any{"code": "not_found", "message": "not found"}
+			return http.StatusNotFound, map[string]any{"code": "not_found", "message": "This record is unavailable. Open Intake and choose another record."}
 		case http.StatusUnprocessableEntity, http.StatusConflict:
 			return ce.Status, map[string]any{"code": ce.Code, "message": ce.Detail}
 		case http.StatusTooManyRequests:
@@ -141,7 +141,7 @@ func statusOf(err error) (int, map[string]any) {
 	if errors.Is(err, errNoViewer) {
 		return http.StatusUnauthorized, map[string]any{"code": "unauthenticated", "message": errNoViewer.Error()}
 	}
-	return http.StatusBadGateway, map[string]any{"code": "core_unavailable", "message": "Intake can't reach the core right now"}
+	return http.StatusBadGateway, map[string]any{"code": "core_unavailable", "message": "Intake cannot reach the core. Retry this call with the same details."}
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -274,6 +274,7 @@ func pageTemplates() (*template.Template, error) {
 	return template.New("pages").Funcs(template.FuncMap{
 		"prefix":       func() string { return Prefix },
 		"paymentLabel": paymentLabel,
+		"statusLabel":  intakeStatusLabel,
 		"link": func(ctx, p string) string {
 			q := url.Values{}
 			if ctx != "" {
@@ -306,10 +307,10 @@ func readBody(r *http.Request, max int64) ([]byte, error) {
 	}
 	b, err := io.ReadAll(io.LimitReader(r.Body, max+int64(one)))
 	if err != nil {
-		return nil, unprocessable("the request body could not be read", nil)
+		return nil, unprocessable("The request could not be read. Submit the form again.", nil)
 	}
 	if int64(len(b)) > max {
-		return nil, &inputError{Status: http.StatusRequestEntityTooLarge, Code: "payload_too_large", Msg: "the upload is larger than the firm's limit"}
+		return nil, &inputError{Status: http.StatusRequestEntityTooLarge, Code: "payload_too_large", Msg: "The file is too large. Choose a smaller file."}
 	}
 	return b, nil
 }
@@ -320,12 +321,12 @@ func bindJSON(r *http.Request, out any) error {
 		dec := json.NewDecoder(io.LimitReader(r.Body, int64(mbBytes)))
 		dec.UseNumber()
 		if err := dec.Decode(out); err != nil && !errors.Is(err, io.EOF) {
-			return unprocessable("the request body is not valid JSON", nil)
+			return unprocessable("Check the request format and send valid JSON.", nil)
 		}
 		return nil
 	}
 	if err := r.ParseForm(); err != nil {
-		return unprocessable("the form could not be read", nil)
+		return unprocessable("The form could not be read. Open Intake and submit the form again.", nil)
 	}
 	// Form posts are copied field by field by the caller via r.Form.
 	return nil
@@ -339,7 +340,7 @@ func formOrJSON(r *http.Request) (map[string]any, error) {
 		dec := json.NewDecoder(bytes.NewReader(raw))
 		dec.UseNumber()
 		if err := dec.Decode(&m); err != nil && !errors.Is(err, io.EOF) {
-			return nil, unprocessable("the request body is not valid JSON", nil)
+			return nil, unprocessable("Check the request format and send valid JSON.", nil)
 		}
 		if m == nil {
 			m = map[string]any{}
@@ -347,7 +348,7 @@ func formOrJSON(r *http.Request) (map[string]any, error) {
 		return m, nil
 	}
 	if err := r.ParseForm(); err != nil {
-		return nil, unprocessable("the form could not be read", nil)
+		return nil, unprocessable("The form could not be read. Open Intake and submit the form again.", nil)
 	}
 	m := map[string]any{}
 	for k, vs := range r.Form {

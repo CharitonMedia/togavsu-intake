@@ -69,7 +69,7 @@ func (s *Server) rules(ctx context.Context) (bookRules, error) {
 		return r, err
 	}
 	if r.StartHour < zero || r.EndHour > hoursPerDay || r.StartHour >= r.EndHour || r.StandardDuration < one || r.EmergencyDur < one {
-		return r, unprocessable("Invalid consult workday or duration.", nil)
+		return r, unprocessable("Set valid consultation hours and appointment lengths in Intake settings.", nil)
 	}
 	return r, nil
 }
@@ -101,7 +101,7 @@ func (s *Server) offerSlots(ctx context.Context, tok string, emergency bool, att
 		return nil, err
 	}
 	if rules.Grid < one {
-		return nil, unprocessable("the booking grid is not set", nil)
+		return nil, unprocessable("Set the appointment time spacing in Intake settings.", nil)
 	}
 	loc := s.location(ctx, tok)
 	now := s.now().In(loc)
@@ -312,7 +312,7 @@ func (s *Server) slotInstant(ctx context.Context, tok, date, clock string, emerg
 	loc := s.location(ctx, tok)
 	at, err := time.ParseInLocation("2006-01-02 15:04", date+" "+clock, loc)
 	if err != nil {
-		return time.Time{}, zero, unprocessable("the appointment date and time are not valid", nil)
+		return time.Time{}, zero, unprocessable("Choose a valid appointment date and time.", nil)
 	}
 	return at, slotDur(rules, emergency), nil
 }
@@ -327,7 +327,7 @@ func (s *Server) slotAllowed(ctx context.Context, tok, date, clock, format strin
 			return nil
 		}
 	}
-	return conflictErr("slot_unavailable", "that time is not open", nil)
+	return conflictErr("slot_unavailable", "That time is no longer available. Choose another time.", nil)
 }
 
 // federalHoliday reports US federal holidays, including a Saturday holiday observed

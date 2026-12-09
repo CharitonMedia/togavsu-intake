@@ -40,7 +40,7 @@ type chargeTerms struct {
 
 func (s *Server) authorizeCard(ctx context.Context, tok, key, provider, digest, token string, amount int, terms chargeTerms, legacyDigests ...string) (result modulekit.ProcessorPaymentResult, resultErr error) {
 	if amount <= zero {
-		return result, unprocessable("no consult fee is set for this practice area", nil)
+		return result, unprocessable("Set the consultation fee for this practice area in Intake settings.", nil)
 	}
 	fingerprint := ""
 	if token != "" {
@@ -179,7 +179,7 @@ func (s *Server) authorizeCard(ctx context.Context, tok, key, provider, digest, 
 	}
 	if authorize {
 		if token == "" {
-			return result, unprocessable("A processor-hosted payment token is required for a new card attempt.", nil)
+			return result, unprocessable("Enter card details through the payment processor before trying a new card.", nil)
 		}
 		tx, txErr := s.c.DB.BeginTx(ctx, nil)
 		if txErr != nil {
@@ -359,7 +359,7 @@ func (s *Server) recordApprovedCard(ctx context.Context, tok, key, provider, con
 		return "", err
 	}
 	if interval < one {
-		return "", unprocessable("The payment recording poll interval must be positive.", nil)
+		return "", unprocessable("Set a positive payment recording poll interval in Intake settings.", nil)
 	}
 	for {
 		var payment corePayment

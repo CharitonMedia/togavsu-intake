@@ -32,6 +32,16 @@ func TestStaffOpenAPI(t *testing.T) {
 		}
 	}
 	phone := paths[Prefix+"/api/phone-intake"].(map[string]any)["post"].(map[string]any)
+	request := phone["requestBody"].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
+	required := map[string]bool{}
+	for _, name := range request["required"].([]any) {
+		required[name.(string)] = true
+	}
+	for _, name := range []string{"first_name", "last_name", "email", "phone", "practice_area_id"} {
+		if !required[name] {
+			t.Errorf("phone request does not require %s", name)
+		}
+	}
 	found := false
 	for _, p := range phone["parameters"].([]any) {
 		if p.(map[string]any)["name"] == "Idempotency-Key" {

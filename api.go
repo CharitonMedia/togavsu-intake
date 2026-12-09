@@ -366,9 +366,13 @@ func (s *Server) createEmail(ctx context.Context, tok, idem, contactID, email st
 }
 
 func (s *Server) createMatter(ctx context.Context, tok, idem, name, areaID, opened string) (coreMatter, error) {
+	billing, err := s.defaultBillingType(ctx, areaID)
+	if err != nil {
+		return coreMatter{}, err
+	}
 	var m coreMatter
-	err := s.callIdem(ctx, http.MethodPost, "/api/v1/matters", tok, idem, map[string]any{
-		"name": name, "practice_area_id": areaID, "status": "open", "opened_on": opened, "billing_type": "hourly",
+	err = s.callIdem(ctx, http.MethodPost, "/api/v1/matters", tok, idem, map[string]any{
+		"name": name, "practice_area_id": areaID, "status": "open", "opened_on": opened, "billing_type": billing,
 	}, &m)
 	return m, err
 }

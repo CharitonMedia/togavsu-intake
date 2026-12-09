@@ -347,8 +347,8 @@ func TestStaffRenderedCardDecline(t *testing.T) {
 		t.Fatalf("decline wrote matter or lost form: %s", guard.Body)
 	}
 	retry := k.staffForm(guard.Body)
-	if retry.values.Get("notes") != f.values.Get("notes") || retry.values.Get("idempotency_key") != f.values.Get("idempotency_key") {
-		t.Fatal("decline lost caller fields or key")
+	if retry.values.Get("notes") != f.values.Get("notes") || retry.values.Get("idempotency_key") == f.values.Get("idempotency_key") {
+		t.Fatal("decline lost caller fields or retained the bound key")
 	}
 	if k.moduleCount(`SELECT count(*) FROM intake_calls WHERE payment_decline_json<>''`) != 1 {
 		t.Fatal("decline record missing")
@@ -396,8 +396,8 @@ func TestStaffHomeAndLeadTab(t *testing.T) {
 	leadID := k.str(lead, "lead_id")
 	reads.details.Store(0)
 	page := k.want(k.do(coretest.Staff, "GET", "/home", "", nil), http.StatusOK)
-	if reads.details.Load() != 0 {
-		t.Fatal("home made per-record core detail calls")
+	if reads.details.Load() != 2 {
+		t.Fatal("home did not restrict core detail reads to the displayed call")
 	}
 	for _, want := range []string{"New intake call", "Avery Sample", "Riley Placeholder", "/phone-intake/" + call, "lead=" + leadID, "Referral", "Call saved"} {
 		if !strings.Contains(page.Body, want) {
@@ -451,7 +451,10 @@ func TestStaffRenderedBuiltinCardFields(t *testing.T) {
 	before := k.matters()
 	result := k.want(k.submitStaffForm(f), http.StatusPaymentRequired)
 	again := k.staffForm(result.Body)
-	for _, name := range []string{"billing_address", "billing_zip", "exp_month", "exp_year", "situation", "notes", "idempotency_key"} {
+	if again.values.Get("idempotency_key") == f.values.Get("idempotency_key") {
+		t.Fatal("decline retained the bound key")
+	}
+	for _, name := range []string{"billing_address", "billing_zip", "exp_month", "exp_year", "situation", "notes"} {
 		if again.values.Get(name) != f.values.Get(name) {
 			t.Fatalf("card guard lost %s", name)
 		}

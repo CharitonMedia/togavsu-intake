@@ -64,11 +64,11 @@ func (s *Server) lawPayFee(ctx context.Context, tok, feeType string) (int, error
 		return zero, err
 	}
 	if cfg.Processor != coreLawPay || cfg.PublicKey == "" {
-		return zero, unprocessable("Card payments need a payment processor; check, cash, waived and pro bono are available.", nil)
+		return zero, unprocessable("Choose check, cash, waived or pro bono, or ask an admin to connect a payment processor.", nil)
 	}
 	fee := cfg.Fees[feeType]
 	if fee <= zero {
-		return zero, unprocessable("The firm has no consult fee set in Administrative > Payments.", nil)
+		return zero, unprocessable("Set the consultation fee in Admin > Payments.", nil)
 	}
 	return fee, nil
 }

@@ -2,7 +2,7 @@
 <p><a class="button" href="{{link .Context "/phone-intake"}}">New intake call</a></p>
 <h2>Calls and leads</h2>
 <table><thead><tr><th>Name</th><th>Practice area</th><th>Source</th><th>Date</th><th>Status</th></tr></thead><tbody>
-{{range .Leads}}<tr><td><a href="{{.url}}">{{.name}}</a></td><td>{{.practice_area}}</td><td>{{.source}}</td><td>{{.date}}</td><td>{{.status}}{{if .declined_attempts}}; {{.declined_attempts}} declined card attempt(s){{end}}{{if .rejected_attempts}}; {{.rejected_attempts}} card attempt(s) could not be processed{{end}}
+{{range .Leads}}<tr><td><a href="{{.url}}">{{.name}}</a></td><td>{{.practice_area}}</td><td>{{.source}}</td><td>{{.date}}</td><td>{{.status_label}}{{if .declined_attempts}}; {{.declined_attempts}} declined card attempt(s){{end}}{{if .rejected_attempts}}; {{.rejected_attempts}} card attempt(s) could not be processed{{end}}
 {{if or .approval_pending .card_rejection_unresolved}}<form method="post" action="{{prefix}}/api/leads/{{.id}}/resolve"><input type="hidden" name="context" value="{{$.Context}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="_return" value="/home"><button type="submit">Mark resolved</button></form>{{end}}</td></tr>
 {{else}}<tr><td colspan="5">No calls or leads yet.</td></tr>{{end}}</tbody></table>
 {{if .Next}}<p><a href="{{.Next}}">Older calls and leads</a></p>{{end}}
@@ -13,7 +13,7 @@
 {{define "phone"}}{{template "head" .}}
 <script src="{{prefix}}/static/staff.js" defer></script>
 {{if .Problem}}<p class="problem" role="alert">{{.Problem}}</p>{{end}}
-<form method="post" action="{{prefix}}/api/phone-intake" id="phone-intake" data-processor="{{.Processor}}" data-default-attorney="{{.DefaultAttorney}}">
+<form method="post" action="{{prefix}}/api/phone-intake" id="phone-intake" data-prefix="{{prefix}}" data-processor="{{.Processor}}" data-default-attorney="{{.DefaultAttorney}}">
 <input type="hidden" name="context" value="{{.Context}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="_return" value="/phone-intake">
@@ -47,7 +47,7 @@
 </fieldset>
 <fieldset><legend>Appointment</legend>
 <label>Format <select name="format"><option value="in_person" {{if eq .Input.Format "in_person"}}selected{{end}}>In person</option><option value="video" {{if eq .Input.Format "video"}}selected{{end}}>Video</option><option value="telephone" {{if eq .Input.Format "telephone"}}selected{{end}}>Telephone</option></select></label>
-{{if not .DefaultAttorney}}<p>Video appointments need a default attorney. Set the default booking attorney in Intake settings.</p>{{end}}
+{{if and (eq .Input.Format "video") (not .DefaultAttorney)}}<p id="video-attorney-warning">Video appointments need a default attorney. Set the default booking attorney in Intake settings.</p>{{end}}
 <p id="slot-message" role="status">Choose a format to load available dates and times.</p>
 <label><input type="radio" name="appointment_choice" value="none" {{if not .Input.Date}}checked{{end}}> No appointment yet</label>
 <label><input type="radio" name="appointment_choice" value="book" {{if .Input.Date}}checked{{end}}> Book an appointment</label>
@@ -97,7 +97,7 @@
 <p>{{index .Lead "name"}}</p><label>Phone <input name="phone" value="{{index .Lead "phone"}}" readonly></label>
 {{if index .Lead "contact_name"}}<p>Contact: {{index .Lead "contact_name"}}</p>{{end}}
 {{if index .Lead "matter_name"}}<p>Matter: <a href="/matters/{{index .Lead "matter_id"}}" target="_top">{{index .Lead "matter_number"}} {{index .Lead "matter_name"}}</a></p>{{end}}
-<p>Source: {{index .Lead "source"}}; status: {{index .Lead "step"}}</p>
+<p>Source: {{index .Lead "source"}}; status: {{statusLabel (index .Lead "step")}}</p>
 {{with index .Lead "video_join_url"}}<p><a href="{{.}}">Join video consult</a></p>{{end}}
 {{with index .Lead "video_message"}}<p class="problem">{{.}}</p>{{end}}
 <p><a href="{{.CallURL}}">Take this call</a></p><p><a href="{{link .Context "/home"}}">Calls and leads</a></p>{{template "foot" .}}{{end}}

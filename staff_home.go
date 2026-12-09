@@ -22,34 +22,57 @@ func staffHomeURL(token, cursor string) string {
 	return Prefix + "/home?" + url.Values{"context": {token}, "cursor": {cursor}}.Encode()
 }
 
-// Read directories in core pages, once per list, without retaining core records
-// or making a detail call for every row. Core applies the viewer's walls.
-func (s *Server) intakeDirectories(ctx context.Context, v viewer) (map[string]coreMatter, map[string]coreContact, map[string]string, error) {
-	matters, err := s.listMatters(ctx, v.Token, "")
+// Only records on the local page are read from core. The pinned API has no
+// id filter, so cache detail reads within this response and honor core walls.
+type staffLabels struct {
+	s        *Server
+	v        viewer
+	matters  map[string]coreMatter
+	contacts map[string]coreContact
+}
+
+func (s *Server) staffLabels(v viewer) *staffLabels {
+	return &staffLabels{s: s, v: v, matters: map[string]coreMatter{}, contacts: map[string]coreContact{}}
+}
+
+func (l *staffLabels) matter(ctx context.Context, id string) (coreMatter, bool, error) {
+	if id == "" {
+		return coreMatter{}, true, nil
+	}
+	if m, ok := l.matters[id]; ok {
+		return m, m.ID != "", nil
+	}
+	var m coreMatter
+	err := l.s.call(ctx, http.MethodGet, "/api/v1/matters/"+url.PathEscape(id), l.v.Token, nil, &m)
+	if isStatus(err, http.StatusNotFound) || isStatus(err, http.StatusForbidden) {
+		l.matters[id] = coreMatter{}
+		return coreMatter{}, false, nil
+	}
 	if err != nil {
-		return nil, nil, nil, err
+		return coreMatter{}, false, err
 	}
-	contacts, err := listAll[coreContact](ctx, s, "/api/v1/contacts", nil, v.Token)
+	l.matters[id] = m
+	return m, true, nil
+}
+
+func (l *staffLabels) contact(ctx context.Context, id string) (coreContact, bool, error) {
+	if id == "" {
+		return coreContact{}, true, nil
+	}
+	if c, ok := l.contacts[id]; ok {
+		return c, c.ID != "", nil
+	}
+	var c coreContact
+	err := l.s.call(ctx, http.MethodGet, "/api/v1/contacts/"+url.PathEscape(id), l.v.Token, nil, &c)
+	if isStatus(err, http.StatusNotFound) || isStatus(err, http.StatusForbidden) {
+		l.contacts[id] = coreContact{}
+		return coreContact{}, false, nil
+	}
 	if err != nil {
-		return nil, nil, nil, err
+		return coreContact{}, false, err
 	}
-	areas, err := s.practiceAreas(ctx, v.Token)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	mm := map[string]coreMatter{}
-	cc := map[string]coreContact{}
-	aa := map[string]string{}
-	for _, m := range matters {
-		mm[m.ID] = m
-	}
-	for _, c := range contacts {
-		cc[c.ID] = c
-	}
-	for _, a := range areas {
-		aa[a.ID] = a.Name
-	}
-	return mm, cc, aa, nil
+	l.contacts[id] = c
+	return c, true, nil
 }
 
 func (s *Server) recentLeads(ctx context.Context, v viewer) ([]map[string]any, error) {
@@ -75,20 +98,17 @@ func (s *Server) intakeList(ctx context.Context, v viewer, cursor string) ([]map
 			return nil, "", unprocessable("Open Intake again to start a new list.", nil)
 		}
 	}
-	matters, contacts, areas, err := s.intakeDirectories(ctx, v)
+	labels := s.staffLabels(v)
+	areaRows, err := s.practiceAreas(ctx, v.Token)
 	if err != nil {
 		return nil, "", err
 	}
-	// Filter by the directories before applying the page bound. Hidden records
-	// cannot enter an opaque cursor or consume a visible row's place.
-	matterIDs := []string{}
-	contactIDs := []string{}
-	for id := range matters {
-		matterIDs = append(matterIDs, id)
+	areas := map[string]string{}
+	for _, a := range areaRows {
+		areas[a.ID] = a.Name
 	}
-	for id := range contacts {
-		contactIDs = append(contactIDs, id)
-	}
+	// Bound local candidates before core reads. Hidden rows are omitted; the
+	// cursor still advances so a page of hidden rows cannot trap the list.
 	rows, err := s.c.DB.QueryContext(ctx, `SELECT kind,id,contact_id,matter_id,practice_area_id,source,status,fee_status,payload,at,hits,
  (SELECT count(*) FROM card_declines d WHERE kind='lead' AND d.workflow_key='public:'||items.id),
  (SELECT count(*) FROM card_rejections r WHERE kind='lead' AND r.workflow_key='public:'||items.id),
@@ -101,7 +121,7 @@ func (s *Server) intakeList(ctx context.Context, v viewer, cursor string) ([]map
  SELECT 'lead' AS kind,id,contact_id,matter_id,practice_area_id,source,step_reached AS status,fee_status,payload_json AS payload,created_at AS at,conflict_hits_json AS hits,paid FROM leads
  UNION ALL
  SELECT 'call',id,contact_id,matter_id,practice_area_id,'Phone call' || CASE WHEN referral_source<>'' THEN ': '||referral_source ELSE '' END,CASE WHEN payment_decline_json<>'' THEN 'Card declined' WHEN calendar_event_id IS NOT NULL THEN 'Appointment booked' ELSE 'Call saved' END,payment_method,'{}',created_at,conflict_hits_json,false FROM intake_calls
- ) items WHERE ($1::timestamptz IS NULL OR (at,kind,id)<($1,$2,$3)) AND (matter_id IS NULL OR matter_id=ANY($5::text[])) AND (contact_id IS NULL OR contact_id=ANY($6::text[])) ORDER BY at DESC,kind DESC,id DESC LIMIT $4`, nullableTime(after.At), after.Kind, after.ID, size+one, matterIDs, contactIDs)
+ ) items WHERE ($1::timestamptz IS NULL OR (at,kind,id)<($1,$2,$3)) ORDER BY at DESC,kind DESC,id DESC LIMIT $4`, nullableTime(after.At), after.Kind, after.ID, size+one)
 	if err != nil {
 		return nil, "", err
 	}
@@ -127,13 +147,18 @@ func (s *Server) intakeList(ctx context.Context, v viewer, cursor string) ([]map
 		}
 		count++
 		last = intakeCursor{at, kind, id}
-		if matter.Valid {
-			if _, ok := matters[matter.String]; !ok {
-				continue
-			}
+		_, visibleMatter, err := labels.matter(ctx, matter.String)
+		if err != nil {
+			return nil, "", err
 		}
-		c, visibleContact := contacts[contact.String]
-		if contact.Valid && !visibleContact {
+		if !visibleMatter {
+			continue
+		}
+		c, visibleContact, err := labels.contact(ctx, contact.String)
+		if err != nil {
+			return nil, "", err
+		}
+		if !visibleContact {
 			continue
 		}
 		name := c.label()
@@ -147,7 +172,7 @@ func (s *Server) intakeList(ctx context.Context, v viewer, cursor string) ([]map
 		if kind == "call" {
 			path = "/phone-intake/" + id + "?" + url.Values{"context": {v.Token}}.Encode()
 		}
-		out = append(out, map[string]any{"id": id, "kind": kind, "name": name, "practice_area": areas[area.String], "source": source, "date": at.In(loc).Format("Jan 2, 2006 3:04 PM MST"), "created_at": at, "status": status, "step": status, "fee_status": feeStatus, "conflict_hits": json.RawMessage(hits), "url": Prefix + path, "declined_attempts": declines, "rejected_attempts": rejections, "card_rejection_unresolved": rejected, "approval_pending": pending})
+		out = append(out, map[string]any{"id": id, "kind": kind, "name": name, "practice_area": areas[area.String], "source": source, "date": at.In(loc).Format("Jan 2, 2006 3:04 PM MST"), "created_at": at, "status": status, "status_label": intakeStatusLabel(status), "step": status, "fee_status": feeStatus, "conflict_hits": json.RawMessage(hits), "url": Prefix + path, "declined_attempts": declines, "rejected_attempts": rejections, "card_rejection_unresolved": rejected, "approval_pending": pending})
 	}
 	return out, next, rows.Err()
 }
@@ -181,31 +206,19 @@ func (s *Server) homeAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 	writeJSON(w, http.StatusOK, map[string]any{"leads": leads, "next_cursor": next, "submitted": submitted, "flags": flags})
 }
 
-// Home previews are bounded and use one paginated core matter list for labels
-// and wall checks. The questionnaire tab provides the complete matter history.
+// Home previews read at most one page per section and check only those matters.
 func (s *Server) staffHomeExtras(ctx context.Context, v viewer) ([]map[string]any, []map[string]any, error) {
 	size, err := s.intSetting(ctx, "intake_list_page_size")
 	if err != nil {
 		return nil, nil, err
 	}
-	matters, err := s.listMatters(ctx, v.Token, "")
-	if err != nil {
-		return nil, nil, err
-	}
-	visible := map[string]coreMatter{}
-	for _, m := range matters {
-		visible[m.ID] = m
-	}
-	matterIDs := []string{}
-	for id := range visible {
-		matterIDs = append(matterIDs, id)
-	}
+	visible := s.staffLabels(v)
 	submitted := []map[string]any{}
 	flags := []map[string]any{}
 	link := func(matter string) string {
 		return Prefix + "/matter/questionnaires?" + url.Values{"context": {v.Token}, "matter_id": {matter}}.Encode()
 	}
-	rows, err := s.c.DB.QueryContext(ctx, `SELECT s.id,s.matter_id,f.title,s.submitted_at FROM form_sends s JOIN form_versions v ON v.id=s.form_version_id JOIN forms f ON f.id=v.form_id WHERE s.state='submitted' AND s.matter_id=ANY($2::text[]) ORDER BY s.submitted_at DESC,s.id DESC LIMIT $1`, size, matterIDs)
+	rows, err := s.c.DB.QueryContext(ctx, `SELECT s.id,s.matter_id,f.title,s.submitted_at FROM form_sends s JOIN form_versions v ON v.id=s.form_version_id JOIN forms f ON f.id=v.form_id WHERE s.state='submitted' ORDER BY s.submitted_at DESC,s.id DESC LIMIT $1`, size)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -216,7 +229,11 @@ func (s *Server) staffHomeExtras(ctx context.Context, v viewer) ([]map[string]an
 			rows.Close()
 			return nil, nil, err
 		}
-		m, ok := visible[matter]
+		m, ok, readErr := visible.matter(ctx, matter)
+		if readErr != nil {
+			rows.Close()
+			return nil, nil, readErr
+		}
 		if !ok {
 			continue
 		}
@@ -227,7 +244,7 @@ func (s *Server) staffHomeExtras(ctx context.Context, v viewer) ([]map[string]an
 	if err != nil {
 		return nil, nil, err
 	}
-	rows, err = s.c.DB.QueryContext(ctx, `SELECT a.send_id,a.question_id,e.new_value_json,s.matter_id FROM answer_edits e JOIN answers a ON a.id=e.answer_id JOIN form_sends s ON s.id=a.send_id WHERE e.editor_role='flag' AND s.matter_id=ANY($2::text[]) ORDER BY e.created_at DESC,e.id DESC LIMIT $1`, size, matterIDs)
+	rows, err = s.c.DB.QueryContext(ctx, `SELECT a.send_id,a.question_id,e.new_value_json,s.matter_id FROM answer_edits e JOIN answers a ON a.id=e.answer_id JOIN form_sends s ON s.id=a.send_id WHERE e.editor_role='flag' ORDER BY e.created_at DESC,e.id DESC LIMIT $1`, size)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -237,7 +254,11 @@ func (s *Server) staffHomeExtras(ctx context.Context, v viewer) ([]map[string]an
 		if err := rows.Scan(&send, &q, &msg, &matter); err != nil {
 			return nil, nil, err
 		}
-		m, ok := visible[matter]
+		m, ok, readErr := visible.matter(ctx, matter)
+		if readErr != nil {
+			rows.Close()
+			return nil, nil, readErr
+		}
 		if !ok {
 			continue
 		}

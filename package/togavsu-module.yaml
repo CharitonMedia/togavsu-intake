@@ -193,6 +193,10 @@ help:
       body: |
         Take a call on one form: caller, matter, appointment, payment and notes. Open New intake call on Intake home. Pick a matching caller or choose New person; add to an existing matter or open a separate one. No appointment yet is allowed.
 
+        Phone numbers without + use the default country calling code in Intake settings, initially 1. Numbers starting with + keep their country code. Default billing types by practice area are set in Intake settings as JSON using hourly or flat; areas without a choice use hourly. Pro bono applies to new matters only. Adding a call to an existing matter keeps its billing and responsible attorney.
+
+        After a confirmed card decline, the browser keeps the form details and gives the next attempt a new key. Correct any details or choose another payment method. Pending or approved card attempts keep their original key; do not pay again.
+
         A booked or paid call makes portal access after the matter exists. Other calls show Make it now. Failed portal access shows Retry. The confirmation links to the matter and lists advisory conflict hits.
 
         **Card payments:** when Administrative > Payments selects built-in LawPay and its keys are set, the card is tokenized with the core's Hosted Fields and charged the core's consultation fee (standard or emergency) before any matter is written. Otherwise an admin-linked payment processor module takes the card. With neither, card is hidden and check, cash, waived and pro bono remain.
@@ -229,6 +233,14 @@ data:
         - name: form
         - name: submitted_at
 settings:
+  - key: default_country_calling_code
+    label: Default country calling code for phone numbers without +
+    type: string
+    default: "1"
+  - key: default_billing_types_json
+    label: Default billing types by practice area id (JSON; hourly or flat for flat fee; omitted areas use hourly)
+    type: string
+    default: "{}"
   - key: referral_sources_json
     label: Referral source choices (JSON names; Other is always available)
     type: string

@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	"unicode"
 )
 
 // Phone intake. The duplicate guard runs before any core write. One idempotency key
@@ -126,21 +125,49 @@ func firstNonEmpty(vals ...string) string {
 }
 
 func normalizeE164(raw string) (string, error) {
+	return normalizePhone(raw, "")
+}
+
+func normalizePhone(raw, country string) (string, error) {
 	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return "", unprocessable("a phone number is required", nil)
-	}
+	message := "Enter the phone number with area code, like 660-555-0123."
 	var b strings.Builder
-	for _, r := range raw {
-		if unicode.IsDigit(r) {
+	for i, r := range raw {
+		switch {
+		case r >= '0' && r <= '9':
 			b.WriteRune(r)
+		case r == '+' && i == zero:
+		case strings.ContainsRune(" ()-.\t", r):
+		default:
+			return "", unprocessable(message, nil)
 		}
 	}
 	digits := b.String()
-	if len(digits) < e164MinDigits || len(digits) > e164MaxDigits {
-		return "", unprocessable("phone must be an E.164 number", nil)
+	if len(digits) < e164MinDigits {
+		return "", unprocessable(message, nil)
+	}
+	// Country code 1 uses ten national digits. An eleven-digit number
+	// starting with 1 already includes its calling code, even without +.
+	includesCountry := country == "1" && len(digits) == ten+one && strings.HasPrefix(digits, country)
+	if !strings.HasPrefix(raw, "+") && !includesCountry {
+		digits = country + digits
+	}
+	if len(digits) > e164MaxDigits || strings.HasPrefix(digits, "0") {
+		return "", unprocessable(message, nil)
 	}
 	return "+" + digits, nil
+}
+
+func (s *Server) staffPhone(ctx context.Context, raw string) (string, error) {
+	st, err := s.settings(ctx)
+	if err != nil {
+		return "", err
+	}
+	country := strings.TrimSpace(st["default_country_calling_code"])
+	if country == "" || strings.HasPrefix(country, "0") || len(country) > three || strings.Trim(country, "0123456789") != "" {
+		return "", unprocessable("Set the default country calling code in Intake settings, like 1 for the United States.", nil)
+	}
+	return normalizePhone(raw, country)
 }
 
 func (s *Server) phoneIntakeAPI(w http.ResponseWriter, r *http.Request, v viewer) {
@@ -186,16 +213,16 @@ func (s *Server) phoneIntakeAPI(w http.ResponseWriter, r *http.Request, v viewer
 
 func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out map[string]any, resultErr error) {
 	if s.c.DB == nil {
-		return nil, unprocessable("intake storage is not configured", nil)
+		return nil, unprocessable("Intake storage is not configured. Ask an admin to check the module installation.", nil)
 	}
 	if in.IdempotencyKey == "" {
-		return nil, unprocessable("an idempotency key is required", nil)
+		return nil, unprocessable("Open a new intake call and submit the form again.", nil)
 	}
 	if strings.HasPrefix(in.IdempotencyKey, "public:") {
-		return nil, unprocessable("The public: idempotency key prefix is reserved for public intake.", nil)
+		return nil, unprocessable("Use a key without the public: prefix for a staff call. That prefix is reserved for public intake.", nil)
 	}
 	if in.Method == "card" && len(in.IdempotencyKey)+len(":processor-recording") > coreIdempotencyMax {
-		return nil, unprocessable("The intake idempotency key is too long for payment recording.", nil)
+		return nil, unprocessable("Use a shorter intake key for payment recording.", nil)
 	}
 	// Claim without holding a workflow-pool connection across core requests.
 	// A separate session lock protects the key and disappears on process death.
@@ -238,7 +265,10 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	legacyInput := in
 	legacyInput.PaymentToken = ""
 	legacyInput.AmountCents, legacyInput.AmountSet = zero, false
-	phone, err := normalizeE164(in.Phone)
+	if in.First == "" || in.Last == "" || in.Email == "" || in.Phone == "" {
+		return nil, unprocessable("Enter the caller's first name, last name, email and phone.", nil)
+	}
+	phone, err := s.staffPhone(ctx, in.Phone)
 	if err != nil {
 		return nil, err
 	}
@@ -260,18 +290,15 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 			return s.callView(ctx, v, existing, false), nil
 		}
 	}
-	if in.First == "" || in.Last == "" || in.Email == "" || in.Phone == "" {
-		return nil, unprocessable("first name, last name, email and phone are required", nil)
-	}
 	if in.PracticeAreaID == "" {
-		return nil, unprocessable("a practice area is required", nil)
+		return nil, unprocessable("Choose a practice area.", nil)
 	}
 	limit, err := s.intSetting(ctx, "situation_length")
 	if err != nil {
 		return nil, err
 	}
 	if len([]rune(in.Situation)) > limit {
-		return nil, unprocessable("the situation is longer than the firm's limit", nil)
+		return nil, unprocessable("Shorten the situation to "+strconvI(limit)+" characters.", nil)
 	}
 	// Once an intent exists, its server-priced amount stays bound even if the
 	// firm's fee setting changes before recovery. A retry cannot become a charge
@@ -331,6 +358,8 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 		in.Date, in.Time = date, clock
 	}
 
+	// Keep the original choice when resuming a matter this call created.
+	createdMatter := in.AttachMatterID == ""
 	var resumeContact, resumeMatter sql.NullString
 	err = s.c.DB.QueryRowContext(ctx, `SELECT contact_id,matter_id FROM call_progress WHERE idempotency_key=$1`, in.IdempotencyKey).Scan(&resumeContact, &resumeMatter)
 	resuming := err == nil
@@ -382,7 +411,7 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 			return nil, err
 		}
 		if hit != nil && !in.Force {
-			return nil, conflictErr("existing_matter", "this caller already has a matter in this practice area", map[string]any{
+			return nil, conflictErr("existing_matter", "This caller has a matter in this practice area. Add to it or choose to open a new matter.", map[string]any{
 				"matters": []map[string]any{{"id": hit.ID, "number": hit.Number, "name": hit.Name, "status": hit.Status, "closed_on": hit.ClosedOn}},
 			})
 		}
@@ -393,11 +422,11 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	}
 
 	if method == "card" && provider == "" {
-		return nil, unprocessable("card payments need a payment processor; check, cash, waived and pro bono are available", nil)
+		return nil, unprocessable("Choose check, cash, waived or pro bono, or ask an admin to connect a payment processor.", nil)
 	}
 
 	if method != "card" && method != "check" && method != "cash" && method != "waived" && method != "pro_bono" {
-		return nil, unprocessable("payment method must be card, check, cash, waived or pro bono", nil)
+		return nil, unprocessable("Choose card, check, cash, waived or pro bono.", nil)
 	}
 
 	if (method == "check" || method == "cash") && in.AmountCents <= zero {
@@ -453,7 +482,7 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 			if err := s.releaseSlot(ctx, in.IdempotencyKey); err != nil {
 				return nil, err
 			}
-			return nil, &inputError{Status: http.StatusPaymentRequired, Code: "card_declined", Msg: "The card was declined.", Extra: out}
+			return nil, &inputError{Status: http.StatusPaymentRequired, Code: "card_declined", Msg: "The card was declined. Choose another payment method or try a fresh card.", Extra: out}
 		}
 	}
 	if _, err := s.c.DB.ExecContext(ctx, `INSERT INTO call_progress(idempotency_key) VALUES ($1) ON CONFLICT DO NOTHING`, in.IdempotencyKey); err != nil {
@@ -579,7 +608,7 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	}
 
 	// Assign the attorney only after the keyed calendar write fixes the booking.
-	// Applying a pro bono choice also works when staff attach this call to a matter.
+	// Existing matters retain their billing and responsible attorney.
 	matterChanges := map[string]any{}
 	if method == "pro_bono" {
 		matterChanges["billing_type"] = "pro_bono"
@@ -587,7 +616,7 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	if eventID != "" && in.AttorneyUserID != "" {
 		matterChanges["responsible_attorney_user_id"] = in.AttorneyUserID
 	}
-	if len(matterChanges) > 0 {
+	if createdMatter && len(matterChanges) > zero {
 		if err := s.callIdem(ctx, http.MethodPatch, "/api/v1/matters/"+matterID, v.Token, in.IdempotencyKey+":matter-intake", matterChanges, nil); err != nil {
 			return nil, err
 		}
@@ -700,7 +729,7 @@ func (s *Server) recordDecline(ctx context.Context, v viewer, in phoneRequest) (
 func (s *Server) civilClock(ctx context.Context, tok, rfc string) (string, string, error) {
 	at, err := time.Parse(time.RFC3339, rfc)
 	if err != nil {
-		return "", "", unprocessable("the appointment time is not valid", nil)
+		return "", "", unprocessable("Choose a valid appointment time.", nil)
 	}
 	// An RFC3339 appointment must be interpreted in the firm's actual zone.
 	// A failed lookup is retryable; UTC could select another slot and release
@@ -751,7 +780,7 @@ func (s *Server) retryPortalAPI(w http.ResponseWriter, r *http.Request, v viewer
 		matterID = matter.String
 	}
 	if matterID == "" {
-		s.fail(w, r, unprocessable("there is no matter to attach a portal account to", nil))
+		s.fail(w, r, unprocessable("Save a matter before making a portal account.", nil))
 		return
 	}
 	if err := s.matterVisible(r.Context(), v.Token, matterID); err != nil {
@@ -997,7 +1026,7 @@ func (s *Server) consultFee(ctx context.Context, areaID string) (int, error) {
 	}
 	var fees map[string]any
 	if err := json.Unmarshal([]byte(raw), &fees); err != nil {
-		return zero, unprocessable("consult fees are not valid JSON", nil)
+		return zero, unprocessable("Set valid consultation fees in Admin > Modules > Intake settings.", nil)
 	}
 	if areaID != "" {
 		n, ok := num(fees, areaID)

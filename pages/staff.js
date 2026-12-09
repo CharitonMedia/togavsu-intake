@@ -69,6 +69,8 @@
   }
   async function loadSlots(clear) {
     const n = ++loadNumber;
+    const videoWarning = document.getElementById('video-attorney-warning');
+    if (videoWarning) videoWarning.hidden = field('format').value !== 'video' || !!form.dataset.defaultAttorney;
     if (clear) clearSlot();
     slotMessage.textContent='Loading available dates and times.';
     dates.replaceChildren();times.replaceChildren();
@@ -77,7 +79,7 @@
     }
     const query = new URLSearchParams({context:field('context').value,format:field('format').value,emergency:String(field('emergency').checked)});
     try {
-      const response=await fetch('/m/intake/api/slots?'+query.toString(),{credentials:'include'});
+      const response=await fetch(form.dataset.prefix+'/api/slots?'+query.toString(),{credentials:'include'});
       if (!response.ok) throw new Error();
       const data=await response.json();if(n!==loadNumber)return;
       slots=data.slots || [];zone=data.time_zone;

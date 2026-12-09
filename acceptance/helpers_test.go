@@ -142,9 +142,17 @@ func (k *kit) person(given, family, email, phone string) string {
 
 func (k *kit) openMatter(name, contact, area string) string {
 	k.t.Helper()
+	// Match Intake's firm day even between UTC and local midnight. This
+	// fixture must represent a matter opened today, not tomorrow at the firm.
+	profile := k.Admin.Must(http.StatusOK, "GET", "/api/v1/firm-profile", nil)
+	zone, _ := profile.JSON["time_zone"].(string)
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		k.t.Fatal(err)
+	}
 	id, _ := k.Admin.Must(http.StatusCreated, "POST", "/api/v1/matters", map[string]any{
 		"name": name, "practice_area_id": area, "billing_type": "hourly",
-		"opened_on": time.Now().UTC().Format(time.DateOnly), "responsible_attorney_user_id": k.Attorney.ID,
+		"opened_on": time.Now().In(loc).Format(time.DateOnly), "responsible_attorney_user_id": k.Attorney.ID,
 	}).JSON["id"].(string)
 	k.Admin.Must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{
 		"matter_id": id, "contact_id": contact, "role": "client", "primary": true,
