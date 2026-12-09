@@ -200,7 +200,51 @@ func (s *Server) leadView(ctx context.Context, v viewer, id string) (map[string]
 	if err := json.Unmarshal([]byte(lead.Payload), &payload); err != nil {
 		return nil, err
 	}
-	out := map[string]any{"lead_id": lead.ID, "phone": payload["phone"], "contact_id": lead.ContactID.String, "matter_id": matter.String, "source": lead.Source, "step": lead.Step}
+	caller := parsePhone(payload)
+	name := firstNonEmpty(caller.First+" "+caller.Last, caller.Phone, "Caller details not entered")
+	out := map[string]any{"name": name, "lead_id": lead.ID, "phone": payload["phone"], "contact_id": lead.ContactID.String, "matter_id": matter.String, "source": lead.Source, "step": lead.Step}
+	for _, field := range []string{"street_address", "city", "region", "postal_code", "referral_source", "other_party_date_of_birth"} {
+		if value := str(payload, field); value != "" {
+			out[field] = value
+		}
+	}
+	var portal, reason string
+	if err := s.c.DB.QueryRowContext(ctx, `SELECT COALESCE(p.portal_status,'not_yet'),COALESCE(p.portal_reason,'') FROM leads l LEFT JOIN lead_portal_access p ON p.lead_id=l.id WHERE l.id=$1`, id).Scan(&portal, &reason); err != nil {
+		return nil, err
+	}
+	out["portal_status"], out["portal_reason"] = portal, reason
+	var portalMail string
+	if err := s.c.DB.QueryRowContext(ctx, `SELECT mail_status FROM lead_portal_delivery WHERE lead_id=$1`, id).Scan(&portalMail); err != nil && err != sql.ErrNoRows {
+		return nil, err
+	}
+	out["portal_mail_status"] = portalMail
+	var addressStatus, addressReason string
+	if err := s.c.DB.QueryRowContext(ctx, `SELECT address_status,address_reason FROM lead_contact_details WHERE lead_id=$1`, id).Scan(&addressStatus, &addressReason); err != nil && err != sql.ErrNoRows {
+		return nil, err
+	}
+	out["address_status"], out["address_reason"] = addressStatus, addressReason
+	var booking string
+	if err := s.c.DB.QueryRowContext(ctx, `SELECT calendar_event_id FROM bookings WHERE lead_id=$1`, id).Scan(&booking); err == nil {
+		out["confirmation_status"], out["confirmation_reason"] = s.confirmationOutcome(ctx, booking)
+	} else if err != sql.ErrNoRows {
+		return nil, err
+	}
+	if lead.ContactID.Valid {
+		var c coreContact
+		if err := s.call(ctx, http.MethodGet, "/api/v1/contacts/"+url.PathEscape(lead.ContactID.String), v.Token, nil, &c); err != nil {
+			return nil, err
+		}
+		out["contact_name"] = c.label()
+		out["name"] = c.label()
+	}
+	if matter.Valid {
+		var m coreMatter
+		if err := s.call(ctx, http.MethodGet, "/api/v1/matters/"+url.PathEscape(matter.String), v.Token, nil, &m); err != nil {
+			return nil, err
+		}
+		out["matter_name"] = m.Name
+		out["matter_number"] = m.Number
+	}
 	var event string
 	err = s.c.DB.QueryRowContext(ctx, `SELECT calendar_event_id FROM bookings WHERE lead_id=$1 AND format='video'`, id).Scan(&event)
 	if err != nil && err != sql.ErrNoRows {
@@ -235,10 +279,14 @@ func (s *Server) leadAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 }
 
 func (s *Server) leadPage(w http.ResponseWriter, r *http.Request, v viewer) {
+	if r.URL.Query().Get("lead") == "" {
+		s.homePage(w, r, v)
+		return
+	}
 	out, err := s.leadView(r.Context(), v, r.URL.Query().Get("lead"))
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	s.render(w, http.StatusOK, "lead", map[string]any{"Title": "Intake lead", "Lead": out, "Context": v.Token})
+	s.render(w, http.StatusOK, "lead", map[string]any{"Title": "Intake lead", "Lead": out, "Context": v.Token, "CallURL": Prefix + "/phone-intake?" + url.Values{"context": {v.Token}, "lead": {r.URL.Query().Get("lead")}}.Encode()})
 }

@@ -234,3 +234,21 @@ func (s *Server) watchCardRejections(ctx context.Context) error {
 	}
 	return alertErr
 }
+
+// Unpaid public bookings need staff follow-up, including missing core prices.
+func (s *Server) alertPublicFeeDue(ctx context.Context, lead string) error {
+	id := "continuation:fee-due:" + lead
+	res, err := s.c.DB.ExecContext(ctx, `INSERT INTO outage_alerts(id,claimed_at) VALUES ($1,$2) ON CONFLICT DO NOTHING`, id, s.now())
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == int64(zero) {
+		return err
+	}
+	if err := s.notifyAdmins(withoutPublicStep(ctx), "Public intake booked; contact the client about the consultation fee", "/modules/intake/tabs/home"); err != nil {
+		_, cleanupErr := s.c.DB.ExecContext(context.WithoutCancel(ctx), `DELETE FROM outage_alerts WHERE id=$1`, id)
+		return errors.Join(err, cleanupErr)
+	}
+	return nil
+}

@@ -86,9 +86,14 @@ func (k *kit) setSetting(key, val string) {
 	k.Admin.Must(http.StatusOK, "PUT", "/api/v1/modules/"+intake.ID+"/settings", map[string]string{key: val})
 }
 
+func (k *kit) setCoreFee(cents int) {
+	k.t.Helper()
+	k.Admin.Must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.consult_fee_cents", map[string]any{"value": cents})
+}
+
 func (k *kit) setFee() {
 	k.t.Helper()
-	k.setSetting("consult_fees_json", `{"`+k.PracticeArea+`":15000}`)
+	k.setCoreFee(15000)
 }
 
 func (k *kit) matters() int { return k.Count(`SELECT count(*) FROM core.matters`) }
@@ -142,9 +147,17 @@ func (k *kit) person(given, family, email, phone string) string {
 
 func (k *kit) openMatter(name, contact, area string) string {
 	k.t.Helper()
+	// Match Intake's firm day even between UTC and local midnight. This
+	// fixture must represent a matter opened today, not tomorrow at the firm.
+	profile := k.Admin.Must(http.StatusOK, "GET", "/api/v1/firm-profile", nil)
+	zone, _ := profile.JSON["time_zone"].(string)
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		k.t.Fatal(err)
+	}
 	id, _ := k.Admin.Must(http.StatusCreated, "POST", "/api/v1/matters", map[string]any{
 		"name": name, "practice_area_id": area, "billing_type": "hourly",
-		"opened_on": time.Now().UTC().Format(time.DateOnly), "responsible_attorney_user_id": k.Attorney.ID,
+		"opened_on": time.Now().In(loc).Format(time.DateOnly), "responsible_attorney_user_id": k.Attorney.ID,
 	}).JSON["id"].(string)
 	k.Admin.Must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{
 		"matter_id": id, "contact_id": contact, "role": "client", "primary": true,
@@ -214,6 +227,10 @@ func (k *kit) phoneBody(in phoneIn) map[string]any {
 		"format":           "in_person",
 		"payment":          pay,
 		"call_notes":       in.notes,
+	}
+	if in.method == "card" {
+		fees := k.want(k.do(coretest.Staff, "GET", "/api/payment-methods", "", nil), 200).JSON["consult_fees"].(map[string]any)
+		body["quoted_standard_cents"], body["quoted_emergency_cents"] = fees["standard_cents"], fees["emergency_cents"]
 	}
 	if len(in.others) > 0 {
 		body["others"] = in.others
@@ -342,7 +359,7 @@ func (p *pub) start() coretest.Resp {
 	p.k.t.Helper()
 	r := p.k.want(p.do(http.MethodGet, "/p/intake/start", nil), http.StatusOK)
 	p.tok = stepToken(r.Body)
-	p.moduleCSRF = hiddenValue(r.Body, "csrf")
+	p.moduleCSRF = hiddenValue(r.Body, "module_csrf")
 	return r
 }
 

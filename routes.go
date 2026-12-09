@@ -31,9 +31,16 @@ func (s *Server) routes() []route {
 		{Method: "GET", Path: "/widget/week", Summary: "New intake this week", Page: true, h: s.widgetPage},
 		{Method: "GET", Path: "/matter/questionnaires", Summary: "Matter questionnaires tab", Page: true, h: s.matterQuestionnairesPage},
 		{Method: "GET", Path: "/matter/send", Summary: "Send a questionnaire", Page: true, h: s.sendPage},
-		{Method: "GET", Path: "/forms", Summary: "Form editor", Kind: audAdmin, Page: true, h: s.formsPage},
-		{Method: "GET", Path: "/forms/{id}", Summary: "Edit one form", Kind: audAdmin, Page: true, h: s.formPage},
-		{Method: "GET", Path: "/forms/{id}/preview", Summary: "Preview a form", Kind: audAdmin, Page: true, h: s.previewPage},
+		{Method: "GET", Path: "/settings", Summary: "Intake settings and public availability", Page: true, h: s.settingsPage},
+		{Method: "GET", Path: "/api/settings/status", Summary: "Public practice-area availability, current consultation fees and setup explanation", h: s.settingsStatusAPI},
+		{Method: "GET", Path: "/forms", Summary: "Form editor", Page: true, h: s.formsPage},
+		{Method: "GET", Path: "/forms/{id}", Summary: "Edit one form", Page: true, h: s.formPage},
+		{Method: "GET", Path: "/forms/{id}/preview", Summary: "Preview a form", Page: true, h: s.previewPage},
+		{Method: "GET", Path: "/forms/new", Summary: "Create an intake form", Kind: audAdmin, Page: true, h: s.newFormPage},
+		{Method: "GET", Path: "/matter/answers/{id}", Summary: "Read and edit questionnaire answers", Page: true, h: s.answersPage},
+		{Method: "POST", Path: "/api/forms/{id}/copy", Summary: "Copy a form", Kind: audAdmin, h: s.copyFormAPI},
+		{Method: "POST", Path: "/api/forms/{id}/archive", Summary: "Archive a form", Kind: audAdmin, h: s.archiveFormAPI},
+
 		{Method: "GET", Path: "/client/questionnaire", Summary: "Client questionnaire", Kind: audClient, Page: true, h: s.clientQuestionnairePage},
 
 		{Method: "POST", Path: "/api/leads/{id}/resolve", Summary: "Resolve an intake payment attempt needing staff attention", h: s.resolveApprovalAPI},
@@ -55,23 +62,24 @@ func (s *Server) routes() []route {
 		{Method: "POST", Path: "/api/sends/{id}/autosave", Summary: "Autosave questionnaire answers", Kind: audEither, h: s.autosaveAPI},
 		{Method: "POST", Path: "/api/sends/{id}/submit", Summary: "Submit a questionnaire; it stays editable", Kind: audEither, h: s.submitAPI},
 		{Method: "GET", Path: "/api/sends/{id}/answers/{question_id}", Summary: "Read one answer; sensitive values stay masked", Kind: audEither, h: s.answerAPI},
-		{Method: "POST", Path: "/api/sends/{id}/answers/{question_id}", Summary: "Edit one answer; the edit is audited", Kind: audEither, h: s.editAnswerAPI},
+		{Method: "POST", Path: "/api/sends/{id}/answers/{question_id}", Summary: "Edit one answer as staff; the edit is audited", h: s.editAnswerAPI},
 		{Method: "POST", Path: "/api/sends/{id}/uploads", Summary: "Upload a file answer onto the matter", Kind: audEither, h: s.uploadAPI},
 		{Method: "DELETE", Path: "/api/sends/{id}/uploads/{upload_id}", Summary: "Delete an upload the caller created", Kind: audEither, h: s.deleteUploadAPI},
 		{Method: "DELETE", Path: "/api/uploads/{id}", Summary: "Delete an upload the caller created", Kind: audEither, h: s.deleteUploadAPI},
 
-		{Method: "GET", Path: "/api/forms", Summary: "List intake forms", Kind: audAdmin, h: s.formsAPI},
+		{Method: "GET", Path: "/api/forms", Summary: "List intake forms", h: s.formsAPI},
 		{Method: "POST", Path: "/api/forms", Summary: "Create a form", Kind: audAdmin, h: s.createFormAPI},
-		{Method: "GET", Path: "/api/forms/{id}", Summary: "Get a form and its current version", Kind: audAdmin, h: s.formAPI},
+		{Method: "GET", Path: "/api/forms/{id}", Summary: "Get a form and its current version", h: s.formAPI},
 		{Method: "POST", Path: "/api/forms/{id}", Summary: "Save a new form version; older answers keep their version", Kind: audAdmin, h: s.saveFormAPI},
 		{Method: "POST", Path: "/api/forms/{id}/versions", Summary: "Save a new form version; older answers keep their version", Kind: audAdmin, h: s.saveFormAPI},
-		{Method: "GET", Path: "/api/forms/{id}/preview", Summary: "Preview a form as staff, client or public", Kind: audAdmin, h: s.previewAPI},
+		{Method: "GET", Path: "/api/forms/{id}/preview", Summary: "Preview a form as staff, client or public", h: s.previewAPI},
 
 		{Method: "GET", Path: "/start", Summary: "Public intake orientation", Public: true, public: s.publicStart},
 		{Method: "GET", Path: "/triage", Summary: "Public intake triage", Public: true, public: s.publicTriage},
 		{Method: "GET", Path: "/booking", Summary: "Public intake booking", Public: true, public: s.publicBooking},
 		{Method: "GET", Path: "/payment", Summary: "Public intake payment", Public: true, public: s.publicPayment},
 		{Method: "GET", Path: "/questionnaire", Summary: "Public intake questionnaire", Public: true, public: s.publicQuestionnaire},
+		{Method: "POST", Path: "/api/public/questionnaire", Summary: "Submit the booked intake questionnaire", Public: true, public: s.publicQuestionnaireSubmit},
 		{Method: "POST", Path: "/api/public/step", Summary: "Issue the next public step token", Public: true, public: s.publicStep},
 		{Method: "POST", Path: "/api/public/lead", Summary: "Record the public lead before payment", Public: true, public: s.publicLead},
 		{Method: "POST", Path: "/api/public/book", Summary: "Hold a consult slot on the public flow", Public: true, public: s.publicBook},
@@ -112,6 +120,7 @@ func (s *Server) openapi(w http.ResponseWriter, r *http.Request) {
 		if params != nil {
 			op["parameters"] = params
 		}
+		questionnaireSchemas(rt, op)
 		switch rt.Kind {
 		case audAdmin:
 			op["x-roles"] = []string{"admin"}
@@ -124,6 +133,8 @@ func (s *Server) openapi(w http.ResponseWriter, r *http.Request) {
 				op["x-roles"] = []string{"admin", "attorney", "staff"}
 			}
 		}
+		staffOperation(rt, op, params)
+		publicOperation(rt, op)
 		paths[p][strings.ToLower(rt.Method)] = op
 		// Agents and the help guide also look up paths under /m/intake/.
 		framed := "/m/" + ID + p

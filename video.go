@@ -25,7 +25,7 @@ func (s *Server) bookingChoice(ctx context.Context, tok, date, format, attorney 
 		loc := s.location(ctx, tok)
 		day, err := time.ParseInLocation("2006-01-02", date, loc)
 		if err != nil {
-			return "", "", unprocessable("the appointment date is not valid", nil)
+			return "", "", unprocessable("Choose a valid appointment date.", nil)
 		}
 		events, err := s.listCalendarEvents(withoutPublicStep(ctx), "", day.UTC().Format(time.RFC3339), day.AddDate(zero, zero, one).UTC().Format(time.RFC3339))
 		if err != nil {
@@ -58,7 +58,7 @@ func (s *Server) bookingChoice(ctx context.Context, tok, date, format, attorney 
 			return "", "", err
 		}
 		if len(users) != one || users[zero].ID != attorney {
-			return "", "", unprocessable("The booked video attorney must be an active core attorney.", nil)
+			return "", "", unprocessable("Choose an active attorney for the video appointment.", nil)
 		}
 	}
 	return format, attorney, nil

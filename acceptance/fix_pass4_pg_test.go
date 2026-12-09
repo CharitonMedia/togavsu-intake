@@ -139,7 +139,7 @@ func TestFixPass4PaidPublicMatterRetry(t *testing.T) {
 				*k.clock = now.Add(2 * time.Minute)
 			}
 			// Retry without a token under changed fees.
-			k.setSetting("consult_fees_json", `{"`+k.PracticeArea+`":25000}`)
+			k.setCoreFee(25000)
 			delete(body, "payment_token")
 			paid := k.want(p.do("POST", "/p/intake/api/public/pay", body), http.StatusCreated)
 			k.want(p.do("POST", "/p/intake/api/public/pay", body), http.StatusOK)
@@ -176,7 +176,7 @@ func TestFixPass4UnpaidRetryAfterProcessorLink(t *testing.T) {
 	}
 	ctl := &payCtl{}
 	k.installProcessor(ctl)
-	k.setSetting("consult_fees_json", `{"`+k.PracticeArea+`":25000}`)
+	k.setCoreFee(25000)
 	result := k.want(p.do("POST", "/p/intake/api/public/pay", body), http.StatusCreated)
 	k.want(p.do("POST", "/p/intake/api/public/pay", body), http.StatusOK)
 	if result.JSON["paid"] != false || result.JSON["payment_method"] != "unpaid" || ctl.processor.Charges() != 0 || k.moduleCount(`SELECT count(*) FROM card_intents`) != 0 || k.moduleCount(`SELECT count(*) FROM bookings WHERE lead_id=$1`, lead) != 1 {

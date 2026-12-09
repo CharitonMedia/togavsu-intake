@@ -123,7 +123,7 @@ func TestReviewFixApprovedRebooking(t *testing.T) {
 			if k.moduleCount(`SELECT count(*) FROM bookings WHERE lead_id=$1`, lead) != 0 || k.payments() != beforeP {
 				t.Fatal("taken-slot retry recorded a payment or booking")
 			}
-			k.setSetting("consult_fees_json", `{"`+k.PracticeArea+`":25000}`)
+			k.setCoreFee(25000)
 			replacement := k.publicBook(p, lead)
 			if replacement == start {
 				t.Fatal("selected occupied slot")
@@ -151,12 +151,21 @@ func TestReviewFixDeclineThenNewToken(t *testing.T) {
 	declined := fakeCardToken(t)
 	k.want(p.do("POST", "/p/intake/api/public/pay", reviewFixPay(p, lead, declined)), http.StatusPaymentRequired)
 	original := k.moduleString(`SELECT intent_id FROM card_intents WHERE workflow_key=$1`, "public:"+lead)
-	k.setSetting("consult_fees_json", `{"`+k.PracticeArea+`":25000}`)
+	k.setCoreFee(25000)
 	// A declined authorization can also change its slot before using a new card.
 	k.publicBook(p, lead)
-	paid := k.want(p.do("POST", "/p/intake/api/public/pay", reviewFixPay(p, lead, fakeCardToken(t))), http.StatusCreated)
-	if ctl.processor.Charges() != 1 || transport.authorizations.Load() != 2 || k.cardPayments(k.str(paid, "matter_id")) != 1 {
-		t.Fatal("new token failed to authorize once at original fee")
+	changed := k.want(p.do("POST", "/p/intake/api/public/pay", reviewFixPay(p, lead, fakeCardToken(t))), http.StatusConflict)
+	if changed.JSON["code"] != "consult_fee_changed" || ctl.processor.Charges() != 0 || transport.authorizations.Load() != 1 {
+		t.Fatal("changed fee was not refused before another authorization")
+	}
+	current := reviewFixPay(p, lead, fakeCardToken(t))
+	current["amount_cents"] = 25000
+	paid := k.want(p.do("POST", "/p/intake/api/public/pay", current), http.StatusCreated)
+	if ctl.processor.Charges() != 1 || transport.authorizations.Load() != 2 || k.Count(`SELECT count(*) FROM core.payments WHERE matter_id=$1 AND method='card' AND source=$2 AND amount_cents=25000`, k.str(paid, "matter_id"), payProcID) != 1 {
+		t.Fatal("new token failed to authorize once at reviewed fee")
+	}
+	if k.moduleString(`SELECT amount_cents::text FROM card_intents WHERE workflow_key=$1`, "public:"+lead) != "25000" {
+		t.Fatal("retry did not use the current consultation fee")
 	}
 	if k.moduleString(`SELECT intent_id FROM card_intents WHERE workflow_key=$1`, "public:"+lead) == original {
 		t.Fatal("declined intent was not rotated")
@@ -164,6 +173,10 @@ func TestReviewFixDeclineThenNewToken(t *testing.T) {
 	staff := k.want(k.do(coretest.Staff, "GET", "/api/home", "", nil), http.StatusOK)
 	if !strings.Contains(staff.Body, `"declined_attempts":1`) {
 		t.Fatalf("staff cannot see decline history: %s", staff.Body)
+	}
+	k.want(p.do("POST", "/p/intake/api/public/pay", current), http.StatusOK)
+	if ctl.processor.Charges() != 1 || transport.authorizations.Load() != 2 {
+		t.Fatal("replay authorized a second charge")
 	}
 }
 func TestReviewFixDeclinedTokenReplay(t *testing.T) {

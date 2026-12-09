@@ -42,7 +42,7 @@ func TestMODITK07PublicFlow(t *testing.T) {
 	wrong := p.do(http.MethodPost, "/p/intake/api/public/pay", map[string]any{
 		"step_token": p.tok, "lead_id": leadID, "method": "check", "amount_cents": 1,
 	})
-	if wrong.Code < 400 || (!strings.Contains(strings.ToLower(wrong.Body), "amount") && !strings.Contains(k.code(wrong), "amount")) {
+	if wrong.Code < 400 || !strings.Contains(wrong.Body, "The consultation fee has changed. Review the current fee, then try again.") {
 		t.Fatalf("changed amount: %d %s", wrong.Code, wrong.Body)
 	}
 	if k.matters() != mattersBeforePay || k.payments() != paysBefore {
@@ -178,7 +178,7 @@ func TestMODITK08PublicLimits(t *testing.T) {
 		mac.Write([]byte("csrf:intake:" + p.tok))
 		p.moduleCSRF = hex.EncodeToString(mac.Sum(nil))
 		r := p.lead(k.email("tamper"), k.phone(), "Avery", "Sample")
-		if r.Code != http.StatusUnauthorized || k.code(r) != "unauthenticated" || !strings.Contains(r.Body, "the step token is not valid") {
+		if r.Code != http.StatusUnauthorized || k.code(r) != "unauthenticated" || !strings.Contains(r.Body, "This page expired. Go back to the start and try again.") {
 			t.Fatalf("tampered token: %d %s", r.Code, r.Body)
 		}
 		if k.moduleCount(`SELECT count(*) FROM leads`) != 0 {

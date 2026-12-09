@@ -47,10 +47,11 @@ func publicStepOf(ctx context.Context) string {
 
 // coreError is a non-success answer from the core, with its Problem code.
 type coreError struct {
-	Status int
-	Code   string
-	Detail string
-	Path   string
+	Details map[string]any
+	Status  int
+	Code    string
+	Detail  string
+	Path    string
 }
 
 func (e *coreError) Error() string {
@@ -70,10 +71,11 @@ func isCode(err error, code string) bool {
 func readProblem(resp *http.Response, path string) error {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, int64(mbBytes)))
 	var p struct {
-		Code    string `json:"code"`
-		Detail  string `json:"detail"`
-		Message string `json:"message"`
-		Error   string `json:"error"` // the core's payment routes
+		Details map[string]any `json:"details"`
+		Code    string         `json:"code"`
+		Detail  string         `json:"detail"`
+		Message string         `json:"message"`
+		Error   string         `json:"error"` // the core's payment routes
 	}
 	_ = json.Unmarshal(raw, &p)
 	detail := p.Detail
@@ -83,7 +85,7 @@ func readProblem(resp *http.Response, path string) error {
 	if detail == "" {
 		detail = p.Error
 	}
-	return &coreError{Status: resp.StatusCode, Code: p.Code, Detail: detail, Path: path}
+	return &coreError{Status: resp.StatusCode, Code: p.Code, Detail: detail, Path: path, Details: p.Details}
 }
 
 func success(code int) bool { return code >= http.StatusOK && code < http.StatusMultipleChoices }
@@ -246,13 +248,15 @@ type corePayment struct {
 }
 
 type firmProfile struct {
+	Address  string `json:"address"`
 	TimeZone string `json:"time_zone"`
 	Name     string `json:"name"`
 }
 
 type practiceArea struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Active bool   `json:"active"`
 }
 
 // withoutPublicStep drops the public-page credential so a call can use the module's full
@@ -335,6 +339,17 @@ func (s *Server) practiceAreas(ctx context.Context, tok string) ([]practiceArea,
 	return listAll[practiceArea](ctx, s, "/api/v1/practice-areas", nil, tok)
 }
 
+func (s *Server) activeStaffPracticeAreas(ctx context.Context, tok string) ([]practiceArea, error) {
+	areas, err := listAll[practiceArea](ctx, s, "/api/v1/practice-areas", url.Values{"active": {"true"}}, tok)
+	active := []practiceArea{}
+	for _, area := range areas {
+		if area.Active {
+			active = append(active, area)
+		}
+	}
+	return active, err
+}
+
 func (s *Server) listContactsByEmail(ctx context.Context, tok, email string) ([]coreContact, error) {
 	q := url.Values{"email": {email}}
 	return listAll[coreContact](ctx, s, "/api/v1/contacts", q, tok)
@@ -366,9 +381,13 @@ func (s *Server) createEmail(ctx context.Context, tok, idem, contactID, email st
 }
 
 func (s *Server) createMatter(ctx context.Context, tok, idem, name, areaID, opened string) (coreMatter, error) {
+	billing, err := s.defaultBillingType(ctx, areaID)
+	if err != nil {
+		return coreMatter{}, err
+	}
 	var m coreMatter
-	err := s.callIdem(ctx, http.MethodPost, "/api/v1/matters", tok, idem, map[string]any{
-		"name": name, "practice_area_id": areaID, "status": "open", "opened_on": opened, "billing_type": "hourly",
+	err = s.callIdem(ctx, http.MethodPost, "/api/v1/matters", tok, idem, map[string]any{
+		"name": name, "practice_area_id": areaID, "status": "open", "opened_on": opened, "billing_type": billing,
 	}, &m)
 	return m, err
 }
@@ -605,13 +624,15 @@ func (s *Server) publishFile(ctx context.Context, tok, uploadID, name, matterID 
 }
 
 // Secret store for masked fields (forms.SecretStore / CreateIfAbsentStore).
+// Secrets are module-owned server data, outside the public-operation allowlist.
+// Drop the public step only for these secret calls, not answer-related events.
 
 func (s *Server) PutSecret(ctx context.Context, name, value string) error {
-	return s.call(ctx, http.MethodPut, secretPath(name), "", map[string]string{"value": value}, nil)
+	return s.call(withoutPublicStep(ctx), http.MethodPut, secretPath(name), "", map[string]string{"value": value}, nil)
 }
 
 func (s *Server) CreateSecretIfAbsent(ctx context.Context, name, value string) (bool, error) {
-	err := s.callHdr(ctx, http.MethodPut, secretPath(name), "", map[string]string{"If-None-Match": "*"}, map[string]string{"value": value}, nil)
+	err := s.callHdr(withoutPublicStep(ctx), http.MethodPut, secretPath(name), "", map[string]string{"If-None-Match": "*"}, map[string]string{"value": value}, nil)
 	if isStatus(err, http.StatusConflict) {
 		return false, nil
 	}
@@ -625,7 +646,7 @@ func (s *Server) GetSecret(ctx context.Context, name string) (string, error) {
 	var out struct {
 		Value string `json:"value"`
 	}
-	err := s.call(ctx, http.MethodGet, secretPath(name), "", nil, &out)
+	err := s.call(withoutPublicStep(ctx), http.MethodGet, secretPath(name), "", nil, &out)
 	if isStatus(err, http.StatusNotFound) {
 		return "", forms.ErrSecretNotFound
 	}

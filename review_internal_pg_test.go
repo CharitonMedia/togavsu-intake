@@ -408,7 +408,8 @@ func TestReviewConcurrentSlotHold(t *testing.T) {
 // composed core and real Postgres, including the firm-zone service read.
 func TestReviewAtomicPublicWithCoreFirmZone(t *testing.T) {
 	s, c := reviewServer(t)
-	c.Admin.Must(http.StatusOK, "PUT", "/api/v1/modules/intake/settings", map[string]string{"public_flow_enabled": "true", "public_rate_per_minute": "1000", "consult_fees_json": `{"` + c.PracticeArea + `":15000}`})
+	c.Admin.Must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.consult_fee_cents", map[string]any{"value": 15000})
+	c.Admin.Must(http.StatusOK, "PUT", "/api/v1/modules/intake/settings", map[string]string{"public_flow_enabled": "true", "public_rate_per_minute": "1000"})
 	handler := s.Handler()
 	do := func(path string, body map[string]any) *httptest.ResponseRecorder {
 		raw, err := json.Marshal(body)
@@ -595,7 +596,8 @@ func TestReviewFinishedBookingAfterStaleCheck(t *testing.T) {
 	for _, channel := range []string{"phone", "public-book", "public-pay"} {
 		t.Run(channel, func(t *testing.T) {
 			s, c := reviewServer(t)
-			c.Admin.Must(http.StatusOK, "PUT", "/api/v1/modules/intake/settings", map[string]string{"public_flow_enabled": "true", "public_rate_per_minute": "1000", "consult_fees_json": `{"` + c.PracticeArea + `":15000}`})
+			c.Admin.Must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.consult_fee_cents", map[string]any{"value": 15000})
+			c.Admin.Must(http.StatusOK, "PUT", "/api/v1/modules/intake/settings", map[string]string{"public_flow_enabled": "true", "public_rate_per_minute": "1000"})
 			target, err := url.Parse(c.URL)
 			if err != nil {
 				t.Fatal(err)

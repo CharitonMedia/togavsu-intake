@@ -146,7 +146,7 @@ func TestFixPass3TimelineRetryUsesFixedBody(t *testing.T) {
 					t.Fatal("live video status entered idempotent timeline")
 				}
 				action := "intake.call_taken"
-				summary := "Intake call"
+				summary := "Intake call. Consult fee: Pro bono"
 				if channel == "public" {
 					action = "intake.lead_recorded"
 					summary = "Public intake booked; consult fee due"

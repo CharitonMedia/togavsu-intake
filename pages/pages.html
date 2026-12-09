@@ -4,13 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
-<link rel="stylesheet" href="{{prefix}}/static/style.css">
-<script src="{{prefix}}/static/app.js" defer></script>
+<link rel="stylesheet" href="{{if .Public}}/p/intake{{else}}{{prefix}}{{end}}/static/style.css">
+<script src="{{if .Public}}/p/intake{{else}}{{prefix}}{{end}}/static/app.js" defer></script>
 </head>
 <body>
 <main>
 <h1>{{.Title}}</h1>
 {{if .Message}}<p class="note">{{.Message}}</p>{{end}}
+{{if and .Public .Problem}}<p class="problem" data-code="{{.Code}}" role="alert">{{.Problem}}</p><p><a href="/p/intake/start">Go back to the start</a></p>{{end}}
 {{end}}
 
 {{define "foot"}}</main>
@@ -24,155 +25,100 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Intake</title>
-<link rel="stylesheet" href="{{prefix}}/static/style.css">
+<link rel="stylesheet" href="{{if .Public}}/p/intake{{else}}{{prefix}}{{end}}/static/style.css">
 </head>
 <body>
 <main>
 {{if eq .Status 404}}<h1>Not found</h1><p>This page isn't available to you.</p>
 {{else}}<h1>That didn't work</h1><p class="problem">{{index .Body "message"}}</p>{{end}}
+{{if .Public}}<p><a href="/p/intake/start">Go back to the start</a></p>{{end}}
 </main>
 </body>
 </html>
 {{end}}
 
-{{define "home"}}{{template "head" .}}
-<p>Leads, submitted questionnaires and flags.</p>
-<h2>Leads</h2>
-<ul>{{range .Leads}}<li>{{.id}}: {{.step}}, {{.fee_status}}{{if .declined_attempts}}; {{.declined_attempts}} declined card attempt(s){{end}}{{if .rejected_attempts}}; {{.rejected_attempts}} card attempt(s) could not be processed{{end}}{{if or .approval_pending .card_rejection_unresolved}}
-<form method="post" action="{{prefix}}/api/leads/{{.id}}/resolve">
-<input type="hidden" name="context" value="{{$.Context}}">
-<input type="hidden" name="csrf" value="{{$.CSRF}}">
-<input type="hidden" name="_return" value="/home">
-<button type="submit">Mark resolved</button>
-</form>{{end}}</li>{{end}}</ul>
-<h2>Flags</h2>
-<ul>{{range .Flags}}<li>{{.message}} ({{.question_id}})</li>{{end}}</ul>
-<h2>Submitted</h2>
-<ul>{{range .Submitted}}<li>{{.id}}</li>{{end}}</ul>
-{{template "foot" .}}{{end}}
-
-{{define "phone"}}{{template "head" .}}
-{{if .Note}}<p>{{.Note}}</p>{{end}}
-<form method="post" action="{{prefix}}/api/phone-intake">
-<input type="hidden" name="context" value="{{.Context}}">
-<input type="hidden" name="_return" value="/phone-intake">
-<label>First name <input name="first_name" required></label>
-<label>Last name <input name="last_name" required></label>
-<label>Email <input name="email" type="email" required></label>
-<label>Phone <input name="phone" required></label>
-<label>Practice area <input name="practice_area_id"></label>
-<label>Situation <textarea name="situation"></textarea></label>
-<fieldset>
-<legend>Payment</legend>
-{{range .Methods}}<label><input type="radio" name="method" value="{{.}}"> {{.}}</label>{{end}}
-</fieldset>
-<button type="submit">Save the call</button>
-</form>
-{{template "foot" .}}{{end}}
-
-{{define "phone_detail"}}{{template "head" .}}
-{{with index .Call "video_join_url"}}<p><a href="{{.}}">Join video consult</a></p>{{end}}
-{{with index .Call "video_message"}}<p class="problem">{{.}}</p>{{end}}
-<pre>{{index .Call "conflict_hits"}}</pre>
-{{if .Portal}}<p class="problem">{{.Portal}}</p>
-<form method="post" action="{{prefix}}{{.Retry}}">
-<input type="hidden" name="context" value="{{.Context}}">
-<button type="submit">Retry</button>
-</form>{{end}}
-{{template "foot" .}}{{end}}
-
-{{define "widget"}}{{template "head" .}}
-<p>{{.Total}} new intake this week ({{.Leads}} leads, {{.Calls}} calls).</p>
-{{template "foot" .}}{{end}}
-
-{{define "matter_q"}}{{template "head" .}}
-{{if .Portal}}<p>{{.Portal}}</p>{{end}}
-<ul>{{range .Sends}}<li>{{.id}} {{.state}}</li>{{end}}</ul>
-{{template "foot" .}}{{end}}
-
-{{define "send"}}{{template "head" .}}
-{{if .Portal}}<p>{{.Portal}}</p>{{end}}
-<form method="post" action="{{prefix}}/api/sends">
-<input type="hidden" name="context" value="{{.Context}}">
-<input type="hidden" name="matter_id" value="{{.MatterID}}">
-<label>Contact <input name="contact_id"></label>
-<label>Form <input name="form_id"></label>
-<button type="submit">Send</button>
-</form>
-{{template "foot" .}}{{end}}
-
-{{define "forms"}}{{template "head" .}}
-<section class="seed">{{.Seed}}</section>
-<h2>Admin settings</h2><dl>{{range $key, $value := .Settings}}<dt>{{$key}}</dt><dd>{{$value}}</dd>{{end}}</dl>
-{{template "foot" .}}{{end}}
-
-{{define "form"}}{{template "head" .}}
-<p>Version {{.Version}}</p>
-<section>{{.Body}}</section>
-{{template "foot" .}}{{end}}
-
-{{define "preview"}}{{template "head" .}}
-<p>Audience {{.Audience}}</p>
-<section>{{.Body}}</section>
-{{template "foot" .}}{{end}}
-
-{{define "client_q"}}{{template "head" .}}
-<section>{{.Body}}</section>
-<script>{{.Offline}}</script>
-<script>{{.Repeat}}</script>
-{{template "foot" .}}{{end}}
+{{define "public_fields"}}
+<input type="hidden" name="step_token" value="{{.Token}}"><input type="hidden" name="csrf" value="{{.CoreCSRF}}"><input type="hidden" name="module_csrf" value="{{.CSRF}}"><input type="hidden" name="lead_id" value="{{.Lead}}"><input type="hidden" name="_return" value="/start">
+{{end}}
 
 {{define "public_start"}}{{template "head" .}}
-<p>Tell us a little about what you need. We will confirm the consult fee on our side.</p>
-<form method="get" action="{{prefix}}/triage">
-<input type="hidden" name="step_token" value="{{.Token}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<p>Tell us a little about what you need.</p>
+<form method="get" action="/p/intake/triage">
+<input type="hidden" name="step_token" value="{{.Token}}"><input type="hidden" name="module_csrf" value="{{.CSRF}}">
 <button type="submit">Continue</button>
 </form>
 {{template "foot" .}}{{end}}
 
 {{define "public_triage"}}{{template "head" .}}
-<form method="get" action="{{prefix}}/booking">
-<input type="hidden" name="step_token" value="{{.Token}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<label><input type="radio" name="track" value="a_dispute"> A dispute</label>
-<label><input type="radio" name="track" value="a_deadline"> A deadline</label>
-<label><input type="radio" name="track" value="something_else"> Something else</label>
-<button type="submit">Continue</button>
+<form method="post" action="/p/intake/api/public/lead">
+{{template "public_fields" .}}
+<label>First name <input name="first_name" value="{{if .Values}}{{.Values.Get "first_name"}}{{end}}" autocomplete="given-name" required></label>
+<label>Last name <input name="last_name" value="{{if .Values}}{{.Values.Get "last_name"}}{{end}}" autocomplete="family-name" required></label>
+<label>Email <input name="email" value="{{if .Values}}{{.Values.Get "email"}}{{end}}" type="email" autocomplete="email" required></label>
+<label>Phone <input name="phone" value="{{if .Values}}{{.Values.Get "phone"}}{{end}}" type="tel" autocomplete="tel" required></label>
+<label>Street address <input name="street_address" value="{{if .Values}}{{.Values.Get "street_address"}}{{end}}" autocomplete="address-line1"></label>
+<label>City <input name="city" value="{{if .Values}}{{.Values.Get "city"}}{{end}}" autocomplete="address-level2"></label>
+<label>State <input name="region" value="{{if .Values}}{{.Values.Get "region"}}{{end}}" autocomplete="address-level1"></label>
+<label>ZIP <input name="postal_code" value="{{if .Values}}{{.Values.Get "postal_code"}}{{end}}" autocomplete="postal-code"></label>
+<label>How did you hear about the firm? <select name="referral_source"><option value="">Choose a source</option>{{range .Referrals}}<option value="{{.}}" {{if $.Values}}{{if eq ($.Values.Get "referral_source") .}}selected{{end}}{{end}}>{{.}}</option>{{end}}<option value="Other" {{if $.Values}}{{if eq ($.Values.Get "referral_source") "Other"}}selected{{end}}{{end}}>Other</option></select></label>
+<label>Other referral source <input name="referral_other" value="{{if .Values}}{{.Values.Get "referral_other"}}{{end}}"></label>
+<fieldset><legend>What brings you here?</legend>
+<label><input type="radio" name="track" value="a_dispute" {{if $.Values}}{{if eq ($.Values.Get "track") "a_dispute"}}checked{{end}}{{end}} required> A dispute</label>
+<label><input type="radio" name="track" value="a_deadline" {{if $.Values}}{{if eq ($.Values.Get "track") "a_deadline"}}checked{{end}}{{end}}> A deadline</label>
+<label><input type="radio" name="track" value="something_else" {{if $.Values}}{{if eq ($.Values.Get "track") "something_else"}}checked{{end}}{{end}}> Something else</label>
+</fieldset>
+<fieldset class="practice-areas"><legend>What kind of help do you need?</legend>
+{{range .Areas}}<label><input type="radio" name="practice_area_id" value="{{.ID}}" {{if $.Values}}{{if eq ($.Values.Get "practice_area_id") .ID}}checked{{end}}{{end}} required> {{.Name}}</label>{{end}}
+</fieldset>
+<label>Tell us what happened <textarea name="situation" maxlength="{{.Limit}}" required>{{if .Values}}{{.Values.Get "situation"}}{{end}}</textarea></label>
+<label>Other people involved <input name="others" value="{{if .Values}}{{.Values.Get "others"}}{{end}}"></label>
+<label>Other party's date of birth (family law, if known) <input name="other_party_date_of_birth" type="date" value="{{if .Values}}{{.Values.Get "other_party_date_of_birth"}}{{end}}"></label>
+<label><input type="checkbox" name="emergency" value="true" {{if $.Values}}{{if eq ($.Values.Get "emergency") "true"}}checked{{end}}{{end}}> Emergency</label>
+<label><input type="checkbox" name="consent" value="true" {{if $.Values}}{{if eq ($.Values.Get "consent") "true"}}checked{{end}}{{end}} required> I agree you may use these details to see whether you can help me.</label>
+<button type="submit">Choose an appointment</button>
 </form>
 {{template "foot" .}}{{end}}
 
 {{define "public_booking"}}{{template "head" .}}
-<form method="get" action="{{prefix}}/payment">
-<input type="hidden" name="step_token" value="{{.Token}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<p>Choose a time the calendar still has open.</p>
+{{if .FinishURL}}<p>Your appointment is on the calendar. <a href="{{.FinishURL}}">Finish your intake</a></p>{{else}}
+<form method="get" action="/p/intake/booking">
+<input type="hidden" name="step_token" value="{{.Token}}"><input type="hidden" name="lead" value="{{.Lead}}">
+<label>Format <select name="format"><option value="in_person" {{if eq .Format "in_person"}}selected{{end}}>In person</option><option value="telephone" {{if eq .Format "telephone"}}selected{{end}}>Telephone</option><option value="video" {{if eq .Format "video"}}selected{{end}}>Video</option></select></label><button type="submit">Show times</button>
+</form>
+<form method="post" action="/p/intake/api/public/book">
+{{template "public_fields" .}}
+<input type="hidden" name="format" value="{{.Format}}"><input type="hidden" name="emergency" value="{{.Emergency}}">
+<label>Appointment <select name="starts_at" required>{{range .Slots}}<option value="{{.Start}}" {{if $.Values}}{{if eq ($.Values.Get "starts_at") .Start}}selected{{end}}{{end}}>{{.Date}} at {{.Time}}</option>{{else}}<option value="">No times available. Choose another format.</option>{{end}}</select></label>
 <button type="submit">Continue</button>
 </form>
-{{template "foot" .}}{{end}}
+{{end}}{{template "foot" .}}{{end}}
 
 {{define "public_payment"}}{{template "head" .}}
-<p>{{.Note}}</p>
-<form method="get" action="{{prefix}}/questionnaire">
-<input type="hidden" name="step_token" value="{{.Token}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<button type="submit">Continue</button>
+{{if and .Enabled (not .FeeDue)}}<p>Consultation fee: {{money .Amount}}.</p>{{end}}
+<script src="/p/intake/static/module-card.js" defer></script><script src="/p/intake/static/public.js" defer></script>
+<form method="post" action="/p/intake/api/public/pay" id="public-payment" data-processor="{{.Processor}}" data-step="{{.PublicStep}}" data-purpose="{{if .Emergency}}emergency_consultation{{else}}standard_consultation{{end}}">
+{{template "public_fields" .}}
+{{if and .Enabled .Card}}<input type="hidden" name="amount_cents" value="{{.Amount}}"><input type="hidden" name="method" value="card"><input type="hidden" name="payment_token" value="">
+{{if eq .Processor "lawpay"}}<p>A secure card window opens when you pay.</p>{{else}}<label>Secure payment token <input name="processor_token" autocomplete="off" required></label>{{end}}
+<button type="submit">Pay {{money .Amount}} and confirm appointment</button>
+{{else}}<button type="submit">Confirm appointment</button>{{end}}
+<p id="payment-problem" class="problem" role="alert"></p>
 </form>
 {{template "foot" .}}{{end}}
 
 {{define "public_questionnaire"}}{{template "head" .}}
-<form>
-<input type="hidden" name="step_token" value="{{.Token}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<p>The questionnaire is the same general intake the firm uses.</p>
-</form>
+<p>Your appointment is confirmed. Please complete the questionnaire.</p>
+{{if .Submitted}}<p>These answers are already submitted. Call the firm to change them.</p><fieldset disabled>{{.Questions}}</fieldset>{{else}}
+<form method="post" action="/p/intake/api/public/questionnaire">
+{{template "public_fields" .}}
+{{.Questions}}
+<button type="submit">Submit questionnaire</button>
+</form>{{end}}
 {{template "foot" .}}{{end}}
 
-{{define "public_off"}}{{template "head" .}}
-<p>{{.Message}}</p>
+{{define "public_submitted"}}{{template "head" .}}
+<p>Thank you. Your answers have been submitted.</p>
+<p><a href="/p/intake/questionnaire?lead={{.Lead}}&amp;step_token={{.Token}}">Review your answers</a></p>
 {{template "foot" .}}{{end}}
 
-{{define "lead"}}{{template "head" .}}
-<p>Lead {{index .Lead "lead_id"}}</p>
-<label>Phone <input name="phone" value="{{index .Lead "phone"}}" readonly></label>
-{{if index .Lead "contact_id"}}<p>Contact: {{index .Lead "contact_id"}}</p>{{end}}
-{{if index .Lead "matter_id"}}<p>Matter: {{index .Lead "matter_id"}}</p>{{end}}
-<p>Source: {{index .Lead "source"}}; step: {{index .Lead "step"}}</p>
-{{with index .Lead "video_join_url"}}<p><a href="{{.}}">Join video consult</a></p>{{end}}
-{{with index .Lead "video_message"}}<p class="problem">{{.}}</p>{{end}}
-{{template "foot" .}}{{end}}
+{{define "public_off"}}{{template "head" .}}{{template "foot" .}}{{end}}

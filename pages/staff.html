@@ -1,0 +1,116 @@
+{{define "home"}}{{template "head" .}}
+<p><a class="button" href="{{link .Context "/phone-intake"}}">New intake call</a></p>
+<p><a href="{{link .Context "/settings"}}">Intake settings</a></p>
+<h2>Calls and leads</h2>
+<table><thead><tr><th>Name</th><th>Practice area</th><th>Source</th><th>Date</th><th>Status</th></tr></thead><tbody>
+{{range .Leads}}<tr><td><a href="{{.url}}">{{.name}}</a></td><td>{{.practice_area}}</td><td>{{.source}}</td><td>{{.date}}</td><td>{{.status_label}}{{if .declined_attempts}}; {{.declined_attempts}} declined card attempt(s){{end}}{{if .rejected_attempts}}; {{.rejected_attempts}} card attempt(s) could not be processed{{end}}
+{{if or .approval_pending .card_rejection_unresolved}}<form method="post" action="{{prefix}}/api/leads/{{.id}}/resolve"><input type="hidden" name="context" value="{{$.Context}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="_return" value="/home"><button type="submit">Mark resolved</button></form>{{end}}</td></tr>
+{{else}}<tr><td colspan="5">No calls or leads yet.</td></tr>{{end}}</tbody></table>
+{{if .Next}}<p><a href="{{.Next}}">Older calls and leads</a></p>{{end}}
+{{template "questionnaire_lists" .}}
+{{template "foot" .}}{{end}}
+
+{{define "phone"}}{{template "head" .}}
+<script src="{{prefix}}/static/module-card.js" defer></script>
+<script src="{{prefix}}/static/staff.js" defer></script>
+{{if .Problem}}<p class="problem" data-code="{{.Code}}" role="alert">{{.Problem}}</p>{{end}}
+<form method="post" action="{{prefix}}/api/phone-intake" id="phone-intake" data-prefix="{{prefix}}" data-processor="{{.Processor}}" data-default-attorney="{{.DefaultAttorney}}">
+<input type="hidden" name="context" value="{{.Context}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="_return" value="/phone-intake">
+<input type="hidden" name="idempotency_key" value="{{.Input.IdempotencyKey}}">
+<input type="hidden" name="quoted_standard_cents" value="{{if .Fees.Standard}}{{.Fees.Standard}}{{end}}"><input type="hidden" name="quoted_emergency_cents" value="{{if .Fees.Emergency}}{{.Fees.Emergency}}{{end}}">
+{{if .Input.ContactID}}<input type="hidden" name="contact_id" value="{{.Input.ContactID}}">{{end}}
+{{if .Input.NewContact}}<input type="hidden" name="new_contact" value="true">{{end}}
+{{if .Input.AttachMatterID}}<input type="hidden" name="attach_matter_id" value="{{.Input.AttachMatterID}}">{{end}}
+{{if .Input.Force}}<input type="hidden" name="force_matter" value="true">{{end}}
+{{if eq .Code "ambiguous_contact"}}<fieldset class="guard"><legend>Pick the caller</legend>
+{{range .Contacts}}<p>{{.name}} <button name="contact_id" value="{{.id}}" type="submit">Use this person</button></p>{{end}}
+<button name="new_contact" value="true" type="submit">New person</button></fieldset>{{end}}
+{{if eq .Code "existing_matter"}}<fieldset class="guard"><legend>This caller has a matter here</legend>
+{{range .Matters}}<p>{{.number}} {{.name}} <button name="attach_matter_id" value="{{.id}}" type="submit">Add to this matter</button></p>{{end}}
+<button name="force_matter" value="true" type="submit">Open a new matter anyway</button></fieldset>{{end}}
+<div class="staff-columns"><div>
+<fieldset><legend>Caller</legend>
+<div class="fields"><label>First name <input name="first_name" value="{{.Input.First}}" autocomplete="given-name" required></label>
+<label>Last name <input name="last_name" value="{{.Input.Last}}" autocomplete="family-name" required></label>
+<label>Email <input name="email" type="email" value="{{.Input.Email}}" autocomplete="email" required></label>
+<label>Phone <input name="phone" type="tel" value="{{.Input.Phone}}" autocomplete="tel" required></label></div>
+</fieldset>
+<fieldset><legend>Matter</legend>
+<label>Practice area <select name="practice_area_id" required><option value="">Choose a practice area</option>{{range .Areas}}<option value="{{.ID}}" {{if eq .ID $.Input.PracticeAreaID}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+<label>Referral source <select name="referral_source" required><option value="">Choose a source</option>{{range .Referrals}}<option value="{{.}}" {{if eq . $.Input.Referral}}selected{{end}}>{{.}}</option>{{end}}<option value="Other" {{if $.OtherReferral}}selected{{end}}>Other</option></select></label>
+<label>Other referral source <input name="referral_other" value="{{.OtherReferral}}"></label>
+<label>Situation <textarea name="situation" maxlength="{{.Limit}}" rows="4">{{.Input.Situation}}</textarea></label>
+<label><input type="checkbox" name="emergency" value="true" {{if .Input.Emergency}}checked{{end}}> Emergency</label>
+<fieldset id="other-people"><legend>Other people named</legend><p>Include everyone named on the call for the conflict check.</p>
+{{range .Input.Others}}<label>Name <input name="others" value="{{.}}"></label>{{end}}
+<button type="button" id="add-person">Add another person</button></fieldset>
+</fieldset>
+<fieldset><legend>Appointment</legend>
+<label>Format <select name="format"><option value="in_person" {{if eq .Input.Format "in_person"}}selected{{end}}>In person</option><option value="video" {{if eq .Input.Format "video"}}selected{{end}}>Video</option><option value="telephone" {{if eq .Input.Format "telephone"}}selected{{end}}>Telephone</option></select></label>
+{{if and (eq .Input.Format "video") (not .DefaultAttorney)}}<p id="video-attorney-warning">Video appointments need a default attorney. Set the default booking attorney in Intake settings.</p>{{end}}
+<p id="slot-message" role="status">Choose a format to load available dates and times.</p>
+<label><input type="radio" name="appointment_choice" value="none" {{if not .Input.Date}}checked{{end}}> No appointment yet</label>
+<label><input type="radio" name="appointment_choice" value="book" {{if .Input.Date}}checked{{end}}> Book an appointment</label>
+<input type="hidden" name="date" value="{{.Input.Date}}"><input type="hidden" name="time" value="{{.Input.Time}}">
+<div id="date-chips" class="chips" aria-label="Available dates"></div><div id="time-chips" class="chips" aria-label="Available times"></div>
+<p id="appointment-summary">{{if .Input.Date}}{{.Input.Date}} at {{.Input.Time}}{{end}}</p>
+<noscript><p>Enable JavaScript to choose an appointment. You can save the call with no appointment yet.</p></noscript>
+</fieldset>
+<fieldset><legend>Payment</legend>
+<p id="consult-fee">{{.FeeText}}</p>
+{{if .Note}}<p>{{.Note}}</p>{{end}}
+{{range .Methods}}<label><input type="radio" name="method" value="{{.}}" {{if eq . $.Input.Method}}checked{{end}}> {{paymentLabel .}}</label>{{end}}
+{{if .Card}}<div id="card-fields" hidden>
+<input type="hidden" name="payment_token" value="">
+{{if eq .Processor "lawpay"}}
+<div id="hosted-config"></div>
+<p id="card-message" role="status">A secure card window opens when you save the call.</p>
+{{else}}<label>Secure payment token <input name="processor_token" autocomplete="off"></label><p>Use the token from the linked payment processor's secure card entry.</p>{{end}}
+</div>{{end}}
+</fieldset>
+</div><aside><fieldset><legend>Call notes</legend><textarea name="notes" rows="12">{{.Input.Notes}}</textarea><p>Saved as a staff note on the matter.</p></fieldset></aside></div>
+<p id="submit-message" class="problem" hidden role="alert"></p>
+<button type="submit" id="save-call">Save the call</button>
+</form>
+<script id="intake-fees" type="application/json">{{.Fees}}</script>
+{{template "foot" .}}{{end}}
+
+{{define "phone_detail"}}{{template "head" .}}
+<p>Caller: {{.Caller}}</p>
+{{with .Matter}}<p>Matter: <a href="/matters/{{.ID}}" target="_top">{{.Number}} {{.Name}}</a></p>{{end}}
+{{if .Appointment}}<p>Appointment: {{.Appointment}} ({{.Format}})</p>{{else}}<p>No appointment yet.</p>{{end}}
+<p>Payment: {{.Payment}}{{if .Paid}} recorded{{end}}{{if .Declined}} declined{{end}}.</p>
+{{with index .Call "video_join_url"}}<p><a href="{{.}}">Join video consult</a></p>{{end}}
+{{with index .Call "video_message"}}<p class="problem">{{.}}</p>{{end}}
+{{if .Portal}}<p>{{.Portal}}</p><form method="post" action="{{prefix}}{{.Retry}}"><input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/phone-intake/{{.ID}}"><button type="submit">{{if .Deferred}}Make it now{{else}}Retry{{end}}</button></form>{{else if not .Declined}}<p>Portal account made.</p>{{end}}
+{{with index .Call "confirmation_status"}}<p>{{if eq . "sent"}}Confirmation email sent.{{else}}Confirmation email not sent. {{index $.Call "confirmation_reason"}}{{end}}</p>{{end}}
+<h2>Advisory conflict hits</h2><ul>{{range .Hits}}<li>{{.name}}</li>{{else}}<li>No advisory conflict hits.</li>{{end}}</ul>
+<p><a href="{{link .Context "/phone-intake"}}">Take another call</a></p>
+{{template "foot" .}}{{end}}
+
+{{define "widget"}}{{template "head" .}}<p>{{.Total}} new intake this week ({{.Leads}} leads, {{.Calls}} calls).</p><p><a href="{{link .Context "/home"}}">Open Intake</a></p>{{template "foot" .}}{{end}}
+
+{{define "lead"}}{{template "head" .}}
+<p>{{index .Lead "name"}}</p><label>Phone <input name="phone" value="{{index .Lead "phone"}}" readonly></label>
+{{if index .Lead "contact_name"}}<p>Contact: {{index .Lead "contact_name"}}</p>{{end}}
+{{if index .Lead "matter_name"}}<p>Matter: <a href="/matters/{{index .Lead "matter_id"}}" target="_top">{{index .Lead "matter_number"}} {{index .Lead "matter_name"}}</a></p>{{end}}
+<p>Source: {{index .Lead "source"}}; status: {{statusLabel (index .Lead "step")}}</p>
+<dl>{{with index .Lead "street_address"}}<dt>Street address</dt><dd>{{.}}</dd>{{end}}{{with index .Lead "city"}}<dt>City</dt><dd>{{.}}</dd>{{end}}{{with index .Lead "region"}}<dt>State</dt><dd>{{.}}</dd>{{end}}{{with index .Lead "postal_code"}}<dt>ZIP</dt><dd>{{.}}</dd>{{end}}{{with index .Lead "referral_source"}}<dt>Referral source</dt><dd>{{.}}</dd>{{end}}{{with index .Lead "other_party_date_of_birth"}}<dt>Other party's date of birth</dt><dd>{{.}}</dd>{{end}}</dl>
+{{with index .Lead "address_reason"}}<p>{{.}}</p>{{end}}
+{{with index .Lead "portal_status"}}{{if ne . "not_yet"}}<p>{{if eq . "created"}}Portal account created. Invitation email: {{index $.Lead "portal_mail_status"}}. {{index $.Lead "portal_reason"}}{{else if eq . "conflict"}}Portal account already exists or email is in use. {{index $.Lead "portal_reason"}}{{else if eq . "made"}}Portal access made.{{else}}Portal access not made. {{index $.Lead "portal_reason"}}{{end}}</p>{{end}}{{end}}
+{{with index .Lead "confirmation_status"}}<p>{{if eq . "sent"}}Confirmation email sent.{{else}}Confirmation email not sent. {{index $.Lead "confirmation_reason"}}{{end}}</p>{{end}}
+{{with index .Lead "video_join_url"}}<p><a href="{{.}}">Join video consult</a></p>{{end}}
+{{with index .Lead "video_message"}}<p class="problem">{{.}}</p>{{end}}
+<p><a href="{{.CallURL}}">Take this call</a></p><p><a href="{{link .Context "/home"}}">Calls and leads</a></p>{{template "foot" .}}{{end}}
+
+{{define "settings"}}{{template "head" .}}
+<h2>Online intake</h2>
+<p>{{.DirectoryMessage}}</p>
+{{if .FeesAvailable}}<p>Consultation charging: {{if .ChargingEnabled}}on{{else}}off{{end}}.</p>{{else}}<p>{{.FeesMessage}}</p>{{end}}
+<dl><dt>Standard consultation</dt><dd>{{.StandardFee}}</dd><dt>Emergency consultation</dt><dd>{{.EmergencyFee}}</dd></dl>
+<p>Change the public intake switch and booking rules in Admin &gt; Modules. Change consultation fees in Admin &gt; Payments.</p>
+{{if .Admin}}<details><summary>Current module settings</summary><dl>{{range $key, $value := .Settings}}<dt>{{$key}}</dt><dd>{{$value}}</dd>{{end}}</dl></details>{{end}}
+<p><a href="{{link .Context "/home"}}">Back to Intake</a></p>
+{{template "foot" .}}{{end}}

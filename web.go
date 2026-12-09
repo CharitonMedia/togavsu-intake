@@ -2,8 +2,10 @@ package intake
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"io"
 	"io/fs"
@@ -13,6 +15,8 @@ import (
 	"path"
 	"strconv"
 	"strings"
+
+	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
 
 // viewer is the person (or agent) the core's context token names.
@@ -68,7 +72,7 @@ func contextToken(r *http.Request) string {
 	return ""
 }
 
-var errNoViewer = errors.New("sign in through Togavsu")
+var errNoViewer = errors.New("Sign in through Togavsu and open Intake again.")
 
 func (s *Server) viewer(r *http.Request) (viewer, error) {
 	tok := contextToken(r)
@@ -100,11 +104,11 @@ type inputError struct {
 func (e *inputError) Error() string { return e.Msg }
 
 func notFound() error {
-	return &inputError{Status: http.StatusNotFound, Code: "not_found", Msg: "not found"}
+	return &inputError{Status: http.StatusNotFound, Code: "not_found", Msg: "This record is unavailable. Open Intake and choose another record."}
 }
 
 func forbidden() error {
-	return &inputError{Status: http.StatusForbidden, Code: "forbidden", Msg: "you can't do that"}
+	return &inputError{Status: http.StatusForbidden, Code: "forbidden", Msg: "You do not have permission for this action. Ask an admin for access."}
 }
 
 func unprocessable(msg string, extra map[string]any) error {
@@ -129,9 +133,22 @@ func statusOf(err error) (int, map[string]any) {
 	}
 	var ce *coreError
 	if errors.As(err, &ce) {
+		if ce.Code == "consult_fee_off" {
+			return ce.Status, map[string]any{"code": ce.Code, "message": feeOffMessage}
+		}
+		if ce.Code == "consult_fee_changed" {
+			body := map[string]any{"code": ce.Code, "message": "The consultation fee has changed. Review the current fee, then try again."}
+			for k, v := range ce.Details {
+				body[k] = v
+			}
+			return http.StatusConflict, body
+		}
+		if ce.Code == "consult_fee_unset" {
+			return ce.Status, map[string]any{"code": ce.Code, "message": feeUnsetMessage}
+		}
 		switch ce.Status {
 		case http.StatusNotFound, http.StatusForbidden:
-			return http.StatusNotFound, map[string]any{"code": "not_found", "message": "not found"}
+			return http.StatusNotFound, map[string]any{"code": "not_found", "message": "This record is unavailable. Open Intake and choose another record."}
 		case http.StatusUnprocessableEntity, http.StatusConflict:
 			return ce.Status, map[string]any{"code": ce.Code, "message": ce.Detail}
 		case http.StatusTooManyRequests:
@@ -141,7 +158,7 @@ func statusOf(err error) (int, map[string]any) {
 	if errors.Is(err, errNoViewer) {
 		return http.StatusUnauthorized, map[string]any{"code": "unauthenticated", "message": errNoViewer.Error()}
 	}
-	return http.StatusBadGateway, map[string]any{"code": "core_unavailable", "message": "Intake can't reach the core right now"}
+	return http.StatusBadGateway, map[string]any{"code": "core_unavailable", "message": "Intake cannot reach the core. Retry this call with the same details."}
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -170,8 +187,25 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if status == http.StatusBadGateway {
 		s.c.Log.Printf("intake: %s %s: %v", r.Method, r.URL.Path, err)
 	}
-	if wantsPage(r) != "" || (r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/")) {
-		s.render(w, status, "error", map[string]any{"Status": status, "Body": body, "Context": contextToken(r)})
+	public := strings.HasPrefix(r.URL.Path, "/api/public/") || r.URL.Path == "/start" || r.URL.Path == "/triage" || r.URL.Path == "/booking" || r.URL.Path == "/payment" || r.URL.Path == "/questionnaire"
+	browserForm := strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") || strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")
+	if public && browserForm && r.Context().Value(publicProblemKey{}) == nil {
+		// Reuse the page renderer with the posted controls. The context marker
+		// prevents a failed page dependency from recursively rendering again.
+		_ = r.ParseForm()
+		pages := map[string]string{"/api/public/lead": "triage", "/api/public/book": "booking", "/api/public/pay": "payment", "/api/public/questionnaire": "questionnaire"}
+		if page := pages[r.URL.Path]; page != "" && s.tokenOK(r) {
+			ctx := context.WithValue(r.Context(), publicProblemKey{}, publicFormProblem{Status: status, Message: fmt.Sprint(body["message"]), Code: str(body, "code")})
+			ctx = withPublicStep(ctx, r.Header.Get(modulekit.PublicStepHeader))
+			csrf, csrfErr := s.csrfFor(ctx, stepString(r))
+			if csrfErr == nil {
+				s.renderPublicStep(w, r.WithContext(ctx), "public_"+page, "Continue your intake", page, stepString(r), csrf)
+				return
+			}
+		}
+	}
+	if public && browserForm || wantsPage(r) != "" || (r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/")) {
+		s.render(w, status, "error", map[string]any{"Status": status, "Body": body, "Context": contextToken(r), "Public": public})
 		return
 	}
 	writeJSON(w, status, body)
@@ -244,7 +278,12 @@ func (s *Server) guard(kind audience, h func(http.ResponseWriter, *http.Request,
 
 func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	name := path.Base(r.PathValue("name"))
-	if name != "style.css" && name != "app.js" {
+	if name == "module-card.js" {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = w.Write([]byte(modulekit.CardCaptureJS))
+		return
+	}
+	if name != "style.css" && name != "app.js" && name != "staff.js" && name != "forms.js" && name != "public.js" {
 		http.NotFound(w, r)
 		return
 	}
@@ -272,14 +311,18 @@ func pageTemplates() (*template.Template, error) {
 		return nil, err
 	}
 	return template.New("pages").Funcs(template.FuncMap{
-		"prefix": func() string { return Prefix },
+		"prefix":       func() string { return Prefix },
+		"paymentLabel": paymentLabel,
+		"statusLabel":  intakeStatusLabel,
+		"money":        money,
 		"link": func(ctx, p string) string {
-			q := url.Values{}
+			u, _ := url.Parse(p)
+			q := u.Query()
 			if ctx != "" {
 				q.Set("context", ctx)
 			}
 			if enc := q.Encode(); enc != "" {
-				return Prefix + p + "?" + enc
+				return Prefix + u.Path + "?" + enc
 			}
 			return Prefix + p
 		},
@@ -305,10 +348,10 @@ func readBody(r *http.Request, max int64) ([]byte, error) {
 	}
 	b, err := io.ReadAll(io.LimitReader(r.Body, max+int64(one)))
 	if err != nil {
-		return nil, unprocessable("the request body could not be read", nil)
+		return nil, unprocessable("The request could not be read. Submit the form again.", nil)
 	}
 	if int64(len(b)) > max {
-		return nil, &inputError{Status: http.StatusRequestEntityTooLarge, Code: "payload_too_large", Msg: "the upload is larger than the firm's limit"}
+		return nil, &inputError{Status: http.StatusRequestEntityTooLarge, Code: "payload_too_large", Msg: "The file is too large. Choose a smaller file."}
 	}
 	return b, nil
 }
@@ -319,12 +362,12 @@ func bindJSON(r *http.Request, out any) error {
 		dec := json.NewDecoder(io.LimitReader(r.Body, int64(mbBytes)))
 		dec.UseNumber()
 		if err := dec.Decode(out); err != nil && !errors.Is(err, io.EOF) {
-			return unprocessable("the request body is not valid JSON", nil)
+			return unprocessable("Check the request format and send valid JSON.", nil)
 		}
 		return nil
 	}
 	if err := r.ParseForm(); err != nil {
-		return unprocessable("the form could not be read", nil)
+		return unprocessable("The form could not be read. Open Intake and submit the form again.", nil)
 	}
 	// Form posts are copied field by field by the caller via r.Form.
 	return nil
@@ -338,7 +381,7 @@ func formOrJSON(r *http.Request) (map[string]any, error) {
 		dec := json.NewDecoder(bytes.NewReader(raw))
 		dec.UseNumber()
 		if err := dec.Decode(&m); err != nil && !errors.Is(err, io.EOF) {
-			return nil, unprocessable("the request body is not valid JSON", nil)
+			return nil, unprocessable("Check the request format and send valid JSON.", nil)
 		}
 		if m == nil {
 			m = map[string]any{}
@@ -346,7 +389,7 @@ func formOrJSON(r *http.Request) (map[string]any, error) {
 		return m, nil
 	}
 	if err := r.ParseForm(); err != nil {
-		return nil, unprocessable("the form could not be read", nil)
+		return nil, unprocessable("The form could not be read. Open Intake and submit the form again.", nil)
 	}
 	m := map[string]any{}
 	for k, vs := range r.Form {

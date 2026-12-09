@@ -152,6 +152,9 @@ func TestIntake2IPhoneHandoff(t *testing.T) {
 		}
 	}
 	page := k.want(k.do(coretest.Staff, "GET", "/lead?lead="+id, "", nil), http.StatusOK)
+	if strings.Contains(page.Body, "Portal access not made.") {
+		t.Fatal("deferred handoff portal status shown as failure", page.Body)
+	}
 	if !strings.Contains(page.Body, id) || !strings.Contains(html.UnescapeString(page.Body), `value="+15555550123"`) {
 		t.Fatalf("tab did not open lead: %s", page.Body)
 	}

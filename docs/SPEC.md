@@ -35,9 +35,9 @@ Takes in new matters: staff phone intake, a public intake flow on the firm's sit
 - **The general firm intake questionnaire** ships as the seed form, written new and firm-neutral: about you, contact details, other people involved (for the conflict check), what happened and when, deadlines and court dates you know of, documents you have (upload), how you heard about us, and consent. It holds no firm name, fee, town, attorney, notary or practice-specific question. The firm edits or copies it.
 - **No veterans evaluations and no estate planning questionnaires** ship with intake. Estate planning questionnaires ship in mo-estate-planning.
 - **Conflict check.** Phone intake and the public flow both run the core conflict check on the caller and every other person named, as advisory. Hits show to staff on the intake and never block or show to the public.
-- **Payment.** Consumes the payment processor contract from batch 1 (lawpay-docuseal). With none linked, the card option is hidden and check, cash, waived and pro bono remain.
+- **Payment.** Card payments go through the core's built-in LawPay by default. A linked payment processor module (batch 1, lawpay-docuseal) takes its place. With no card processor available, the card option is hidden and check, cash, waived and pro bono remain.
 - **Booking** reads availability from the core calendar (previewAvailableDates and listCalendarEvents) and writes a confirmed calendar event linked to the matter. With the phone module and a meetings provider linked, a video consult gets its meeting link (section 9.4).
-- **Fees** for consults are module settings, by practice area, with no default amount.
+- **Fees.** Consultation fees are core settings that the admin sets in Admin > Payments: a standard fee, an emergency fee and a switch that turns charging on or off. Intake reads them and keeps no fee of its own. The client or staff member sees the fee before paying, and the charge goes through only at the price they saw. If the admin changes the fee in between, the charge is refused, nothing is taken, and the form shows the new fee to confirm. With charging off, intake books without payment.
 - **Payment outage watch.** No successful card payment while the public flow had payment attempts for a setting's hours (24) notifies the admins.
 
 ### 7.5 Data
@@ -49,7 +49,7 @@ Schema mod_intake: forms, form_versions, triage_maps, disqualifier_rules, form_s
 - **Required scopes:** contacts:read, contacts:write, matters:read, matters:write, conflicts:read, conflicts:write, calendar:read, calendar:write, files:read, files:write, notes:write, events:read, events:write, settings:read, public_pages:serve.
 - **Optional:** contracts:call (payment and meeting links), client_access:write (portal accounts), notifications:write.
 - **Events:** subscribes to matter.closed and file.trashed; writes intake.call_taken, intake.lead_recorded, intake.questionnaire_sent, intake.questionnaire_submitted and intake.flagged.
-- **Settings:** situation length (500), existing matter window days (90), upload types, upload size, the booking rules, consult fees by practice area, video-day calendar title, payment outage hours (24), public flow on or off (off).
+- **Settings:** situation length (500), existing matter window days (90), upload types, upload size, the booking rules, video-day calendar title, payment outage hours (24), public flow on or off (off). Consultation fees and their on/off switch are core settings (section 7.4).
 
 ### 7.7 Acceptance
 

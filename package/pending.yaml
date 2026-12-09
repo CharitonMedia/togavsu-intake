@@ -2,6 +2,9 @@ pending:
   - runtime: retry.workflow_adoption_after_writes
     core: CORE-31
     reason: "CORE-31 delegated-viewer idempotency: an identical committed create replayed with another verified admin context returns conflict (idempotency key was already used). The public API has no transfer/recovery operation. Admin adoption of incomplete workflows with saved record requests is held back; keep the original owner able to retry. Adoption before record writes and completed local replays is audited and supported."
-  - runtime: public.builtin_lawpay_card
-    core: CORE-32
-    reason: "The public flow cannot take a card through the core's built-in LawPay. GET /api/v1/payments/hosted-fields is delegated_viewer only, so a public page (module service principal, no viewer) is refused scope_denied and cannot load the Hosted Fields public key to tokenize a card. POST /api/v1/operating/pay already accepts the service principal. Until the core serves the Hosted Fields configuration to a public page, the public flow takes a card only through an admin-linked processor module and otherwise books with the fee due; staff phone intake uses built-in LawPay."
+  - runtime: phone.matter_pro_bono_flag
+    core: CORE-30
+    reason: "The pinned MatterWrite schema advertises pro_bono, but both createMatter and updateMatter ignore true and return pro_bono=false. Staff intake sets the supported billing_type=pro_bono. The separate matter boolean waits for core to honor its public write schema."
+  - runtime: public.contact_address_write
+    core: [CORE-30, CORE-32]
+    reason: "createContactAddress exists but requires a delegated staff viewer; the public step is refused even when the operation is listed. Public intake keeps the address on its lead, records the refusal and asks staff to add it from the contact. The same keyed request can work once core permits public address creation."

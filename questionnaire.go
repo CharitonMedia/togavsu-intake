@@ -1,14 +1,12 @@
 package intake
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/CharitonMedia/togavsu/pkg/modulekit/forms"
 )
@@ -59,32 +57,27 @@ func (s *Server) formsAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 		s.fail(w, r, err)
 		return
 	}
-	rows, err := s.c.DB.QueryContext(r.Context(), `SELECT id, slug, title FROM forms ORDER BY title`)
+	rows, err := s.formList(r.Context())
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	defer rows.Close()
-	var out []map[string]any
-	for rows.Next() {
-		var f formHead
-		if err := rows.Scan(&f.ID, &f.Slug, &f.Title); err != nil {
-			s.fail(w, r, err)
-			return
-		}
-		ver, _ := s.currentVersion(r.Context(), f.ID)
-		out = append(out, map[string]any{"id": f.ID, "slug": f.Slug, "title": f.Title, "version": ver.Number})
-	}
-	if out == nil {
-		out = []map[string]any{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": out})
+	writeJSON(w, http.StatusOK, map[string]any{"data": rows})
 }
 
 func (s *Server) createFormAPI(w http.ResponseWriter, r *http.Request, v viewer) {
-	raw, err := readBody(r, int64(mbBytes))
+	raw, ok := s.readFormEdit(w, r, v)
+	if !ok {
+		return
+	}
+	tx, key, out, err := s.beginFormRequest(r, v, "create", raw)
 	if err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	defer tx.Rollback()
+	if out != nil {
+		s.finishFormRequest(w, r, tx, key, out)
 		return
 	}
 	def, title, rules, err := decodeFormBody(raw)
@@ -97,11 +90,11 @@ func (s *Server) createFormAPI(w http.ResponseWriter, r *http.Request, v viewer)
 	if slug == "" {
 		slug = id
 	}
-	if err := s.insertForm(r.Context(), id, slug, title, def, rules, raw); err != nil {
+	if err := s.insertFormTx(r.Context(), tx, id, slug, title, def, rules, raw); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "version": one})
+	s.finishFormRequest(w, r, tx, key, map[string]any{"id": id, "version": one})
 }
 
 func (s *Server) formAPI(w http.ResponseWriter, r *http.Request, v viewer) {
@@ -110,7 +103,12 @@ func (s *Server) formAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": head.ID, "slug": head.Slug, "title": head.Title, "version": ver.Number, "version_id": ver.ID, "definition": json.RawMessage(ver.Definition)})
+	triage, rules, err := s.formRules(r.Context(), ver.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": head.ID, "slug": head.Slug, "title": head.Title, "version": ver.Number, "version_id": ver.ID, "definition": json.RawMessage(ver.Definition), "triage_maps": triage, "disqualifiers": rules})
 }
 
 func (s *Server) saveFormAPI(w http.ResponseWriter, r *http.Request, v viewer) {
@@ -119,9 +117,18 @@ func (s *Server) saveFormAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 		s.fail(w, r, err)
 		return
 	}
-	raw, err := readBody(r, int64(mbBytes))
+	raw, ok := s.readFormEdit(w, r, v)
+	if !ok {
+		return
+	}
+	tx, key, out, err := s.beginFormRequest(r, v, "save:"+head.ID, raw)
 	if err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	defer tx.Rollback()
+	if out != nil {
+		s.finishFormRequest(w, r, tx, key, out)
 		return
 	}
 	def, title, rules, err := decodeFormBody(raw)
@@ -137,13 +144,12 @@ func (s *Server) saveFormAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 	}
 	verID := newID()
 	now := s.now()
-	tx, err := s.c.DB.BeginTx(r.Context(), nil)
-	if err != nil {
+	var current int
+	if err := tx.QueryRowContext(r.Context(), `SELECT (SELECT max(version_number) FROM form_versions WHERE form_id=f.id) FROM forms f WHERE id=$1 FOR UPDATE`, head.ID).Scan(&current); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	defer tx.Rollback()
-	next := prev.Number + one
+	next := current + one
 	b, _ := json.Marshal(def)
 	if _, err := tx.ExecContext(r.Context(), `INSERT INTO form_versions (id, form_id, version_number, definition_json, created_at) VALUES ($1,$2,$3,$4,$5)`,
 		verID, head.ID, next, string(b), now); err != nil {
@@ -174,11 +180,7 @@ func (s *Server) saveFormAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 		return
 	}
 
-	if err := tx.Commit(); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, map[string]any{"id": head.ID, "version": next, "version_id": verID, "previous_version_id": prev.ID})
+	s.finishFormRequest(w, r, tx, key, map[string]any{"id": head.ID, "version": next, "version_id": verID, "previous_version_id": prev.ID})
 }
 
 func (s *Server) previewAPI(w http.ResponseWriter, r *http.Request, v viewer) {
@@ -196,70 +198,20 @@ func (s *Server) previewAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 	if aud == "" {
 		aud = forms.AudienceStaff
 	}
-	var buf bytes.Buffer
-	for _, track := range def.Tracks {
-		for _, screen := range track.Screens {
-			if err := forms.RenderScreen(&buf, screen, nil, aud, forms.RenderOptions{}); err != nil {
-				s.fail(w, r, err)
-				return
-			}
-		}
+	if aud != forms.AudienceStaff && aud != forms.AudienceClient && aud != forms.AudiencePublic {
+		s.fail(w, r, unprocessable("Choose staff, client or public for the preview.", nil))
+		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"audience": aud, "version": ver.Number, "html": buf.String()})
+	writeJSON(w, http.StatusOK, map[string]any{"audience": aud, "version": ver.Number, "html": renderDef(def, aud)})
 }
 
 func (s *Server) sendQuestionnaireAPI(w http.ResponseWriter, r *http.Request, v viewer) {
-	if err := s.ensureSeed(r.Context()); err != nil {
-		s.fail(w, r, err)
-		return
-	}
 	m, err := formOrJSON(r)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	matterID := r.PathValue("matter_id")
-	if err := s.matterVisible(r.Context(), v.Token, matterID); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	contactID := str(m, "contact_id")
-	if contactID == "" {
-		s.fail(w, r, unprocessable("a contact is required", nil))
-		return
-	}
-	formID := str(m, "form_id")
-	var ver formVer
-	if formID == "" {
-		var id string
-		if err := s.c.DB.QueryRowContext(r.Context(), `SELECT id FROM forms WHERE slug = $1`, SeedForm().ID).Scan(&id); err != nil {
-			s.fail(w, r, err)
-			return
-		}
-		ver, err = s.currentVersion(r.Context(), id)
-	} else {
-		ver, err = s.currentVersion(r.Context(), formID)
-	}
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	id := newID()
-	_, err = s.c.DB.ExecContext(r.Context(), `INSERT INTO form_sends (id, matter_id, contact_id, form_version_id, state, track_id, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,'sent',$5,$6,$6)`, id, matterID, contactID, ver.ID, str(m, "track"), s.now())
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	if err := s.writeEvent(r.Context(), v.Token, id+":sent", "intake.questionnaire_sent", matterID, "Questionnaire sent"); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	portal := ""
-	if !s.portalReady(r.Context(), v.Token) {
-		portal = "Client portal not installed"
-	}
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "form_version_id": ver.ID, "version": ver.Number, "portal": portal})
+	s.createQuestionnaireSend(w, r, v, r.PathValue("matter_id"), m)
 }
 
 func (s *Server) matterVisible(ctx context.Context, tok, matterID string) error {
@@ -335,20 +287,22 @@ func (s *Server) sendCreateAPI(w http.ResponseWriter, r *http.Request, v viewer)
 		s.fail(w, r, err)
 		return
 	}
-	matterID := str(m, "matter_id")
-	if matterID == "" {
-		matterID = r.PathValue("matter_id")
-	}
-	if err := s.matterVisible(r.Context(), v.Token, matterID); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	r.SetPathValue("matter_id", matterID)
-	s.sendQuestionnaireAPI(w, r, v)
+	s.createQuestionnaireSend(w, r, v, firstNonEmpty(str(m, "matter_id"), r.PathValue("matter_id")), m)
 }
 
 func (s *Server) submitAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 	if err := s.applyAnswers(r, v, true); err != nil {
+		if wantsPage(r) != "" {
+			if ie, ok := err.(*inputError); ok {
+				if issues, ok := ie.Extra["issues"].(forms.Issues); ok {
+					def, _, _ := s.sendForm(r.Context(), r.PathValue("id"))
+					existing, _ := s.loadAnswers(r.Context(), r.PathValue("id"))
+					posted, _ := s.postedAnswers(r, def)
+					s.renderClientSend(w, r, v, r.PathValue("id"), forms.MergeFormSubmit(existing, posted, def), issues, "", http.StatusUnprocessableEntity)
+					return
+				}
+			}
+		}
 		s.fail(w, r, err)
 		return
 	}
@@ -356,6 +310,10 @@ func (s *Server) submitAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 	view, err := s.sendView(r.Context(), sendID, v, false)
 	if err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	if wantsPage(r) != "" {
+		s.render(w, http.StatusOK, "questionnaire_result", map[string]any{"Title": "Questionnaire submitted", "Context": v.Token, "Message": "Thank you. Your answers have been submitted. You can still change them.", "Client": true, "SendID": sendID})
 		return
 	}
 	writeJSON(w, http.StatusOK, view)
@@ -374,17 +332,39 @@ func (s *Server) editAnswerAPI(w http.ResponseWriter, r *http.Request, v viewer)
 		s.fail(w, r, err)
 		return
 	}
+	field, found := def.FieldByID(qid)
+	if !found {
+		s.fail(w, r, unprocessable("Choose a question from this questionnaire.", nil))
+		return
+	}
 	ans := forms.Answer{Value: m["value"]}
+	if wantsPage(r) != "" {
+		posted := forms.ParseFormAnswers(forms.Form{Tracks: []forms.Track{{Screens: []forms.Screen{{Fields: []forms.Field{field}}}}}}, r.Form)
+		ans = posted.Get(qid)
+	}
 	if truth(m, "unknown") {
 		ans = forms.Answer{Unknown: true}
 	}
-	patch := forms.Answers{qid: ans}
+	existing, err := s.loadAnswers(r.Context(), sendID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	patch := forms.MergeFormSubmit(existing, forms.Answers{qid: ans}, forms.Form{Tracks: []forms.Track{{Screens: []forms.Screen{{Fields: []forms.Field{field}}}}}})
+	if issues := forms.Validate(forms.Form{Tracks: []forms.Track{{Screens: []forms.Screen{{Fields: []forms.Field{field}}}}}}, patch, forms.AudienceStaff); len(issues) > zero {
+		s.fail(w, r, unprocessable("Please check this answer.", map[string]any{"issues": issues}))
+		return
+	}
 	if err := forms.SealAnswers(r.Context(), s, def, patch); err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	if err := s.upsertAnswer(r.Context(), sendID, qid, patch.Get(qid), v, true); err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	if wantsPage(r) != "" {
+		s.render(w, http.StatusOK, "questionnaire_result", map[string]any{"Title": "Answer saved", "Context": v.Token, "Message": "The answer was saved. The change is in the edit history.", "SendID": sendID})
 		return
 	}
 	view, err := s.sendView(r.Context(), sendID, v, false)
@@ -409,6 +389,11 @@ func (s *Server) applyAnswers(r *http.Request, v viewer, submit bool) error {
 	if err != nil {
 		return err
 	}
+	for id := range posted {
+		if _, ok := def.FieldByID(id); !ok {
+			return unprocessable("Choose a question from this questionnaire.", nil)
+		}
+	}
 	merged := forms.MergeFormSubmit(existing, posted, def)
 	if err := forms.SealAnswers(r.Context(), s, def, merged); err != nil {
 		return err
@@ -420,7 +405,7 @@ func (s *Server) applyAnswers(r *http.Request, v viewer, submit bool) error {
 		}
 		if issues := forms.Validate(def, merged, aud); len(issues) > zero {
 			extra := map[string]any{"issues": issues}
-			return unprocessable("the questionnaire still needs a few answers", extra)
+			return unprocessable("Please answer the required questions, then submit again.", extra)
 		}
 	}
 	for id, ans := range merged {
@@ -459,12 +444,12 @@ func (s *Server) postedAnswers(r *http.Request, def forms.Form) (forms.Answers, 
 		dec := json.NewDecoder(r.Body)
 		dec.UseNumber()
 		if err := dec.Decode(&body); err != nil {
-			return nil, unprocessable("the answers could not be read", nil)
+			return nil, unprocessable("Your answers could not be read. Check the form and submit again.", nil)
 		}
 		return body.Answers, nil
 	}
 	if err := r.ParseForm(); err != nil {
-		return nil, unprocessable("the form could not be read", nil)
+		return nil, unprocessable("The form could not be read. Reload the page and try again.", nil)
 	}
 	return forms.ParseFormAnswers(def, r.Form), nil
 }
@@ -519,6 +504,11 @@ func (s *Server) upsertAnswer(ctx context.Context, sendID, qid string, ans forms
 	var inserted string
 	err = tx.QueryRowContext(ctx, `INSERT INTO answers(id,send_id,question_id,state,value_json,sealed,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$7) ON CONFLICT (send_id,question_id) DO NOTHING RETURNING id`, id, sendID, qid, state, string(raw), sealed, s.now()).Scan(&inserted)
 	if err == nil {
+		if audit {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO answer_edits(id,answer_id,old_value_json,new_value_json,editor_role,editor_user_id,created_at) VALUES($1,$2,'{}',$3,$4,$5,$6)`, newID(), id, string(raw), v.role(), v.UserID, s.now()); err != nil {
+				return err
+			}
+		}
 		return tx.Commit()
 	}
 	if err != sql.ErrNoRows {
@@ -566,7 +556,7 @@ func (s *Server) flagDisqualifiers(ctx context.Context, v viewer, sendID, verID 
 		if err := s.c.DB.QueryRowContext(ctx, `SELECT id FROM answers WHERE send_id=$1 AND question_id=$2`, sendID, field).Scan(&answerID); err != nil {
 			return err
 		}
-		if _, err := s.c.DB.ExecContext(ctx, `INSERT INTO answer_edits(id,answer_id,old_value_json,new_value_json,editor_role,editor_user_id,created_at) VALUES ($1,$2,'',$3,'flag',$4,$5)`, newID(), answerID, msg, v.UserID, s.now()); err != nil {
+		if _, err := s.c.DB.ExecContext(ctx, `INSERT INTO answer_edits(id,answer_id,old_value_json,new_value_json,editor_role,editor_user_id,created_at) SELECT $1,$2,'',$3,'flag',$4,$5 WHERE NOT EXISTS(SELECT 1 FROM answer_edits WHERE answer_id=$2 AND editor_role='flag' AND new_value_json=$3)`, newID(), answerID, msg, v.UserID, s.now()); err != nil {
 			return err
 		}
 		if err := s.writeEvent(ctx, eventToken(v), sendID+":flag:"+field, "intake.flagged", matterID, msg); err != nil {
@@ -577,17 +567,11 @@ func (s *Server) flagDisqualifiers(ctx context.Context, v viewer, sendID, verID 
 }
 
 func ruleMatches(op, want string, ans forms.Answer) bool {
-	if ans.Unknown {
+	var value any
+	if err := json.Unmarshal([]byte(want), &value); err != nil {
 		return false
 	}
-	got, _ := json.Marshal(ans.Value)
-	want = strings.TrimSpace(want)
-	switch op {
-	case "eq":
-		return strings.Trim(string(got), `"`) == strings.Trim(want, `"`) || string(got) == want
-	default:
-		return false
-	}
+	return forms.Eval(&forms.Condition{Field: "answer", Op: forms.Op(op), Value: value}, forms.Answers{"answer": ans})
 }
 
 func (s *Server) sendForm(ctx context.Context, sendID string) (forms.Form, formVer, error) {
@@ -653,6 +637,10 @@ func (s *Server) sendView(ctx context.Context, sendID string, v viewer, reveal b
 		"id": sendID, "matter_id": matterID, "contact_id": contactID, "state": state, "track": track,
 		"form_version_id": ver.ID, "version": ver.Number, "answers": redacted, "flags": flags, "history": history,
 		"progress": map[string]any{"answered": answered, "total": total}, "editable": state != "closed",
+		"form_name": def.Title, "screens": screenProgress(def, ans),
+	}
+	if err := s.describeSend(ctx, v, sendID, out); err != nil {
+		return nil, err
 	}
 	if submitted.Valid {
 		out["submitted_at"] = submitted.Time.UTC().Format("2006-01-02T15:04:05Z07:00")
@@ -720,7 +708,7 @@ func (s *Server) flags(ctx context.Context, sendID string) []map[string]string {
 }
 
 func (s *Server) history(ctx context.Context, sendID string) []map[string]any {
-	rows, err := s.c.DB.QueryContext(ctx, `SELECT a.question_id, e.old_value_json, e.new_value_json, e.editor_role, e.created_at
+	rows, err := s.c.DB.QueryContext(ctx, `SELECT a.question_id, e.old_value_json, e.new_value_json, e.editor_role, e.editor_user_id, e.created_at
 		FROM answer_edits e JOIN answers a ON a.id = e.answer_id
 		WHERE a.send_id = $1 AND e.editor_role <> 'flag' ORDER BY e.created_at`, sendID)
 	if err != nil {
@@ -730,11 +718,12 @@ func (s *Server) history(ctx context.Context, sendID string) []map[string]any {
 	var out []map[string]any
 	for rows.Next() {
 		var q, old, newV, role string
+		var user sql.NullString
 		var at sql.NullTime
-		if err := rows.Scan(&q, &old, &newV, &role, &at); err != nil {
+		if err := rows.Scan(&q, &old, &newV, &role, &user, &at); err != nil {
 			return out
 		}
-		out = append(out, map[string]any{"question_id": q, "old": redactStored(old), "new": redactStored(newV), "editor_role": role})
+		out = append(out, map[string]any{"question_id": q, "old": redactStored(old), "new": redactStored(newV), "editor_role": role, "editor_user_id": user.String, "created_at": at.Time.Format("2006-01-02 15:04 MST")})
 	}
 	if out == nil {
 		out = []map[string]any{}
@@ -751,19 +740,9 @@ func redactStored(raw string) string {
 
 func progress(def forms.Form, ans forms.Answers) (int, int) {
 	total, answered := zero, zero
-	for _, track := range def.Tracks {
-		for _, screen := range track.Screens {
-			for _, field := range screen.Fields {
-				if field.Type == forms.TypeReadOnly || field.Type == forms.TypeHidden {
-					continue
-				}
-				total++
-				a := ans.Get(field.ID)
-				if a.Unknown || !a.Empty() {
-					answered++
-				}
-			}
-		}
+	for _, sc := range screenProgress(def, ans) {
+		total += sc["total"].(int)
+		answered += sc["answered"].(int)
 	}
 	return total, answered
 }
@@ -842,23 +821,33 @@ func decodeFormBody(raw []byte) (forms.Form, string, []disqRule, error) {
 		def.Title = "Intake form"
 	}
 	if len(def.Tracks) == zero {
-		def.Tracks = []forms.Track{{ID: "general", Title: "General", Screens: []forms.Screen{{
-			ID: "about", Title: "About you", Fields: []forms.Field{{ID: "given_name", Type: forms.TypeText, Label: "First name"}},
-		}}}}
+		def.Tracks = SeedForm().Tracks
+	}
+	var prepareFields func([]forms.Field)
+	prepareFields = func(fields []forms.Field) {
+		for i := range fields {
+			if fields[i].Type == forms.TypeMasked && fields[i].SecretKey == "" {
+				fields[i].SecretKey = "answer-" + newID()
+			}
+			prepareFields(fields[i].Fields)
+		}
+	}
+	for ti := range def.Tracks {
+		for si := range def.Tracks[ti].Screens {
+			prepareFields(def.Tracks[ti].Screens[si].Fields)
+		}
+	}
+	if err := validateDefinition(def); err != nil {
+		return def, "", nil, err
 	}
 	return def, def.Title, wrap.Disqualifiers, nil
 }
 
-func (s *Server) insertForm(ctx context.Context, id, slug, title string, def forms.Form, rules []disqRule, raw []byte) error {
+func (s *Server) insertFormTx(ctx context.Context, tx *sql.Tx, id, slug, title string, def forms.Form, rules []disqRule, raw []byte) error {
 	b, err := json.Marshal(def)
 	if err != nil {
 		return err
 	}
-	tx, err := s.c.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	now := s.now()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO forms (id, slug, title, created_at, updated_at) VALUES ($1,$2,$3,$4,$4)`, id, slug, title, now); err != nil {
 		return err
@@ -874,7 +863,7 @@ func (s *Server) insertForm(ctx context.Context, id, slug, title string, def for
 	if err := saveTriage(ctx, tx, verID, raw); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 func insertRules(ctx context.Context, tx *sql.Tx, verID string, rules []disqRule) error {
@@ -895,36 +884,9 @@ func insertRules(ctx context.Context, tx *sql.Tx, verID string, rules []disqRule
 	return nil
 }
 
-func (s *Server) portalReady(ctx context.Context, tok string) bool {
-	err := s.call(ctx, http.MethodGet, "/api/v1/client-access?contact_id="+url.QueryEscape("none"), tok, nil, nil)
-	return !isCode(err, "scope_denied")
-}
-
-func (s *Server) portalNote(ctx context.Context, tok string) string {
-	if s.portalInstalled(ctx, tok) {
-		return ""
-	}
-	return "Client portal not installed"
-}
-
-func (s *Server) portalInstalled(ctx context.Context, tok string) bool {
-	var wrapped struct {
-		Data []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		} `json:"data"`
-	}
-	if err := s.call(ctx, http.MethodGet, "/api/v1/modules", tok, nil, &wrapped); err != nil {
-		return false
-	}
-	for _, row := range wrapped.Data {
-		s := strings.ToLower(row.ID + " " + row.Name)
-		if row.ID != ID && strings.Contains(s, "portal") {
-			return true
-		}
-	}
-	return false
-}
+// The core now owns the portal. A module-list refusal gives no evidence about
+// whether a client can open a send. Check a specific recipient at send time.
+func (s *Server) portalNote(ctx context.Context, tok string) string { return "" }
 
 func (s *Server) requestDetailsAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 	m, err := formOrJSON(r)
@@ -932,77 +894,57 @@ func (s *Server) requestDetailsAPI(w http.ResponseWriter, r *http.Request, v vie
 		s.fail(w, r, err)
 		return
 	}
-	body := str(m, "message")
-	if body == "" {
-		body = "Please send the details we still need."
-	}
-	if err := s.createNote(r.Context(), v.Token, newID(), r.PathValue("matter_id"), "Details requested", body); err != nil {
+	matter := r.PathValue("matter_id")
+	if err := s.matterVisible(r.Context(), v.Token, matter); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	note := s.portalNote(r.Context(), v.Token)
-	writeJSON(w, http.StatusCreated, map[string]any{"requested": true, "portal": note})
-}
-
-// homeAPI lists leads, submitted questionnaires and flagged answers.
-func (s *Server) homeAPI(w http.ResponseWriter, r *http.Request, v viewer) {
-	if err := s.ensureSeed(r.Context()); err != nil {
+	message := str(m, "message")
+	if message == "" {
+		s.fail(w, r, unprocessable("Write the details you need from the client.", nil))
+		return
+	}
+	key := firstNonEmpty(r.Header.Get("Idempotency-Key"), str(m, "idempotency_key"), newID())
+	if err := s.createNote(r.Context(), v.Token, "questionnaire-details:"+key, matter, "Details requested", message); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	leads, err := s.recentLeads(r.Context(), v)
+	parties, err := s.listParties(r.Context(), v.Token, matter)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	submitted, err := s.recentSubmitted(r.Context(), v)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	flags, err := s.recentFlags(r.Context(), v)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"leads": leads, "submitted": submitted, "flags": flags})
-}
-
-func (s *Server) recentLeads(ctx context.Context, v viewer) ([]map[string]any, error) {
-	rows, err := s.c.DB.QueryContext(ctx, `SELECT id, source, step_reached, created_at, matter_id, fee_status, conflict_hits_json,
- (SELECT count(*) FROM card_declines d WHERE d.workflow_key='public:' || leads.id),
- (SELECT count(*) FROM card_rejections r WHERE r.workflow_key='public:' || leads.id),
- EXISTS(SELECT 1 FROM card_intents i JOIN card_rejections r USING (intent_id) WHERE i.workflow_key='public:' || leads.id)
- AND paid=false AND step_reached NOT IN ('paid','booked')
- AND NOT EXISTS(SELECT 1 FROM approval_resolutions r WHERE r.lead_id=leads.id),
- EXISTS(SELECT 1 FROM card_intents i WHERE i.workflow_key='public:' || leads.id AND NULLIF(i.result_json,'')::jsonb->>'status'='approved')
- AND paid=false AND step_reached NOT IN ('paid','booked')
- AND NOT EXISTS(SELECT 1 FROM bookings b WHERE b.lead_id=leads.id)
- AND NOT EXISTS(SELECT 1 FROM approval_resolutions r WHERE r.lead_id=leads.id)
- FROM leads ORDER BY created_at DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []map[string]any
-	for rows.Next() {
-		var id, source, step, feeStatus, hits string
-		var matter sql.NullString
-		var declines, rejections int
-		var approvalPending, rejectionUnresolved bool
-		var at sql.NullTime
-		if err := rows.Scan(&id, &source, &step, &at, &matter, &feeStatus, &hits, &declines, &rejections, &rejectionUnresolved, &approvalPending); err != nil {
-			return nil, err
+	contacts := []string{}
+	for _, p := range parties {
+		if p.Role == "client" {
+			contacts = append(contacts, p.ContactID)
 		}
-		if matter.Valid && s.matterVisible(ctx, v.Token, matter.String) != nil {
-			continue
+	}
+	result := "Your request was saved on the matter."
+	if len(contacts) > zero {
+		var mail struct {
+			Results []struct {
+				Status string `json:"status"`
+			} `json:"results"`
 		}
-		out = append(out, map[string]any{"id": id, "source": source, "step": step, "fee_status": feeStatus, "declined_attempts": declines, "approval_pending": approvalPending, "rejected_attempts": rejections, "card_rejection_unresolved": rejectionUnresolved, "conflict_hits": json.RawMessage(hits)})
+		err := s.callIdem(r.Context(), http.MethodPost, "/api/v1/mail/messages", v.Token, "questionnaire-details-mail:"+key, map[string]any{"subject": "Details needed for your questionnaire", "text": message, "link_path": "/portal/intake/questionnaire", "matter_id": matter, "to_contact_ids": contacts}, &mail)
+		sent := err == nil && len(mail.Results) > zero
+		for _, r := range mail.Results {
+			sent = sent && r.Status == "sent"
+		}
+		if sent {
+			result += " An email with the portal link was sent to the client."
+		} else {
+			result += " No email was sent. Ask an admin to check Intake's mail permission and the firm's email settings."
+		}
+	} else {
+		result += " This matter has no client recipient. Add a client party before emailing the request."
 	}
-	if out == nil {
-		out = []map[string]any{}
+	if wantsPage(r) != "" {
+		s.render(w, http.StatusOK, "questionnaire_result", map[string]any{"Title": "Details requested", "Context": v.Token, "Message": result, "MatterID": matter})
+		return
 	}
-	return out, rows.Err()
+	writeJSON(w, http.StatusCreated, map[string]any{"requested": true, "portal": "", "message": result})
 }
 
 func (s *Server) recentSubmitted(ctx context.Context, v viewer) ([]map[string]any, error) {
@@ -1021,7 +963,11 @@ func (s *Server) recentSubmitted(ctx context.Context, v viewer) ([]map[string]an
 		if s.matterVisible(ctx, v.Token, matter) != nil {
 			continue
 		}
-		out = append(out, map[string]any{"id": id, "matter_id": matter})
+		item := map[string]any{"id": id, "matter_id": matter, "date": at.Time.Format("2006-01-02")}
+		if err := s.describeSend(ctx, v, id, item); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
 	}
 	if out == nil {
 		out = []map[string]any{}
@@ -1030,7 +976,7 @@ func (s *Server) recentSubmitted(ctx context.Context, v viewer) ([]map[string]an
 }
 
 func (s *Server) recentFlags(ctx context.Context, v viewer) ([]map[string]any, error) {
-	rows, err := s.c.DB.QueryContext(ctx, `SELECT a.send_id, a.question_id, e.new_value_json FROM answer_edits e
+	rows, err := s.c.DB.QueryContext(ctx, `SELECT a.send_id, a.question_id, e.new_value_json, e.created_at FROM answer_edits e
 		JOIN answers a ON a.id = e.answer_id WHERE e.editor_role = 'flag' ORDER BY e.created_at DESC`)
 	if err != nil {
 		return nil, err
@@ -1039,38 +985,23 @@ func (s *Server) recentFlags(ctx context.Context, v viewer) ([]map[string]any, e
 	var out []map[string]any
 	for rows.Next() {
 		var send, q, msg string
-		if err := rows.Scan(&send, &q, &msg); err != nil {
+		var at sql.NullTime
+		if err := rows.Scan(&send, &q, &msg, &at); err != nil {
 			return nil, err
 		}
 		if s.sendAccess(ctx, v, send) != nil {
 			continue
 		}
-		out = append(out, map[string]any{"send_id": send, "question_id": q, "message": msg})
+		item := map[string]any{"send_id": send, "question_id": q, "message": msg, "date": at.Time.Format("2006-01-02")}
+		if err := s.describeSend(ctx, v, send, item); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
 	}
 	if out == nil {
 		out = []map[string]any{}
 	}
 	return out, rows.Err()
-}
-
-func (s *Server) widgetAPI(w http.ResponseWriter, r *http.Request, v viewer) {
-	loc := s.location(r.Context(), v.Token)
-	now := s.now().In(loc)
-	start := weekStart(now)
-	leads, calls, err := s.visibleIntakeCounts(r.Context(), v, start.UTC())
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"leads": leads, "calls": calls, "total": leads + calls, "since": start.Format("2006-01-02")})
-}
-
-func weekStart(now time.Time) time.Time {
-	wd := int(now.Weekday())
-	if now.Weekday() == time.Sunday {
-		wd = seven
-	}
-	return time.Date(now.Year(), now.Month(), now.Day(), zero, zero, zero, zero, now.Location()).AddDate(zero, zero, -(wd - one))
 }
 
 func eventToken(v viewer) string {
