@@ -18,8 +18,10 @@ import (
 func TestReviewSendWallsAndOwnership(t *testing.T) {
 	k := installed(t)
 	k.firm()
+	k.Attorney.Must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": k.Walled, "contact_id": k.ClientContact, "role": "client"})
 	walled := k.sendForm("", k.Walled, k.ClientContact)
 	other := k.person("Riley", "Placeholder", k.email("other"), k.phone())
+	k.Admin.Must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": k.Open, "contact_id": other, "role": "client"})
 	unowned := k.sendForm("", k.Open, other)
 	for _, target := range []struct{ who, send, matter string }{
 		{coretest.Staff, walled, k.Walled}, {coretest.ClientRole, unowned, k.Open},
@@ -38,8 +40,12 @@ func TestReviewSendWallsAndOwnership(t *testing.T) {
 			{"DELETE", "/uploads/unknown", nil},
 		} {
 			r := k.do(target.who, route.method, "/api/sends/"+target.send+route.path, "", route.body)
-			if r.Code != http.StatusNotFound {
-				t.Errorf("%s %s %s: %d %s", target.who, route.method, route.path, r.Code, r.Body)
+			want := http.StatusNotFound
+			if target.who == coretest.ClientRole && route.method == http.MethodPost && route.path == "/answers/situation" {
+				want = http.StatusForbidden
+			}
+			if r.Code != want {
+				t.Errorf("%s %s %s: %d want %d: %s", target.who, route.method, route.path, r.Code, want, r.Body)
 			}
 		}
 	}
@@ -60,7 +66,7 @@ func TestReviewPhoneAndHomeWalls(t *testing.T) {
 	k.setFee()
 	made := k.want(k.postPhone(coretest.Attorney, phoneIn{email: k.email("wall"), phone: k.phone(), method: "check"}), http.StatusCreated)
 	id, matter := k.str(made, "id"), k.str(made, "matter_id")
-	send := k.sendForm("", matter, k.ClientContact)
+	send := k.sendForm("", matter, k.str(made, "contact_id"))
 	k.want(k.saveAnswer(coretest.Attorney, send, matter, "already_represented", true), http.StatusNoContent)
 	k.submitQuestionnaire(coretest.Attorney, send, matter)
 	k.Wall(matter, k.Attorney)
@@ -133,8 +139,12 @@ func TestReviewAdminEditor(t *testing.T) {
 			{"POST", "/api/forms/" + form + "/versions"}, {"GET", "/api/forms/" + form + "/preview"},
 		} {
 			r := k.do(who, rt.method, rt.path, "", map[string]any{})
-			if r.Code != http.StatusForbidden {
-				t.Errorf("%s %s: %d", who, rt.path, r.Code)
+			want := http.StatusForbidden
+			if rt.method == http.MethodGet && (who == coretest.Attorney || who == coretest.Staff) {
+				want = http.StatusOK
+			}
+			if r.Code != want {
+				t.Errorf("%s %s: %d want %d", who, rt.path, r.Code, want)
 			}
 		}
 	}

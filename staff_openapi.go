@@ -51,7 +51,7 @@ func staffOperation(rt route, op map[string]any, params []map[string]any) {
 		request = staffObject(staffSchema{})
 		response = staffObject(staffSchema{"lead_id": text, "resolved": boolean, "message": text})
 	case "/api/home":
-		response = staffObject(staffSchema{"leads": staffArray(item), "next_cursor": text, "submitted": staffArray(staffObject(staffSchema{"id": text, "matter_id": text, "matter_name": text, "matter_number": text, "form_title": text, "submitted_at": staffSchema{"type": "string", "format": "date-time"}, "url": text})), "flags": staffArray(staffObject(staffSchema{"send_id": text, "question_id": text, "message": text, "matter_name": text, "matter_number": text, "url": text}))}, "leads", "next_cursor", "submitted", "flags")
+		response = staffObject(staffSchema{"leads": staffArray(item), "next_cursor": text, "submitted": staffArray(staffObject(staffSchema{"id": text, "matter_id": text, "matter_name": text, "matter_number": text, "form_title": text, "form_name": text, "client_name": text, "date": text, "submitted_at": staffSchema{"type": "string", "format": "date-time"}, "url": text})), "flags": staffArray(staffObject(staffSchema{"send_id": text, "question_id": text, "message": text, "matter_id": text, "matter_name": text, "matter_number": text, "form_title": text, "form_name": text, "client_name": text, "date": text, "url": text}))}, "leads", "next_cursor", "submitted", "flags")
 		params = append(params, staffParameter("cursor", "query", "Opaque next_cursor from the previous page. Empty starts at the newest intake.", text))
 	case "/api/widget/week":
 		response = staffObject(staffSchema{"leads": integer, "calls": integer, "total": integer, "since": staffSchema{"type": "string", "format": "date"}}, "leads", "calls", "total", "since")

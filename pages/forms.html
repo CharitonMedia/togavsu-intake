@@ -1,0 +1,108 @@
+{{define "questionnaire_lists"}}
+<h2>Submitted</h2>
+<ul>{{range .Submitted}}<li data-send="{{.id}}"><a href="{{link $.Context (printf "/matter/answers/%s" .id)}}">{{.client_name}}. {{.matter_number}} {{.matter_name}}. {{.form_name}}</a>, {{.date}}</li>{{else}}<li>No submitted questionnaires.</li>{{end}}</ul>
+<h2>Flagged</h2>
+<ul>{{range .Flags}}<li><a href="{{link $.Context (printf "/matter/answers/%s" .send_id)}}">{{.client_name}}. {{.matter_number}} {{.matter_name}}. {{.form_name}}</a>, {{.date}}. {{.message}}</li>{{else}}<li>No flagged answers.</li>{{end}}</ul>
+{{end}}
+
+{{define "matter_q"}}{{template "head" .}}
+<p>{{.Matter}}</p>
+<p><a href="{{link .Context (printf "/matter/send?matter_id=%s" .MatterID)}}">Send another</a></p>
+{{range .Sends}}<section>
+<h2><a href="{{link $.Context (printf "/matter/answers/%s" .id)}}">{{.form_name}}</a></h2>
+<p>{{.client_name}}. Sent {{.sent_at}}. {{.state_label}}. Version {{.version}}.</p>
+<ul>{{range .screens}}<li>{{.title}}: {{.answered}} of {{.total}} answered</li>{{end}}</ul>
+{{range .flags}}<p class="problem">{{.message}}</p>{{end}}
+</section>{{else}}<p>No questionnaires have been sent.</p>{{end}}
+<details><summary>Request details from the client</summary>
+<form method="post" action="{{prefix}}/api/matters/{{.MatterID}}/request-details"><input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/matter/questionnaires"><input type="hidden" name="idempotency_key" value="{{.Key}}"><label>Details needed <textarea name="message" required></textarea></label><button type="submit">Request details</button></form>
+</details>
+{{template "foot" .}}{{end}}
+
+{{define "send"}}{{template "head" .}}
+{{if .Problem}}<p class="problem" role="alert">{{.Problem}}</p>{{end}}
+{{if and .Clients .Forms}}
+<form method="post" action="{{prefix}}/api/sends">
+<input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="_return" value="/matter/send"><input type="hidden" name="matter_id" value="{{.MatterID}}">
+<input type="hidden" name="idempotency_key" value="{{.Key}}">
+<label>Recipient <select name="contact_id" required>{{range .Clients}}<option value="{{.id}}" {{if eq $.ContactID .id}}selected{{end}}>{{.name}}</option>{{end}}</select></label>
+<label>Questionnaire <select name="form_id" required>{{range .Forms}}{{if not .archived}}<option value="{{.id}}" {{if eq $.FormID .id}}selected{{end}}>{{.title}} (version {{.version}})</option>{{end}}{{end}}</select></label>
+{{if .Duplicate}}<label><input type="checkbox" name="send_again" value="true" required> Send again. I want another copy on this matter.</label>{{end}}
+<button type="submit">{{if .Duplicate}}Send again{{else}}Send questionnaire{{end}}</button>
+</form>
+{{else}}
+{{if not .Clients}}<p>This matter has no client parties. Add a client to the matter before sending a questionnaire.</p>{{end}}
+{{if not .Forms}}<p>No active forms are available. Ask an admin to create or copy an intake form.</p>{{end}}
+{{end}}
+<p><a href="{{link .Context (printf "/matter/questionnaires?matter_id=%s" .MatterID)}}">Back to questionnaires</a></p>
+{{template "foot" .}}{{end}}
+
+{{define "forms"}}{{template "head" .}}
+{{if .Admin}}<p><a href="{{link .Context "/forms/new"}}">Create form</a></p>{{end}}
+<table><thead><tr><th>Form</th><th>Current version</th><th>Created</th><th>Updated</th><th>State</th></tr></thead><tbody>
+{{range .Forms}}<tr><td><a href="{{link $.Context (printf "/forms/%s" .id)}}">{{.title}}</a></td><td>{{.version}}</td><td>{{.created_at}}</td><td>{{.updated_at}}</td><td>{{if .archived}}Archived{{else}}Active{{end}}</td></tr>{{end}}
+</tbody></table>
+<details><summary>General intake questionnaire</summary>{{.Seed}}</details>
+{{if .Admin}}<details><summary>Current module settings</summary><dl>{{range $key, $value := .Settings}}<dt>{{$key}}</dt><dd>{{$value}}</dd>{{end}}</dl></details>{{end}}
+{{template "foot" .}}{{end}}
+
+{{define "form"}}{{template "head" .}}
+<p>{{if .Version}}Current version {{.Version}}. Saving makes a new version. Existing answers keep their version.{{else}}This form has not been saved.{{end}}</p>
+{{if .Problem}}<p class="problem" role="alert">{{.Problem}}</p>{{end}}
+{{if .ID}}<p>Preview: <a href="{{link .Context (printf "/forms/%s/preview?audience=staff" .ID)}}">Staff</a>, <a href="{{link .Context (printf "/forms/%s/preview?audience=client" .ID)}}">Client</a>, <a href="{{link .Context (printf "/forms/%s/preview?audience=public" .ID)}}">Public</a></p>{{end}}
+{{if .Admin}}
+<form method="post" action="{{prefix}}/api/forms{{if .ID}}/{{.ID}}{{end}}">
+<input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/forms"><input type="hidden" name="idempotency_key" value="{{.Key}}"><input type="hidden" name="draft" value="{{.Draft}}">
+{{.Editor}}
+<button type="submit" name="editor_action" value="save">{{if .Version}}Save new version{{else}}Create form{{end}}</button>
+</form>
+{{if .ID}}
+<form method="post" action="{{prefix}}/api/forms/{{.ID}}/copy"><input type="hidden" name="idempotency_key" value="{{.CopyKey}}"><input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/forms"><button type="submit">Copy form</button></form>
+<form method="post" action="{{prefix}}/api/forms/{{.ID}}/archive"><input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/forms"><button type="submit">Archive form</button></form>
+{{end}}
+{{else}}<p>Only admins can change forms.</p>{{.Preview}}{{end}}
+<p><a href="{{link .Context "/forms"}}">Back to forms</a></p>
+{{template "foot" .}}{{end}}
+
+{{define "form_saved"}}{{template "head" .}}
+<p>{{if .Archived}}This form is archived. Existing sends and answers remain available.{{else}}Version {{.Version}} was saved.{{end}}</p>
+<p><a href="{{link .Context (printf "/forms/%s" .ID)}}">Open form</a></p><p><a href="{{link .Context "/forms"}}">Back to forms</a></p>
+{{template "foot" .}}{{end}}
+
+{{define "preview"}}{{template "head" .}}<p>Preview as {{.Audience}}. Answers here are not saved.</p>{{.Body}}{{template "foot" .}}{{end}}
+
+{{define "answers"}}{{template "head" .}}
+<p>{{.Send.client_name}}. {{.Send.matter_number}} {{.Send.matter_name}}. Version {{.Send.version}}.</p>
+<p>Sent {{.Send.sent_at}}. {{.Send.state_label}}.</p>
+{{range .Send.flags}}<p class="problem">{{.message}}</p>{{end}}
+{{range .Sections}}<section><h2>{{.Title}}</h2>
+{{range .Fields}}<h3>{{.Label}}</h3><p class="answer">{{.Value}}</p>
+{{if $.Send.editable}}<details><summary>Edit answer</summary>
+<form method="post" action="{{prefix}}/api/sends/{{$.Send.id}}/answers/{{.ID}}" data-upload="{{prefix}}/api/sends/{{$.Send.id}}/uploads">
+<input type="hidden" name="context" value="{{$.Context}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="_return" value="/matter/answers/{{$.Send.id}}">
+{{.Control}}<button type="submit">Save answer</button></form></details>{{end}}{{end}}</section>{{end}}
+<p id="questionnaire-save-status" role="status"></p>
+<h2>Edit history</h2>
+<ul>{{range .Send.history}}<li>{{.question_label}}. {{.editor_name}} ({{.editor_role}}), {{.created_at}}. Old: {{.old_text}}. New: {{.new_text}}.</li>{{else}}<li>No edits yet.</li>{{end}}</ul>
+<p><a href="{{link .Context (printf "/matter/send?matter_id=%s" .Send.matter_id)}}">Send another</a></p>
+<p><a href="{{link .Context (printf "/matter/questionnaires?matter_id=%s" .Send.matter_id)}}">Back to questionnaires</a></p>
+<script>{{.Repeat}}</script><script>{{.Unknown}}</script><script src="{{prefix}}/static/forms.js" defer></script>
+{{template "foot" .}}{{end}}
+
+{{define "client_sends"}}{{template "head" .}}
+<p>Choose a questionnaire.</p><ul>{{range .Sends}}<li><a href="{{link $.Context (printf "/client/questionnaire?send_id=%s" .id)}}">{{.matter_number}} {{.matter_name}}. {{.form_name}}</a>, sent {{.sent_at}}, {{.state_label}}</li>{{else}}<li>No open questionnaire has been sent. Please contact the firm if you expected one.</li>{{end}}</ul>
+{{template "foot" .}}{{end}}
+
+{{define "client_q"}}{{template "head" .}}
+{{if .Problem}}<p class="problem" role="alert">{{.Problem}}</p>{{end}}
+<p>Questions marked (required) need an answer. Changes save as you go. Select Submit questionnaire when you're ready.</p>
+{{.Body}}
+<p id="questionnaire-save-status" role="status"></p>
+<script>{{.Offline}}</script><script>{{.Repeat}}</script><script>{{.Unknown}}</script>
+<script src="{{prefix}}/static/forms.js" defer></script>
+{{template "foot" .}}{{end}}
+
+{{define "questionnaire_result"}}{{template "head" .}}
+{{if .MatterID}}<p><a href="{{link .Context (printf "/matter/questionnaires?matter_id=%s" .MatterID)}}">Back to questionnaires</a></p>{{else if .Client}}<p><a href="{{link .Context (printf "/client/questionnaire?send_id=%s" .SendID)}}">Review or change your answers</a></p>{{else}}<p><a href="{{link .Context (printf "/matter/answers/%s" .SendID)}}">Open questionnaire answers</a></p>{{end}}
+{{template "foot" .}}{{end}}

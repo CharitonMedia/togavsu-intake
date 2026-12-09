@@ -244,7 +244,7 @@ func (s *Server) guard(kind audience, h func(http.ResponseWriter, *http.Request,
 
 func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	name := path.Base(r.PathValue("name"))
-	if name != "style.css" && name != "app.js" && name != "staff.js" {
+	if name != "style.css" && name != "app.js" && name != "staff.js" && name != "forms.js" {
 		http.NotFound(w, r)
 		return
 	}
@@ -276,12 +276,13 @@ func pageTemplates() (*template.Template, error) {
 		"paymentLabel": paymentLabel,
 		"statusLabel":  intakeStatusLabel,
 		"link": func(ctx, p string) string {
-			q := url.Values{}
+			u, _ := url.Parse(p)
+			q := u.Query()
 			if ctx != "" {
 				q.Set("context", ctx)
 			}
 			if enc := q.Encode(); enc != "" {
-				return Prefix + p + "?" + enc
+				return Prefix + u.Path + "?" + enc
 			}
 			return Prefix + p
 		},

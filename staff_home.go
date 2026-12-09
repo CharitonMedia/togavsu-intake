@@ -206,7 +206,7 @@ func (s *Server) homeAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 	writeJSON(w, http.StatusOK, map[string]any{"leads": leads, "next_cursor": next, "submitted": submitted, "flags": flags})
 }
 
-// Home previews read at most one page per section and check only those matters.
+// Home previews read at most one page per section and cache only those records.
 func (s *Server) staffHomeExtras(ctx context.Context, v viewer) ([]map[string]any, []map[string]any, error) {
 	size, err := s.intSetting(ctx, "intake_list_page_size")
 	if err != nil {
@@ -215,21 +215,34 @@ func (s *Server) staffHomeExtras(ctx context.Context, v viewer) ([]map[string]an
 	visible := s.staffLabels(v)
 	submitted := []map[string]any{}
 	flags := []map[string]any{}
-	link := func(matter string) string {
-		return Prefix + "/matter/questionnaires?" + url.Values{"context": {v.Token}, "matter_id": {matter}}.Encode()
+	loc := s.location(ctx, v.Token)
+	describe := func(send, matter, contact, raw string) (map[string]any, bool, error) {
+		m, ok, err := visible.matter(ctx, matter)
+		if err != nil || !ok {
+			return nil, false, err
+		}
+		c, ok, err := visible.contact(ctx, contact)
+		if err != nil || !ok {
+			return nil, false, err
+		}
+		def, err := parseDefinition(raw)
+		if err != nil {
+			return nil, false, err
+		}
+		return map[string]any{"matter_id": matter, "matter_name": m.Name, "matter_number": m.Number, "client_name": c.label(), "form_name": def.Title, "form_title": def.Title, "url": Prefix + "/matter/answers/" + send + "?" + url.Values{"context": {v.Token}}.Encode()}, true, nil
 	}
-	rows, err := s.c.DB.QueryContext(ctx, `SELECT s.id,s.matter_id,f.title,s.submitted_at FROM form_sends s JOIN form_versions v ON v.id=s.form_version_id JOIN forms f ON f.id=v.form_id WHERE s.state='submitted' ORDER BY s.submitted_at DESC,s.id DESC LIMIT $1`, size)
+	rows, err := s.c.DB.QueryContext(ctx, `SELECT s.id,s.matter_id,s.contact_id,v.definition_json,s.submitted_at FROM form_sends s JOIN form_versions v ON v.id=s.form_version_id WHERE s.state='submitted' ORDER BY s.submitted_at DESC,s.id DESC LIMIT $1`, size)
 	if err != nil {
 		return nil, nil, err
 	}
 	for rows.Next() {
-		var id, matter, title string
+		var id, matter, contact, raw string
 		var at sql.NullTime
-		if err := rows.Scan(&id, &matter, &title, &at); err != nil {
+		if err := rows.Scan(&id, &matter, &contact, &raw, &at); err != nil {
 			rows.Close()
 			return nil, nil, err
 		}
-		m, ok, readErr := visible.matter(ctx, matter)
+		item, ok, readErr := describe(id, matter, contact, raw)
 		if readErr != nil {
 			rows.Close()
 			return nil, nil, readErr
@@ -237,24 +250,28 @@ func (s *Server) staffHomeExtras(ctx context.Context, v viewer) ([]map[string]an
 		if !ok {
 			continue
 		}
-		submitted = append(submitted, map[string]any{"id": id, "matter_id": matter, "matter_name": m.Name, "matter_number": m.Number, "form_title": title, "submitted_at": at.Time, "url": link(matter)})
+		item["id"] = id
+		item["submitted_at"] = at.Time
+		item["date"] = at.Time.In(loc).Format("Jan 2, 2006 3:04 PM MST")
+		submitted = append(submitted, item)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
 		return nil, nil, err
 	}
-	rows, err = s.c.DB.QueryContext(ctx, `SELECT a.send_id,a.question_id,e.new_value_json,s.matter_id FROM answer_edits e JOIN answers a ON a.id=e.answer_id JOIN form_sends s ON s.id=a.send_id WHERE e.editor_role='flag' ORDER BY e.created_at DESC,e.id DESC LIMIT $1`, size)
+	rows, err = s.c.DB.QueryContext(ctx, `SELECT a.send_id,a.question_id,e.new_value_json,s.matter_id,s.contact_id,v.definition_json,e.created_at FROM answer_edits e JOIN answers a ON a.id=e.answer_id JOIN form_sends s ON s.id=a.send_id JOIN form_versions v ON v.id=s.form_version_id WHERE e.editor_role='flag' ORDER BY e.created_at DESC,e.id DESC LIMIT $1`, size)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var send, q, msg, matter string
-		if err := rows.Scan(&send, &q, &msg, &matter); err != nil {
+		var send, q, msg, matter, contact, raw string
+		var at time.Time
+		if err := rows.Scan(&send, &q, &msg, &matter, &contact, &raw, &at); err != nil {
 			return nil, nil, err
 		}
-		m, ok, readErr := visible.matter(ctx, matter)
+		item, ok, readErr := describe(send, matter, contact, raw)
 		if readErr != nil {
 			rows.Close()
 			return nil, nil, readErr
@@ -266,7 +283,11 @@ func (s *Server) staffHomeExtras(ctx context.Context, v viewer) ([]map[string]an
 		if json.Unmarshal([]byte(msg), &message) != nil {
 			message = msg
 		}
-		flags = append(flags, map[string]any{"send_id": send, "question_id": q, "message": message, "matter_name": m.Name, "matter_number": m.Number, "url": link(matter)})
+		item["send_id"] = send
+		item["question_id"] = q
+		item["message"] = message
+		item["date"] = at.In(loc).Format("Jan 2, 2006 3:04 PM MST")
+		flags = append(flags, item)
 	}
 	return submitted, flags, rows.Err()
 }

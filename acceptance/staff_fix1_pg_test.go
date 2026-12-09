@@ -292,7 +292,7 @@ func TestStaffFix1HomeLabels(t *testing.T) {
 	reads.take()
 	page := k.want(k.do(coretest.Staff, "GET", "/home", "", nil), http.StatusOK)
 	paths := reads.take()
-	if len(paths) != 3 {
+	if len(paths) != 4 {
 		t.Fatalf("home exceeded current-page reads: %v", paths)
 	}
 	for _, path := range paths {
@@ -302,6 +302,26 @@ func TestStaffFix1HomeLabels(t *testing.T) {
 	}
 	if !strings.Contains(page.Body, "Avery Sample") || !strings.Contains(page.Body, "Older calls and leads") || !strings.Contains(page.Body, "General firm intake") || !strings.Contains(page.Body, "Synthetic flag for staff.") {
 		t.Fatal("home lost labels or pagination")
+	}
+	// Both questionnaire sections retain the forms lane's labels and answer
+	// links while sharing the staff lane's bounded preview and visibility cache.
+	home := k.want(k.do(coretest.Staff, "GET", "/api/home", "", nil), http.StatusOK)
+	for _, section := range []string{"submitted", "flags"} {
+		items := home.JSON[section].([]any)
+		if len(items) != 1 {
+			t.Fatalf("%s preview has %d rows, want 1", section, len(items))
+		}
+		item := items[0].(map[string]any)
+		send, _ := item["id"].(string)
+		if section == "flags" {
+			send = item["send_id"].(string)
+		}
+		if item["client_name"] != "Avery Sample" || item["form_name"] != "General firm intake" || item["date"] == "" || !strings.Contains(item["url"].(string), "/matter/answers/"+send+"?") {
+			t.Fatalf("%s lost questionnaire labels or answer link: %v", section, item)
+		}
+		if !strings.Contains(page.Body, "/matter/answers/"+send+"?") {
+			t.Fatalf("%s has no rendered answer link", section)
+		}
 	}
 	k.Wall(matter, k.Attorney)
 	hidden := k.want(k.do(coretest.Staff, "GET", "/api/home", "", nil), http.StatusOK)

@@ -35,43 +35,6 @@
 </html>
 {{end}}
 
-{{define "matter_q"}}{{template "head" .}}
-{{if .Portal}}<p>{{.Portal}}</p>{{end}}
-<ul>{{range .Sends}}<li>{{.id}} {{.state}}</li>{{end}}</ul>
-{{template "foot" .}}{{end}}
-
-{{define "send"}}{{template "head" .}}
-{{if .Portal}}<p>{{.Portal}}</p>{{end}}
-<form method="post" action="{{prefix}}/api/sends">
-<input type="hidden" name="context" value="{{.Context}}">
-<input type="hidden" name="matter_id" value="{{.MatterID}}">
-<label>Contact <input name="contact_id"></label>
-<label>Form <input name="form_id"></label>
-<button type="submit">Send</button>
-</form>
-{{template "foot" .}}{{end}}
-
-{{define "forms"}}{{template "head" .}}
-<section class="seed">{{.Seed}}</section>
-<h2>Admin settings</h2><dl>{{range $key, $value := .Settings}}<dt>{{$key}}</dt><dd>{{$value}}</dd>{{end}}</dl>
-{{template "foot" .}}{{end}}
-
-{{define "form"}}{{template "head" .}}
-<p>Version {{.Version}}</p>
-<section>{{.Body}}</section>
-{{template "foot" .}}{{end}}
-
-{{define "preview"}}{{template "head" .}}
-<p>Audience {{.Audience}}</p>
-<section>{{.Body}}</section>
-{{template "foot" .}}{{end}}
-
-{{define "client_q"}}{{template "head" .}}
-<section>{{.Body}}</section>
-<script>{{.Offline}}</script>
-<script>{{.Repeat}}</script>
-{{template "foot" .}}{{end}}
-
 {{define "public_start"}}{{template "head" .}}
 <p>Tell us a little about what you need. We will confirm the consult fee on our side.</p>
 <form method="get" action="{{prefix}}/triage">

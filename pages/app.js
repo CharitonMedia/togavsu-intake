@@ -20,9 +20,10 @@
     form.intakeSave = (form.intakeSave || Promise.resolve()).then(async function () {
       try {
         var response = await fetch(url, {method: "POST", credentials: "include", headers: headers, body: raw});
-        if (response.ok) return;
+        if (response.ok) return true;
       } catch (_) { /* The forms kit retries when the browser comes online. */ }
       if (window.TogavsuFormsOffline) window.TogavsuFormsOffline.enqueue(url, raw, headers);
+      return false;
     });
   });
 })();

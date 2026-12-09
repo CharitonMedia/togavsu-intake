@@ -6,8 +6,7 @@
 {{if or .approval_pending .card_rejection_unresolved}}<form method="post" action="{{prefix}}/api/leads/{{.id}}/resolve"><input type="hidden" name="context" value="{{$.Context}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="_return" value="/home"><button type="submit">Mark resolved</button></form>{{end}}</td></tr>
 {{else}}<tr><td colspan="5">No calls or leads yet.</td></tr>{{end}}</tbody></table>
 {{if .Next}}<p><a href="{{.Next}}">Older calls and leads</a></p>{{end}}
-<h2>Flags</h2><ul>{{range .Flags}}<li><a href="{{.url}}">{{.matter_number}} {{.matter_name}}</a>: {{.message}}</li>{{else}}<li>No flagged answers.</li>{{end}}</ul>
-<h2>Submitted</h2><ul>{{range .Submitted}}<li data-send="{{.id}}"><a href="{{.url}}">{{.matter_number}} {{.matter_name}}: {{.form_title}}</a></li>{{else}}<li>No submitted questionnaires.</li>{{end}}</ul>
+{{template "questionnaire_lists" .}}
 {{template "foot" .}}{{end}}
 
 {{define "phone"}}{{template "head" .}}
