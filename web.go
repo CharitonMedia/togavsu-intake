@@ -13,6 +13,8 @@ import (
 	"path"
 	"strconv"
 	"strings"
+
+	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
 
 // viewer is the person (or agent) the core's context token names.
@@ -129,6 +131,12 @@ func statusOf(err error) (int, map[string]any) {
 	}
 	var ce *coreError
 	if errors.As(err, &ce) {
+		if ce.Code == "consult_fee_off" {
+			return ce.Status, map[string]any{"code": ce.Code, "message": feeOffMessage}
+		}
+		if ce.Code == "consult_fee_unset" {
+			return ce.Status, map[string]any{"code": ce.Code, "message": feeUnsetMessage}
+		}
 		switch ce.Status {
 		case http.StatusNotFound, http.StatusForbidden:
 			return http.StatusNotFound, map[string]any{"code": "not_found", "message": "This record is unavailable. Open Intake and choose another record."}
@@ -244,7 +252,12 @@ func (s *Server) guard(kind audience, h func(http.ResponseWriter, *http.Request,
 
 func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	name := path.Base(r.PathValue("name"))
-	if name != "style.css" && name != "app.js" && name != "staff.js" && name != "forms.js" {
+	if name == "module-card.js" {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = w.Write([]byte(modulekit.CardCaptureJS))
+		return
+	}
+	if name != "style.css" && name != "app.js" && name != "staff.js" && name != "forms.js" && name != "public.js" {
 		http.NotFound(w, r)
 		return
 	}
@@ -275,6 +288,7 @@ func pageTemplates() (*template.Template, error) {
 		"prefix":       func() string { return Prefix },
 		"paymentLabel": paymentLabel,
 		"statusLabel":  intakeStatusLabel,
+		"money":        money,
 		"link": func(ctx, p string) string {
 			u, _ := url.Parse(p)
 			q := u.Query()

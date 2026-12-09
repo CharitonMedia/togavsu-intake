@@ -1,0 +1,37 @@
+package intake
+
+import "strings"
+
+func publicOperation(rt route, op map[string]any) {
+	if !rt.Public || !strings.HasPrefix(rt.Path, "/api/") {
+		return
+	}
+	text, boolean, integer := staffString(), staffBool(), staffInt()
+	props := staffSchema{"step_token": text, "csrf": text, "lead_id": text, "module_csrf": text, "_return": text}
+	response := staffObject(staffSchema{"lead_id": text, "step_token": text, "csrf": text})
+	switch rt.Path {
+	case "/api/public/lead":
+		for _, k := range []string{"first_name", "last_name", "email", "phone", "situation", "track", "practice_area_id"} {
+			props[k] = text
+		}
+		props["emergency"], props["consent"], props["others"] = boolean, boolean, staffArray(text)
+		response["properties"].(staffSchema)["recorded_before_payment"] = boolean
+	case "/api/public/book":
+		for _, k := range []string{"date", "time", "starts_at", "format", "attorney_user_id", "track", "practice_area_id"} {
+			props[k] = text
+		}
+		props["emergency"] = boolean
+	case "/api/public/pay":
+		props["method"], props["payment_token"], props["amount_cents"] = text, staffSchema{"type": "string", "writeOnly": true}, integer
+		response = staffObject(staffSchema{"lead_id": text, "matter_id": text, "contact_id": text, "paid": boolean, "fee_status": text, "amount_cents": integer, "payment_method": text, "payment_id": text, "portal_status": text, "replayed": boolean})
+	case "/api/public/questionnaire":
+		props["answers"] = staffSchema{"type": "object", "additionalProperties": staffObject(staffSchema{"value": staffSchema{}, "unknown": boolean})}
+		response = staffObject(staffSchema{"lead_id": text, "state": text})
+	case "/api/public/slots":
+		response = staffObject(staffSchema{"slots": staffArray(staffObject(staffSchema{"starts_at": text, "date": text, "time": text, "format": text, "duration_minutes": integer}))})
+	}
+	if rt.Method == "POST" {
+		op["requestBody"] = staffSchema{"required": true, "content": staffSchema{"application/json": staffSchema{"schema": staffObject(props, "step_token", "csrf")}, "application/x-www-form-urlencoded": staffSchema{"schema": staffObject(props, "step_token", "csrf")}}}
+	}
+	op["responses"] = staffSchema{"200": staffResponse("Success", response), "201": staffResponse("Created", response), "303": staffSchema{"description": "Follow Location to the next public page"}, "422": staffResponse("Correct the request", staffObject(staffSchema{"code": text, "message": text}))}
+}

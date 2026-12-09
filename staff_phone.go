@@ -7,23 +7,10 @@ import (
 	"strings"
 )
 
-// feeFor is the staff intake pricing boundary. Until core exposes consult fees
-// independently of cards, check/cash and linked processors use the module setting.
-// Built-in LawPay must display and charge the core's authoritative amount.
-type feeLookup struct {
-	s                      *Server
-	token, area, processor string
-}
-
-func (f feeLookup) feeFor(ctx context.Context, emergency bool) (int, error) {
-	if f.processor == coreLawPay {
-		return f.s.lawPayFee(ctx, f.token, lawPayFeeType(emergency))
-	}
-	return f.s.consultFee(ctx, f.area)
-}
-
 func paymentLabel(method string) string {
 	switch method {
+	case "none":
+		return "No payment"
 	case "waived":
 		return "Waived (returning client)"
 	case "pro_bono":

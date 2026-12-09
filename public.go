@@ -79,6 +79,7 @@ func (s *Server) publicQuestionnaire(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) publicPage(w http.ResponseWriter, r *http.Request, tmpl, title, step string) {
+	r = r.WithContext(withPublicStep(r.Context(), r.Header.Get(modulekit.PublicStepHeader)))
 	if s.c.DB == nil {
 		s.render(w, http.StatusOK, "public_off", map[string]any{"Title": title, "Message": "Public intake is not available right now."})
 		return
@@ -106,10 +107,8 @@ func (s *Server) publicPage(w http.ResponseWriter, r *http.Request, tmpl, title,
 		s.fail(w, r, err)
 		return
 	}
-	feeNote := "The consult fee is set by the firm and confirmed on the server."
-	s.render(w, http.StatusOK, tmpl, map[string]any{
-		"Title": title, "Step": step, "Token": tok, "CSRF": csrf, "Lead": r.URL.Query().Get("lead"), "Note": feeNote,
-	})
+	s.renderPublicStep(w, r, tmpl, title, step, tok, csrf)
+
 }
 
 func (s *Server) publicStep(w http.ResponseWriter, r *http.Request) {
@@ -190,6 +189,10 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 	csrf, err := s.csrfFor(r.Context(), next)
 	if err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	if wantsPage(r) != "" {
+		s.publicRedirect(w, r, "booking", id, next)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"lead_id": id, "step_token": next, "csrf": csrf, "recorded_before_payment": true})
@@ -317,6 +320,25 @@ func (s *Server) publicBook(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, conflictErr("step_claimed", "This booking is already being processed.", nil))
 		return
 	}
+	nextPage := "payment"
+	if wantsPage(r) != "" {
+		fees, err := s.consultFees(r.Context(), "")
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if !fees.Enabled {
+			lead, err = s.loadLead(r.Context(), lead.ID)
+			if err == nil {
+				_, err = s.payPublic(r.Context(), lead, p, map[string]any{})
+			}
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			nextPage = "questionnaire"
+		}
+	}
 	next, err := s.rotateLead(r.Context(), lead.ID)
 	if err != nil {
 		s.fail(w, r, err)
@@ -325,6 +347,10 @@ func (s *Server) publicBook(w http.ResponseWriter, r *http.Request) {
 	csrf, err := s.csrfFor(r.Context(), next)
 	if err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	if wantsPage(r) != "" {
+		s.publicRedirect(w, r, nextPage, lead.ID, next)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"lead_id": lead.ID, "step_token": next, "csrf": csrf, "date": date, "time": clock, "format": format})
@@ -379,12 +405,20 @@ func (s *Server) publicPay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if lead.Step == "booked" || lead.Step == "paid" {
+		if wantsPage(r) != "" {
+			s.publicRedirect(w, r, "questionnaire", lead.ID, stepString(r))
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"lead_id": lead.ID, "matter_id": p.MatterID, "paid": p.Paid, "replayed": true})
 		return
 	}
 	out, err := s.payPublic(r.Context(), lead, p, m)
 	if err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	if wantsPage(r) != "" {
+		s.publicRedirect(w, r, "questionnaire", lead.ID, stepString(r))
 		return
 	}
 	writeJSON(w, http.StatusCreated, out)
@@ -443,10 +477,20 @@ func (s *Server) payPublic(ctx context.Context, lead leadRow, p leadPayload, m m
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
+	feesEnabled := true
 	if hadTerms {
 		fee = terms.Fee
+		feesEnabled = terms.Method != "none"
 	} else if !hadCard {
-		fee, err = s.consultFee(ctx, areaOf(lead))
+		fees, feeErr := s.consultFees(ctx, "")
+		if feeErr != nil {
+			return nil, feeErr
+		}
+		feesEnabled = fees.Enabled
+		err = nil
+		if fees.Enabled {
+			fee, err = fees.amount(p.Emergency)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -464,9 +508,11 @@ func (s *Server) payPublic(ctx context.Context, lead leadRow, p leadPayload, m m
 	if hadTerms {
 		provider = terms.Provider
 	} else if !hadCard {
-		provider, _ = s.processorLinked(ctx)
+		if feesEnabled {
+			provider, _ = s.cardProcessor(ctx, "")
+		}
 	}
-	if provider == "" && method == "card" {
+	if feesEnabled && provider == "" && method == "card" {
 		return nil, unprocessable("Card payments need a payment processor. Please contact the firm.", nil)
 	}
 	if storedReceipt != "" {
@@ -513,6 +559,9 @@ func (s *Server) payPublic(ctx context.Context, lead leadRow, p leadPayload, m m
 		return nil, err
 	}
 	method = "unpaid"
+	if !feesEnabled {
+		method = "none"
+	}
 	if provider != "" {
 		method = "card"
 	}
@@ -537,7 +586,7 @@ func (s *Server) payPublic(ctx context.Context, lead leadRow, p leadPayload, m m
 		if _, err := s.c.DB.ExecContext(ctx, `INSERT INTO card_attempts(id,lead_id,attempted_at) VALUES ($1,$2,$3)`, attempt, lead.ID, s.now()); err != nil {
 			return nil, err
 		}
-		receipt, err := s.authorizeCard(ctx, "", key, provider, digest, firstNonEmpty(str(m, "payment_token"), str(m, "token")), fee, chargeTerms{}, legacyDigest)
+		receipt, err := s.authorizeCard(ctx, "", key, provider, digest, firstNonEmpty(str(m, "payment_token"), str(m, "token")), fee, chargeTerms{FeeType: lawPayFeeType(p.Emergency)}, legacyDigest)
 		if err != nil {
 			return nil, err
 		}
@@ -602,7 +651,11 @@ func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, 
 	}
 	var paymentID string
 	if method == "card" {
-		paymentID, err = s.recordPublicCard(ctx, "public:"+lead.ID, contact.ID, matter.ID, fee)
+		if proc == coreLawPay {
+			paymentID, err = s.recordLawPayCard(ctx, "", "public:"+lead.ID, contact.ID, matter.ID, fee)
+		} else {
+			paymentID, err = s.recordPublicCard(ctx, "public:"+lead.ID, contact.ID, matter.ID, fee)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -655,6 +708,9 @@ func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, 
 		return nil, err
 	}
 	step, feeStatus := "booked", "fee due"
+	if method == "none" {
+		feeStatus = "off"
+	}
 	if p.Paid {
 		step, feeStatus = "paid", "paid"
 	}
@@ -876,7 +932,7 @@ func (s *Server) csrfOK(w http.ResponseWriter, r *http.Request) bool {
 	}
 	submitted := jsonField(peekBody(r), "csrf")
 	if submitted == "" {
-		submitted = r.FormValue("csrf")
+		submitted = firstNonEmpty(r.FormValue("module_csrf"), r.FormValue("csrf"))
 	}
 	expected, err := s.csrfFor(r.Context(), stepString(r))
 	if err != nil {

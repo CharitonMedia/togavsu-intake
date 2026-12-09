@@ -77,6 +77,7 @@ func (s *Server) routes() []route {
 		{Method: "GET", Path: "/booking", Summary: "Public intake booking", Public: true, public: s.publicBooking},
 		{Method: "GET", Path: "/payment", Summary: "Public intake payment", Public: true, public: s.publicPayment},
 		{Method: "GET", Path: "/questionnaire", Summary: "Public intake questionnaire", Public: true, public: s.publicQuestionnaire},
+		{Method: "POST", Path: "/api/public/questionnaire", Summary: "Submit the booked intake questionnaire", Public: true, public: s.publicQuestionnaireSubmit},
 		{Method: "POST", Path: "/api/public/step", Summary: "Issue the next public step token", Public: true, public: s.publicStep},
 		{Method: "POST", Path: "/api/public/lead", Summary: "Record the public lead before payment", Public: true, public: s.publicLead},
 		{Method: "POST", Path: "/api/public/book", Summary: "Hold a consult slot on the public flow", Public: true, public: s.publicBook},
@@ -131,6 +132,7 @@ func (s *Server) openapi(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		staffOperation(rt, op, params)
+		publicOperation(rt, op)
 		paths[p][strings.ToLower(rt.Method)] = op
 		// Agents and the help guide also look up paths under /m/intake/.
 		framed := "/m/" + ID + p

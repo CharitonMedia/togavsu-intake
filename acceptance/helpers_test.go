@@ -86,9 +86,14 @@ func (k *kit) setSetting(key, val string) {
 	k.Admin.Must(http.StatusOK, "PUT", "/api/v1/modules/"+intake.ID+"/settings", map[string]string{key: val})
 }
 
+func (k *kit) setCoreFee(cents int) {
+	k.t.Helper()
+	k.Admin.Must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.consult_fee_cents", map[string]any{"value": cents})
+}
+
 func (k *kit) setFee() {
 	k.t.Helper()
-	k.setSetting("consult_fees_json", `{"`+k.PracticeArea+`":15000}`)
+	k.setCoreFee(15000)
 }
 
 func (k *kit) matters() int { return k.Count(`SELECT count(*) FROM core.matters`) }
@@ -350,7 +355,7 @@ func (p *pub) start() coretest.Resp {
 	p.k.t.Helper()
 	r := p.k.want(p.do(http.MethodGet, "/p/intake/start", nil), http.StatusOK)
 	p.tok = stepToken(r.Body)
-	p.moduleCSRF = hiddenValue(r.Body, "csrf")
+	p.moduleCSRF = hiddenValue(r.Body, "module_csrf")
 	return r
 }
 

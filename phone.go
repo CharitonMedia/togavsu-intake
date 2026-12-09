@@ -334,10 +334,19 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	}
 	if hadTerms {
 		fee = terms.Fee
-	} else if !hadCard && method != "waived" && method != "pro_bono" {
-		fee, err = (feeLookup{s, v.Token, in.PracticeAreaID, provider}).feeFor(ctx, in.Emergency)
+	} else if !hadCard && method != "waived" && method != "pro_bono" && method != "none" {
+		fee, err = (feeLookup{s, v.Token}).feeFor(ctx, in.Emergency)
 		if err != nil {
 			return nil, err
+		}
+	}
+	if method == "none" && !hadTerms && !hadCard {
+		fees, err := s.consultFees(ctx, v.Token)
+		if err != nil {
+			return nil, err
+		}
+		if fees.Enabled {
+			return nil, unprocessable("Choose a payment method.", nil)
 		}
 	}
 	// A number from the caller is ignored. The original firm price is the amount.
@@ -425,12 +434,12 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 		return nil, unprocessable("Choose check, cash, waived or pro bono, or ask an admin to connect a payment processor.", nil)
 	}
 
-	if method != "card" && method != "check" && method != "cash" && method != "waived" && method != "pro_bono" {
+	if method != "card" && method != "check" && method != "cash" && method != "waived" && method != "pro_bono" && method != "none" {
 		return nil, unprocessable("Choose card, check, cash, waived or pro bono.", nil)
 	}
 
 	if (method == "check" || method == "cash") && in.AmountCents <= zero {
-		return nil, unprocessable("Set the consultation fee in Admin > Modules > Intake settings, or choose waived or pro bono.", nil)
+		return nil, unprocessable("Set the consultation fee in Admin > Payments.", nil)
 	}
 	if err := s.bindWorkflow(ctx, in.IdempotencyKey, "user:"+v.UserID, callerInput); err != nil {
 		return nil, err
@@ -531,17 +540,18 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	switch method {
 	case "card":
 		if provider == coreLawPay {
-			operatingPaymentID, err = s.recordLawPayCard(ctx, v.Token, in.IdempotencyKey, in.AmountCents)
+			operatingPaymentID, err = s.recordLawPayCard(ctx, v.Token, in.IdempotencyKey, contactID, matterID, in.AmountCents)
+			paymentID = operatingPaymentID
 		} else {
 			paymentID, err = s.recordApprovedCard(ctx, v.Token, in.IdempotencyKey, provider, contactID, matterID, in.AmountCents)
 		}
 		if err != nil {
 			return nil, err
 		}
-	case "waived", "pro_bono":
+	case "waived", "pro_bono", "none":
 	default:
 		if in.AmountCents <= zero {
-			return nil, unprocessable("Set the consultation fee in Admin > Modules > Intake settings, or choose waived or pro bono.", nil)
+			return nil, unprocessable("Set the consultation fee in Admin > Payments.", nil)
 		}
 		pay, err := s.createPayment(ctx, v.Token, in.IdempotencyKey+":pay", map[string]any{"contact_id": contactID, "matter_id": matterID, "amount_cents": in.AmountCents, "destination": "operating", "method": method, "source": "intake", "status": "completed"})
 		if err != nil {
@@ -1015,46 +1025,6 @@ func (s *Server) location(ctx context.Context, tok string) *time.Location {
 	return loc
 }
 
-func (s *Server) consultFee(ctx context.Context, areaID string) (int, error) {
-	st, err := s.settings(ctx)
-	if err != nil {
-		return zero, err
-	}
-	raw := strings.TrimSpace(st["consult_fees_json"])
-	if raw == "" {
-		raw = "{}"
-	}
-	var fees map[string]any
-	if err := json.Unmarshal([]byte(raw), &fees); err != nil {
-		return zero, unprocessable("Set valid consultation fees in Admin > Modules > Intake settings.", nil)
-	}
-	if areaID != "" {
-		n, ok := num(fees, areaID)
-		if ok {
-			return n, nil
-		}
-	}
-	if len(fees) == one {
-		for _, v := range fees {
-			switch n := v.(type) {
-			case json.Number:
-				i, err := n.Int64()
-				if err != nil {
-					f, ferr := n.Float64()
-					if ferr != nil {
-						return zero, nil
-					}
-					return int(f), nil
-				}
-				return int(i), nil
-			case float64:
-				return int(n), nil
-			}
-		}
-	}
-	return zero, nil
-}
-
 func (s *Server) conflictPeople(ctx context.Context, tok, matterID, key string, names []string) ([]any, error) {
 	own := map[string]bool{}
 	for i, name := range names {
@@ -1160,12 +1130,16 @@ func (s *Server) paymentMethodsAPI(w http.ResponseWriter, r *http.Request, v vie
 		msg = "Card payments need a payment processor. Check, cash, waived and pro bono are available."
 	}
 	out := map[string]any{"card": linked, "processor_module_id": proc, "methods": methods, "message": msg}
-	if proc == coreLawPay {
-		// Built-in LawPay: the browser tokenizes the card with the core's Hosted
-		// Fields (GET /api/v1/payments/hosted-fields); the core sets the fee.
-		if cfg, err := s.hostedFields(r.Context(), v.Token); err == nil {
-			out["card_fees"] = cfg.Fees
-		}
+	fees, err := s.consultFees(r.Context(), v.Token)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	out["consult_fees"] = fees
+	if !fees.Enabled {
+		out["card"], out["methods"], out["message"] = false, []string{"none", "waived", "pro_bono"}, feeOffMessage
+	} else {
+		out["card_fees"] = map[string]*int{feeStandard: fees.Standard, feeEmergency: fees.Emergency}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

@@ -282,7 +282,7 @@ func TestFixPass6AdminAdoption(t *testing.T) {
 				k.want(resumed, http.StatusCreated)
 				fault.sameBody(t, key+":matter")
 			}
-			k.setSetting("consult_fees_json", `{"`+k.PracticeArea+`":25000}`)
+			k.setCoreFee(25000)
 			var adopted coretest.Resp
 			k.whileRunning(func() { adopted = k.do(coretest.Admin, "POST", "/api/phone-intake", "", body) })
 			k.wantOne(adopted, http.StatusCreated, http.StatusOK)

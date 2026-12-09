@@ -78,7 +78,7 @@ func TestFixPass4StaffRetryTerms(t *testing.T) {
 			s.c.Now = func() time.Time { return now }
 			tok := c.ContextFor(coretest.Staff, ID, "")
 			v := viewer{Token: tok, UserID: c.Staff.ID, Roles: []string{"staff"}}
-			c.Admin.Must(http.StatusOK, "PUT", "/api/v1/modules/intake/settings", map[string]string{"consult_fees_json": `{"` + c.PracticeArea + `":15000}`})
+			c.Admin.Must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.consult_fee_cents", map[string]any{"value": 15000})
 			in := phoneRequest{IdempotencyKey: newID(), First: "Avery", Last: "Sample", Email: "avery@example.test", Phone: "+15555550123", PracticeAreaID: c.PracticeArea, Method: "pro_bono"}
 			path, suffix := "/api/v1/matters", ":matter"
 			if scenario == "cash fee" {
@@ -122,7 +122,8 @@ func TestFixPass4StaffRetryTerms(t *testing.T) {
 			if scenario == "midnight" {
 				now = now.Add(2 * time.Minute)
 			}
-			c.Admin.Must(http.StatusOK, "PUT", "/api/v1/modules/intake/settings", map[string]string{"consult_fees_json": `{"` + c.PracticeArea + `":25000}`, "standard_duration_minutes": "45"})
+			c.Admin.Must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.consult_fee_cents", map[string]any{"value": 25000})
+			c.Admin.Must(http.StatusOK, "PUT", "/api/v1/modules/intake/settings", map[string]string{"standard_duration_minutes": "45"})
 			// Also change the firm zone between calendar sends; the original event's
 			// timestamps and duration must drive the local booking and link request.
 			if scenario == "calendar settings" {

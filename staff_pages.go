@@ -136,22 +136,23 @@ func (s *Server) renderPhone(w http.ResponseWriter, r *http.Request, v viewer, i
 		methods = append([]string{"card"}, methods...)
 		note = ""
 	}
-	fees := map[string]any{}
-	for _, area := range areas {
-		normal, e1 := (feeLookup{s, v.Token, area.ID, ""}).feeFor(r.Context(), false)
-		urgent, e2 := (feeLookup{s, v.Token, area.ID, ""}).feeFor(r.Context(), true)
-		msg := ""
-		if e1 != nil || e2 != nil {
-			msg = "Set valid consult fees in Admin > Modules > Intake settings."
-		}
-		fees[area.ID] = map[string]any{"standard": normal, "emergency": urgent, "message": msg}
+	fees, err := s.consultFees(r.Context(), v.Token)
+	if err != nil {
+		s.fail(w, r, err)
+		return
 	}
-	var hosted hostedConfig
-	cardFees := map[string]int{}
-	if processor == coreLawPay {
-		hosted, _ = s.hostedFields(r.Context(), v.Token)
-		cardFees["standard"], _ = (feeLookup{s, v.Token, "", processor}).feeFor(r.Context(), false)
-		cardFees["emergency"], _ = (feeLookup{s, v.Token, "", processor}).feeFor(r.Context(), true)
+	feeText := ""
+	if !fees.Enabled {
+		methods = []string{"none", "waived", "pro_bono"}
+		card = false
+		note = feeOffMessage
+		if in.Method != "waived" && in.Method != "pro_bono" {
+			in.Method = "none"
+		}
+	} else if amount, err := fees.amount(in.Emergency); err != nil {
+		feeText = err.Error()
+	} else {
+		feeText = "Consultation fee: " + money(amount) + "."
 	}
 	var referrals []string
 	if err := json.Unmarshal([]byte(st["referral_sources_json"]), &referrals); err != nil {
@@ -172,7 +173,7 @@ func (s *Server) renderPhone(w http.ResponseWriter, r *http.Request, v viewer, i
 	if len(in.Others) == 0 {
 		in.Others = []string{""}
 	}
-	data := map[string]any{"Title": "New intake call", "Referrals": referrals, "OtherReferral": other, "Context": contextToken(r), "CSRF": firstNonEmpty(r.Header.Get(modulekit.FrameSessionCSRFHeader), r.FormValue("csrf")), "Input": in, "BillingAddress": r.FormValue("billing_address"), "BillingZIP": r.FormValue("billing_zip"), "ExpMonth": r.FormValue("exp_month"), "ExpYear": r.FormValue("exp_year"), "Methods": methods, "Card": card, "Processor": processor, "Note": note, "Areas": areas, "Limit": limit, "Fees": fees, "Hosted": hosted, "CardFees": cardFees, "DefaultAttorney": st["booking_attorney_user_id"]}
+	data := map[string]any{"Title": "New intake call", "Referrals": referrals, "OtherReferral": other, "Context": contextToken(r), "CSRF": firstNonEmpty(r.Header.Get(modulekit.FrameSessionCSRFHeader), r.FormValue("csrf")), "Input": in, "Methods": methods, "Card": card, "Processor": processor, "Note": note, "Areas": areas, "Limit": limit, "Fees": fees, "FeeText": feeText, "DefaultAttorney": st["booking_attorney_user_id"]}
 	status := http.StatusOK
 	if problem != nil {
 		var body map[string]any

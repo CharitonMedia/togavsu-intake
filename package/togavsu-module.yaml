@@ -42,7 +42,7 @@ permissions:
   - scope: events:write
     reason: Write intake.call_taken, lead_recorded, questionnaire and flagged timeline events.
   - scope: settings:read
-    reason: Read module settings and firm time zone for booking and limits.
+    reason: Read core consultation fees, module settings and firm time zone for booking and limits.
   - scope: users:directory
     reason: Resolve calendar users for occupancy-only availability across matter walls.
   - scope: firm:read
@@ -93,12 +93,22 @@ public_pages:
   - path: /booking
   - path: /payment
   - path: /questionnaire
+  - path: /api/public/questionnaire
   - path: /api/public/step
   - path: /api/public/lead
   - path: /api/public/book
   - path: /api/public/pay
   - path: /api/public/slots
+  - path: /static/public.js
+  - path: /static/module-card.js
+  - path: /static/style.css
+  - path: /static/app.js
 public_operations:
+  - listPracticeArea
+  - getConsultFees
+  - getPaymentHostedFields
+  - chargeOperatingFee
+  - attachOperatingIntakePayment
   - createContact
   - createContactPhone
   - createContactEmail
@@ -205,13 +215,15 @@ help:
 
         A booked or paid call makes portal access after the matter exists. Other calls show Make it now. Failed portal access shows Retry. The confirmation links to the matter and lists advisory conflict hits.
 
-        **Card payments:** when Administrative > Payments selects built-in LawPay and its keys are set, the card is tokenized with the core's Hosted Fields and charged the core's consultation fee (standard or emergency) before any matter is written. Otherwise an admin-linked payment processor module takes the card. With neither, card is hidden and check, cash, waived and pro bono remain.
+        Set consultation fees in Admin > Payments. The emergency choice uses the emergency amount for card, check and cash. When fees are off, save with No payment, waived or pro bono. After a charge, its receipt appears on the matter.
+
+        **Card payments:** when Administrative > Payments selects built-in LawPay and its keys are set, the card is collected in core's secure card window and charged the core's consultation fee (standard or emergency) before any matter is written. Otherwise an admin-linked payment processor module takes the card. With neither, card is hidden and check, cash, waived and pro bono remain.
     - id: public
       title: Public intake
       keywords: [public, website, booking]
       covers: [/modules/intake/tabs/home]
       body: |
-        The public flow at `/p/intake/start` walks orientation, triage, booking, payment and questionnaire. Card amounts are set on the server. The public flow takes a card only through a linked payment processor module for now; built-in LawPay cards are taken on phone intake.
+        The public flow at `/p/intake/start` walks orientation, triage, booking, payment and questionnaire. Card amounts are set on the server. The public and phone forms use core's secure card window for built-in LawPay. Turn the public flow on with the Public intake flow on checkbox in Admin > Modules. Core consultation fees in Admin > Payments apply to every method. When fees are off, public intake goes from booking to the questionnaire without payment.
     - id: forms
       title: Forms and questionnaires
       keywords: [form, questionnaire, upload, SSN]
@@ -228,6 +240,7 @@ help:
         Staff can mark an approved attempt or a card processing rejection resolved on the Leads list or with POST /m/intake/api/leads/{id}/resolve. This records the resolving staff member; it does not alter the payment or booking. A card processing rejection means no charge was sent; the lead can try a fresh card. Pending payments must be recovered with the same key.
         Open a phone handoff on the Intake lead tab, or GET /m/intake/api/leads/{id}. Linked phone modules call intake.handoff.v1/start_from_call through the core broker.
         Every action on an Intake screen is a JSON endpoint under `/m/intake/api/`, including POST `/api/phone-intake`, GET `/api/phone-intake/{id}`, POST `/api/phone-intake/{id}/portal-retry` (alias `/api/calls/{id}/portal`), GET `/api/slots`, GET `/api/payment-methods`, GET `/api/home` (use next_cursor as cursor for older calls and leads), and GET `/api/widget/week`. List their request and response schemas at `/m/intake/api/openapi.json`. Send Idempotency-Key or idempotency_key for a phone intake and keep that key on retries.
+        Public: POST /m/intake/api/public/lead, /book, /pay and /questionnaire; GET /m/intake/api/public/slots. Carry step_token and csrf on each action. Plain forms also carry the core csrf field and module_csrf. Fees and receipt amounts come from core.
         Forms: GET/POST /m/intake/api/forms; GET/POST /m/intake/api/forms/{id}; POST /m/intake/api/forms/{id}/versions, /copy and /archive; GET /m/intake/api/forms/{id}/preview?audience=staff|client|public. Create, copy and new versions accept an Idempotency-Key header or idempotency_key body field. Reusing a key returns the first result; changed details return 409.
         Questionnaires: GET/POST /m/intake/api/matters/{matter_id}/questionnaires; POST /m/intake/api/sends; GET /m/intake/api/sends/{id}; POST /m/intake/api/sends/{id}/autosave, /answers and /submit; GET/POST /m/intake/api/sends/{id}/answers/{question_id}; POST /m/intake/api/matters/{matter_id}/request-details. Editing one answer is staff only. Clients use autosave and submit. Send accepts an Idempotency-Key header or idempotency_key body field and send_again confirmation.
         Documents: POST /m/intake/api/sends/{id}/uploads (multipart file and question_id); DELETE /m/intake/api/sends/{id}/uploads/{upload_id} or /m/intake/api/uploads/{id}. GET /m/intake/api/home lists submitted sends and flagged answers with client and matter names.
@@ -312,10 +325,6 @@ settings:
     label: All-day calendar title that marks a video-only day
     type: string
     default: "Video only"
-  - key: consult_fees_json
-    label: Consult fees by practice area id (JSON cents)
-    type: string
-    default: "{}"
   - key: payment_outage_hours
     label: Payment outage watch (hours)
     type: int

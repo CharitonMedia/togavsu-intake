@@ -437,32 +437,26 @@ func TestStaffRenderedBuiltinCardFields(t *testing.T) {
 	k := installed(t)
 	k.firm()
 	fake := k.builtinLawPay()
-	// Broken module fee JSON must not hide the core-priced built-in card fee.
-	k.setSetting("consult_fees_json", "invalid synthetic JSON")
+	// The core helper owns secure card entry; the module preserves caller fields.
 	f := k.newStaffForm("card")
-	for name, value := range map[string]string{"billing_address": "100 Main St", "billing_zip": "65000", "exp_month": "12", "exp_year": "2027"} {
-		f.set(t, name, value)
-	}
 	token := fakeCardToken(t)
 	f.set(t, "payment_token", token)
-	fake.mu.Lock()
-	fake.decline[token] = true
-	fake.mu.Unlock()
+	fake.Decline()
 	before := k.matters()
 	result := k.want(k.submitStaffForm(f), http.StatusPaymentRequired)
 	again := k.staffForm(result.Body)
 	if again.values.Get("idempotency_key") == f.values.Get("idempotency_key") {
 		t.Fatal("decline retained the bound key")
 	}
-	for _, name := range []string{"billing_address", "billing_zip", "exp_month", "exp_year", "situation", "notes"} {
+	for _, name := range []string{"situation", "notes"} {
 		if again.values.Get(name) != f.values.Get(name) {
 			t.Fatalf("card guard lost %s", name)
 		}
 	}
-	if k.matters() != before || fake.count() != 1 || fake.last()["amount"] != "17500" {
+	if k.matters() != before || len(fake.Charges()) != 1 || fake.Charges()[len(fake.Charges())-1].Amount != "17500" {
 		t.Fatal("declined built-in card wrote a matter or used a browser/module fee")
 	}
-	if !strings.Contains(result.Body, `data-standard="17500"`) || !strings.Contains(result.Body, `id="card-number"`) {
+	if !strings.Contains(result.Body, `Consultation fee: $175.00.`) || !strings.Contains(result.Body, `/static/module-card.js`) || strings.Contains(result.Body, `id="card-number"`) {
 		t.Fatalf("built-in secure fields or fee missing: %s", result.Body)
 	}
 }

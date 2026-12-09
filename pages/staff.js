@@ -8,40 +8,42 @@
   const summary = document.getElementById('appointment-summary');
   const dates = document.getElementById('date-chips');
   const times = document.getElementById('time-chips');
-  let slots = [], zone = '', loadNumber = 0, saving = false, hosted = null, cardLoading = false;
+  let slots = [], zone = '', loadNumber = 0, saving = false;
   const problem = document.getElementById('submit-message');
   const config = document.getElementById('hosted-config');
   const cardMessage = document.getElementById('card-message');
   const dollars = n => '$' + (n / 100).toFixed(2);
+  function refreshContext() {
+    if (window.parent === window) return;
+    const coreOrigin = new URL(document.baseURI).origin;
+    const entropy = new Uint8Array(16); crypto.getRandomValues(entropy);
+    const requestID = Array.from(entropy, n => n.toString(16).padStart(2, '0')).join('');
+    function receive(event) {
+      if (event.source !== window.parent || event.origin !== coreOrigin || !event.data || event.data.request_id !== requestID) return;
+      if (event.data.type === 'togavsu:context.token' && typeof event.data.token === 'string') {
+        field('context').value = event.data.token;
+        window.removeEventListener('message', receive);
+      } else if (event.data.type === 'togavsu:context.error') {
+        window.removeEventListener('message', receive);
+        problem.hidden = false; problem.textContent = 'Sign in through Togavsu and open Intake again.';
+      }
+    }
+    window.addEventListener('message', receive);
+    window.parent.postMessage({type: 'togavsu:context.refresh', request_id: requestID}, coreOrigin);
+  }
+
   function payment() {
     const method = field('method').value;
     const cardFields = document.getElementById('card-fields');
     if (cardFields) cardFields.hidden = method !== 'card';
-    const noFee = method === 'waived' || method === 'pro_bono';
-    const prices = feeData[field('practice_area_id').value];
-    const feeSettings = method === 'card' && config ? 'Admin > Payments' : 'Admin > Modules > Intake settings';
-    let amount = prices && prices[field('emergency').checked ? 'emergency' : 'standard'];
-    if (method === 'card' && config) amount = Number(field('emergency').checked ? config.dataset.emergency : config.dataset.standard);
-    feeText.textContent = noFee ? 'No consultation fee.' : prices && prices.message && !(method === 'card' && config) ? prices.message : amount > 0 ? 'Consultation fee: ' + dollars(amount) + '.' : 'No consultation fee is set. Set it in '+feeSettings+', or choose waived or pro bono.';
+    const noFee = method === 'waived' || method === 'pro_bono' || method === 'none';
+    const amount = feeData[field('emergency').checked ? 'emergency_cents' : 'standard_cents'];
+    feeText.textContent = !feeData.enabled ? '' : noFee ? 'No consultation fee.' : amount > 0 ? 'Consultation fee: ' + dollars(amount) + '.' : 'Set the consultation fee in Admin > Payments.';
     const other = field('referral_source').value === 'Other';
     field('referral_other').disabled = !other;
     field('referral_other').parentElement.hidden = !other;
-    if (method === 'card' && config && !hosted && !cardLoading) {
-      cardLoading = true;
-      const script = document.createElement('script');
-      script.src = config.dataset.url;
-      script.onload = function () {
-        try {
-          hosted = window.AffiniPay.HostedFields.initializeFields({publicKey: config.dataset.key, fields: [
-            {selector: '#card-number', input: {type: 'credit_card_number'}},
-            {selector: '#card-cvv', input: {type: 'cvv'}}
-          ]}, state => { cardMessage.textContent = state.isReady ? 'Secure card fields ready.' : 'Enter the card details.'; });
-        } catch (_) { cardMessage.textContent = 'Secure card fields could not load. Choose another payment method or reload this call.'; }
-      };
-      script.onerror = () => { cardMessage.textContent = 'Secure card fields could not load. Choose another payment method or reload this call.'; };
-      document.head.appendChild(script);
-    }
   }
+
   function clearSlot() { field('date').value = ''; field('time').value = ''; summary.textContent = ''; }
   function showTimes(date) {
     times.replaceChildren();
@@ -106,17 +108,24 @@
     try {
       if(field('method').value==='card') {
         if(config) {
-          const state = hosted && hosted.getState();
-          if(!state || !state.isReady) throw new Error('Enter the card details and wait for secure card fields to be ready.');
-          const month=document.getElementById('exp-month').value,year=document.getElementById('exp-year').value;
-          if(!month||!year)throw new Error('Enter the expiration month and year.');
-          const token=await hosted.getPaymentToken({name:field('first_name').value+' '+field('last_name').value,email:field('email').value,address1:document.getElementById('billing-address').value,postal_code:document.getElementById('billing-zip').value,exp_month:month,exp_year:year});
-          field('payment_token').value=token.id;
+          if (!field('payment_token').value) {
+            const card = await TogavsuCard.collect({coreOrigin: new URL(document.baseURI).origin, module: 'intake', context: field('context').value, purpose: field('emergency').checked ? 'emergency_consultation' : 'standard_consultation'});
+            field('payment_token').value = card.token_id;
+          }
         } else {field('payment_token').value=field('processor_token').value; if(!field('payment_token').value)throw new Error('Enter a secure token from the linked payment processor.');}
       }
       if(submitter && submitter.name) {const input=document.createElement('input');input.type='hidden';input.name=submitter.name;input.value=submitter.value;form.appendChild(input);}
-      HTMLFormElement.prototype.submit.call(form);
-    } catch(error) {saving=false;buttons.forEach(b=>b.disabled=false);problem.hidden=false;problem.textContent=error.message;}
+      const response = await fetch(form.action, {method: 'POST', credentials: 'include', body: new URLSearchParams(new FormData(form))});
+      if (response.ok) { window.location.assign(response.url); return; }
+      if (response.status === 401) refreshContext();
+      const markup = await response.text();
+      const result = new DOMParser().parseFromString(markup, 'text/html');
+      if (response.status === 402 || result.querySelector('.guard')) {
+        document.open(); document.write(markup); document.close(); return;
+      }
+      const message = result.querySelector('.problem');
+      throw new Error(message ? message.textContent : 'The call could not be saved. Retry with the same details; do not pay again.');
+    } catch(error) {saving=false;buttons.forEach(b=>b.disabled=false);problem.hidden=false;problem.textContent=error.message;if(config && !field('payment_token').value)refreshContext();}
   });
   payment();loadSlots(false);
 })();

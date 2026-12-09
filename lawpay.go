@@ -22,30 +22,20 @@ const (
 )
 
 type hostedConfig struct {
-	Processor       string         `json:"processor"`
-	PublicKey       string         `json:"public_key"`
-	HostedFieldsURL string         `json:"hosted_fields_url"`
-	Fees            map[string]int `json:"fees"`
+	Processor string `json:"processor"`
+	PublicKey string `json:"public_key"`
 }
 
-// hostedFields reads the core's Hosted Fields configuration. The core serves it
-// to a signed-in viewer only; a module service call (the public flow) is refused.
+// Hosted configuration chooses the processor only. Fees come from consult-fees.
 func (s *Server) hostedFields(ctx context.Context, tok string) (hostedConfig, error) {
 	var cfg hostedConfig
-	if tok == "" {
-		return cfg, errors.New("intake: hosted fields need a viewer")
-	}
-	err := s.call(withoutPublicStep(ctx), http.MethodGet, "/api/v1/payments/hosted-fields", tok, nil, &cfg)
+	err := s.call(ctx, http.MethodGet, "/api/v1/payments/hosted-fields", tok, nil, &cfg)
 	return cfg, err
 }
 
-// cardProcessor picks how a card is charged. Built-in LawPay is used when the
-// core selects it and it has keys; otherwise an admin-linked processor module.
 func (s *Server) cardProcessor(ctx context.Context, tok string) (string, bool) {
-	if tok != "" {
-		if cfg, err := s.hostedFields(ctx, tok); err == nil && cfg.Processor == coreLawPay && cfg.PublicKey != "" {
-			return coreLawPay, true
-		}
+	if cfg, err := s.hostedFields(ctx, tok); err == nil && cfg.Processor == coreLawPay && cfg.PublicKey != "" {
+		return coreLawPay, true
 	}
 	return s.processorLinked(ctx)
 }
@@ -55,22 +45,6 @@ func lawPayFeeType(emergency bool) string {
 		return feeEmergency
 	}
 	return feeStandard
-}
-
-// lawPayFee is the core's server-authoritative fee for the consult type.
-func (s *Server) lawPayFee(ctx context.Context, tok, feeType string) (int, error) {
-	cfg, err := s.hostedFields(ctx, tok)
-	if err != nil {
-		return zero, err
-	}
-	if cfg.Processor != coreLawPay || cfg.PublicKey == "" {
-		return zero, unprocessable("Choose check, cash, waived or pro bono, or ask an admin to connect a payment processor.", nil)
-	}
-	fee := cfg.Fees[feeType]
-	if fee <= zero {
-		return zero, unprocessable("Set the consultation fee in Admin > Payments.", nil)
-	}
-	return fee, nil
 }
 
 // lawPayCharge sends one operating fee charge for this intent through the core.
@@ -96,9 +70,9 @@ func (s *Server) lawPayCharge(ctx context.Context, tok, key, intent, token strin
 		Status        string `json:"status"`
 		Processor     string `json:"processor"`
 	}
-	err := s.callHdr(withoutPublicStep(ctx), http.MethodPost, "/api/v1/operating/pay", tok, map[string]string{"Idempotency-Key": "intake-lawpay:" + intent}, body, &out)
+	err := s.callHdr(ctx, http.MethodPost, "/api/v1/operating/pay", tok, map[string]string{"Idempotency-Key": "intake-lawpay:" + intent}, body, &out)
 	var refusal *coreError
-	if errors.As(err, &refusal) && refusal.Status == http.StatusUnprocessableEntity && refusal.Code != "validation_failed" {
+	if errors.As(err, &refusal) && refusal.Status == http.StatusUnprocessableEntity && refusal.Code != "validation_failed" && refusal.Code != "consult_fee_off" && refusal.Code != "consult_fee_unset" {
 		// The gateway answered and refused the card. Nothing was charged.
 		result.Status, result.DeclineCode = "declined", refusal.Code
 		return result, nil
@@ -147,9 +121,9 @@ func lawPayRefusal(refusal *coreError) bool {
 	return false
 }
 
-// recordLawPayCard confirms the core's operating receipt for an approved
-// built-in LawPay charge. The core records it; intake only checks it.
-func (s *Server) recordLawPayCard(ctx context.Context, tok, key string, amount int) (string, error) {
+// recordLawPayCard attaches the approved operating receipt after the matter and
+// client party exist. Core preserves its id and records it once on the matter.
+func (s *Server) recordLawPayCard(ctx context.Context, tok, key, contactID, matterID string, amount int) (string, error) {
 	var recording, stored string
 	if err := s.c.DB.QueryRowContext(ctx, `SELECT recording_json,result_json FROM card_intents WHERE workflow_key=$1`, key).Scan(&recording, &stored); err != nil {
 		return "", err
@@ -168,16 +142,13 @@ func (s *Server) recordLawPayCard(ctx context.Context, tok, key string, amount i
 		return "", err
 	}
 	var row struct {
-		PaymentID     string `json:"payment_id"`
-		TransactionID string `json:"lawpay_transaction_id"`
-		AmountCents   int    `json:"amount_cents"`
-		Status        string `json:"status"`
-		Destination   string `json:"destination"`
+		PaymentID   string `json:"payment_id"`
+		AmountCents int    `json:"amount_cents"`
 	}
-	if err := s.call(withoutPublicStep(ctx), http.MethodGet, "/api/v1/operating/payments/"+rec.PaymentID, tok, nil, &row); err != nil {
+	if err := s.callIdem(ctx, http.MethodPost, "/api/v1/operating/payments/"+rec.PaymentID+"/attach", tok, key+":attach", map[string]string{"matter_id": matterID, "contact_id": contactID}, &row); err != nil {
 		return "", err
 	}
-	if row.PaymentID != rec.PaymentID || row.TransactionID != receipt.ReferenceNumber || row.AmountCents != amount || row.Status != "completed" || row.Destination != "operating" {
+	if row.PaymentID != rec.PaymentID || row.AmountCents != amount {
 		return "", conflictErr("payment_recording_pending", "The card was approved but its payment record needs review. Retry with the same key; do not pay again.", nil)
 	}
 	return rec.PaymentID, nil

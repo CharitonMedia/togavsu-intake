@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
-<link rel="stylesheet" href="{{prefix}}/static/style.css">
-<script src="{{prefix}}/static/app.js" defer></script>
+<link rel="stylesheet" href="{{if .Public}}/p/intake{{else}}{{prefix}}{{end}}/static/style.css">
+<script src="{{if .Public}}/p/intake{{else}}{{prefix}}{{end}}/static/app.js" defer></script>
 </head>
 <body>
 <main>
@@ -24,7 +24,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Intake</title>
-<link rel="stylesheet" href="{{prefix}}/static/style.css">
+<link rel="stylesheet" href="{{if .Public}}/p/intake{{else}}{{prefix}}{{end}}/static/style.css">
 </head>
 <body>
 <main>
@@ -35,47 +35,78 @@
 </html>
 {{end}}
 
+{{define "public_fields"}}
+<input type="hidden" name="step_token" value="{{.Token}}"><input type="hidden" name="csrf" value="{{.CoreCSRF}}"><input type="hidden" name="module_csrf" value="{{.CSRF}}"><input type="hidden" name="lead_id" value="{{.Lead}}"><input type="hidden" name="_return" value="/start">
+{{end}}
+
 {{define "public_start"}}{{template "head" .}}
-<p>Tell us a little about what you need. We will confirm the consult fee on our side.</p>
-<form method="get" action="{{prefix}}/triage">
-<input type="hidden" name="step_token" value="{{.Token}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<p>Tell us a little about what you need.</p>
+<form method="get" action="/p/intake/triage">
+<input type="hidden" name="step_token" value="{{.Token}}"><input type="hidden" name="module_csrf" value="{{.CSRF}}">
 <button type="submit">Continue</button>
 </form>
 {{template "foot" .}}{{end}}
 
 {{define "public_triage"}}{{template "head" .}}
-<form method="get" action="{{prefix}}/booking">
-<input type="hidden" name="step_token" value="{{.Token}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<label><input type="radio" name="track" value="a_dispute"> A dispute</label>
+<form method="post" action="/p/intake/api/public/lead">
+{{template "public_fields" .}}
+<label>First name <input name="first_name" autocomplete="given-name" required></label>
+<label>Last name <input name="last_name" autocomplete="family-name" required></label>
+<label>Email <input name="email" type="email" autocomplete="email" required></label>
+<label>Phone <input name="phone" type="tel" autocomplete="tel" required></label>
+<fieldset><legend>What brings you here?</legend>
+<label><input type="radio" name="track" value="a_dispute" required> A dispute</label>
 <label><input type="radio" name="track" value="a_deadline"> A deadline</label>
 <label><input type="radio" name="track" value="something_else"> Something else</label>
-<button type="submit">Continue</button>
+</fieldset>
+<label>What kind of help do you need? <select name="practice_area_id" required><option value="">Choose an area</option>{{range .Areas}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
+<label>Tell us what happened <textarea name="situation" maxlength="{{.Limit}}" required></textarea></label>
+<label>Other people involved <input name="others"></label>
+<label><input type="checkbox" name="emergency" value="true"> Emergency</label>
+<label><input type="checkbox" name="consent" value="true" required> I agree you may use these details to see whether you can help me.</label>
+<button type="submit">Choose an appointment</button>
 </form>
 {{template "foot" .}}{{end}}
 
 {{define "public_booking"}}{{template "head" .}}
-<form method="get" action="{{prefix}}/payment">
-<input type="hidden" name="step_token" value="{{.Token}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<p>Choose a time the calendar still has open.</p>
+<form method="get" action="/p/intake/booking">
+<input type="hidden" name="step_token" value="{{.Token}}"><input type="hidden" name="lead" value="{{.Lead}}">
+<label>Format <select name="format"><option value="in_person" {{if eq .Format "in_person"}}selected{{end}}>In person</option><option value="telephone" {{if eq .Format "telephone"}}selected{{end}}>Telephone</option><option value="video" {{if eq .Format "video"}}selected{{end}}>Video</option></select></label><button type="submit">Show times</button>
+</form>
+<form method="post" action="/p/intake/api/public/book">
+{{template "public_fields" .}}
+<input type="hidden" name="format" value="{{.Format}}"><input type="hidden" name="emergency" value="{{.Emergency}}">
+<label>Appointment <select name="starts_at" required>{{range .Slots}}<option value="{{.Start}}">{{.Date}} at {{.Time}}</option>{{else}}<option value="">No times available. Choose another format.</option>{{end}}</select></label>
 <button type="submit">Continue</button>
 </form>
 {{template "foot" .}}{{end}}
 
 {{define "public_payment"}}{{template "head" .}}
-<p>{{.Note}}</p>
-<form method="get" action="{{prefix}}/questionnaire">
-<input type="hidden" name="step_token" value="{{.Token}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<button type="submit">Continue</button>
-</form>
+{{if and .Enabled (not .Problem)}}<p>Consultation fee: {{money .Amount}}.</p>{{end}}
+{{if .Problem}}<p class="problem">{{.Problem}}</p>{{else}}
+<script src="/p/intake/static/module-card.js" defer></script><script src="/p/intake/static/public.js" defer></script>
+<form method="post" action="/p/intake/api/public/pay" id="public-payment" data-processor="{{.Processor}}" data-step="{{.PublicStep}}" data-purpose="{{if .Emergency}}emergency_consultation{{else}}standard_consultation{{end}}">
+{{template "public_fields" .}}
+{{if and .Enabled .Card}}<input type="hidden" name="method" value="card"><input type="hidden" name="payment_token" value="">
+{{if eq .Processor "lawpay"}}<p>A secure card window opens when you pay.</p>{{else}}<label>Secure payment token <input name="processor_token" autocomplete="off" required></label>{{end}}
+<button type="submit">Pay {{money .Amount}} and confirm appointment</button>
+{{else}}<button type="submit">Confirm appointment</button>{{end}}
+<p id="payment-problem" class="problem" role="alert"></p>
+</form>{{end}}
 {{template "foot" .}}{{end}}
 
 {{define "public_questionnaire"}}{{template "head" .}}
-<form>
-<input type="hidden" name="step_token" value="{{.Token}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<p>The questionnaire is the same general intake the firm uses.</p>
+<p>Your appointment is confirmed. Please complete the questionnaire.</p>
+<form method="post" action="/p/intake/api/public/questionnaire">
+{{template "public_fields" .}}
+{{.Questions}}
+<button type="submit">Submit questionnaire</button>
 </form>
 {{template "foot" .}}{{end}}
 
-{{define "public_off"}}{{template "head" .}}
-<p>{{.Message}}</p>
+{{define "public_submitted"}}{{template "head" .}}
+<p>Thank you. Your answers have been submitted.</p>
+<p><a href="/p/intake/questionnaire?lead={{.Lead}}&amp;step_token={{.Token}}">Review your answers</a></p>
 {{template "foot" .}}{{end}}
+
+{{define "public_off"}}{{template "head" .}}{{template "foot" .}}{{end}}

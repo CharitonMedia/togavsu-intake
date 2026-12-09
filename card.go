@@ -40,7 +40,7 @@ type chargeTerms struct {
 
 func (s *Server) authorizeCard(ctx context.Context, tok, key, provider, digest, token string, amount int, terms chargeTerms, legacyDigests ...string) (result modulekit.ProcessorPaymentResult, resultErr error) {
 	if amount <= zero {
-		return result, unprocessable("Set the consultation fee for this practice area in Intake settings.", nil)
+		return result, unprocessable("Set the consultation fee in Admin > Payments.", nil)
 	}
 	fingerprint := ""
 	if token != "" {
@@ -116,7 +116,9 @@ func (s *Server) authorizeCard(ctx context.Context, tok, key, provider, digest, 
 			}
 		}
 	}()
-	ctx = withoutPublicStep(ctx)
+	if provider != coreLawPay {
+		ctx = withoutPublicStep(ctx)
+	}
 	path := "/api/v1/modules/contracts/" + modulekit.ProcessorPaymentContract + "/"
 	hdr := map[string]string{"X-Togavsu-Contract-Provider": provider}
 	authorize := fresh != int64(zero)
@@ -229,6 +231,9 @@ func (s *Server) authorizeCard(ctx context.Context, tok, key, provider, digest, 
 			result, err = s.lawPayCharge(ctx, tok, key, intent, token, amount)
 		} else {
 			err = s.callHdr(ctx, http.MethodPost, path+"authorize", tok, hdr, modulekit.ProcessorPaymentWrite{IntentID: intent, AmountCents: modulekit.Cents(amount), Destination: "operating", PaymentToken: token}, &result)
+		}
+		if isCode(err, "consult_fee_off") || isCode(err, "consult_fee_unset") {
+			return result, err
 		}
 		var refusal *coreError
 		if errors.As(err, &refusal) && (terminalCardRefusal(refusal) || provider == coreLawPay && lawPayRefusal(refusal)) {

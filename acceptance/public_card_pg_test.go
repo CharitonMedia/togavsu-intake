@@ -86,7 +86,7 @@ func TestReviewPublicCardRecording(t *testing.T) {
 				}
 				k.Admin.Must(http.StatusOK, "POST", "/api/v1/modules/intake/disable", nil)
 				k.Admin.Must(http.StatusOK, "POST", "/api/v1/modules/intake/enable", nil)
-				k.setSetting("consult_fees_json", `{"`+k.PracticeArea+`":25000}`)
+				k.setCoreFee(25000)
 				delete(body, "payment_token")
 				res = p.do("POST", "/p/intake/api/public/pay", body)
 			}

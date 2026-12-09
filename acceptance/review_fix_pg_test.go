@@ -123,7 +123,7 @@ func TestReviewFixApprovedRebooking(t *testing.T) {
 			if k.moduleCount(`SELECT count(*) FROM bookings WHERE lead_id=$1`, lead) != 0 || k.payments() != beforeP {
 				t.Fatal("taken-slot retry recorded a payment or booking")
 			}
-			k.setSetting("consult_fees_json", `{"`+k.PracticeArea+`":25000}`)
+			k.setCoreFee(25000)
 			replacement := k.publicBook(p, lead)
 			if replacement == start {
 				t.Fatal("selected occupied slot")
@@ -151,7 +151,7 @@ func TestReviewFixDeclineThenNewToken(t *testing.T) {
 	declined := fakeCardToken(t)
 	k.want(p.do("POST", "/p/intake/api/public/pay", reviewFixPay(p, lead, declined)), http.StatusPaymentRequired)
 	original := k.moduleString(`SELECT intent_id FROM card_intents WHERE workflow_key=$1`, "public:"+lead)
-	k.setSetting("consult_fees_json", `{"`+k.PracticeArea+`":25000}`)
+	k.setCoreFee(25000)
 	// A declined authorization can also change its slot before using a new card.
 	k.publicBook(p, lead)
 	paid := k.want(p.do("POST", "/p/intake/api/public/pay", reviewFixPay(p, lead, fakeCardToken(t))), http.StatusCreated)

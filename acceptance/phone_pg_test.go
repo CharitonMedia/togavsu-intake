@@ -388,7 +388,7 @@ func TestReviewCardApprovalRecovery(t *testing.T) {
 	k.Admin.Must(http.StatusOK, "POST", "/api/v1/modules/intake/disable", nil)
 	k.Admin.Must(http.StatusOK, "POST", "/api/v1/modules/intake/enable", nil)
 	// Recovery keeps the original server price, even after the firm changes fees.
-	k.setSetting("consult_fees_json", `{"`+k.PracticeArea+`":16000}`)
+	k.setCoreFee(16000)
 	in.token = ""
 	resumed := k.want(k.postPhoneDuring(coretest.Staff, in), http.StatusCreated)
 	calls := ctl.processor.Calls()

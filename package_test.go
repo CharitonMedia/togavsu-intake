@@ -52,7 +52,7 @@ func TestManifestShape(t *testing.T) {
 	if n := strings.Count(m, "required: false"); n != 8 {
 		t.Errorf("%d optional scopes, want 8", n)
 	}
-	for _, k := range []string{"situation_length", "consult_fees_json", "public_rate_per_minute", "terms_version", "video_day_title"} {
+	for _, k := range []string{"situation_length", "public_rate_per_minute", "terms_version", "video_day_title"} {
 		if !strings.Contains(m, "key: "+k) {
 			t.Errorf("setting %s missing", k)
 		}

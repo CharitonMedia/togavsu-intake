@@ -10,6 +10,7 @@
 {{template "foot" .}}{{end}}
 
 {{define "phone"}}{{template "head" .}}
+<script src="{{prefix}}/static/module-card.js" defer></script>
 <script src="{{prefix}}/static/staff.js" defer></script>
 {{if .Problem}}<p class="problem" role="alert">{{.Problem}}</p>{{end}}
 <form method="post" action="{{prefix}}/api/phone-intake" id="phone-intake" data-prefix="{{prefix}}" data-processor="{{.Processor}}" data-default-attorney="{{.DefaultAttorney}}">
@@ -56,18 +57,14 @@
 <noscript><p>Enable JavaScript to choose an appointment. You can save the call with no appointment yet.</p></noscript>
 </fieldset>
 <fieldset><legend>Payment</legend>
-<p id="consult-fee">Choose a practice area to see the consultation fee.</p>
+<p id="consult-fee">{{.FeeText}}</p>
 {{if .Note}}<p>{{.Note}}</p>{{end}}
 {{range .Methods}}<label><input type="radio" name="method" value="{{.}}" {{if eq . $.Input.Method}}checked{{end}}> {{paymentLabel .}}</label>{{end}}
 {{if .Card}}<div id="card-fields" hidden>
 <input type="hidden" name="payment_token" value="">
 {{if eq .Processor "lawpay"}}
-<div id="hosted-config" data-url="{{.Hosted.HostedFieldsURL}}" data-key="{{.Hosted.PublicKey}}" data-standard="{{index .CardFees "standard"}}" data-emergency="{{index .CardFees "emergency"}}"></div>
-<label>Card number <span id="card-number" class="hosted-field"></span></label>
-<label>CVV <span id="card-cvv" class="hosted-field"></span></label>
-<div class="fields"><label>Expiration month <input id="exp-month" name="exp_month" value="{{.ExpMonth}}" inputmode="numeric" placeholder="MM"></label><label>Expiration year <input id="exp-year" name="exp_year" value="{{.ExpYear}}" inputmode="numeric" placeholder="YYYY"></label></div>
-<label>Billing address <input id="billing-address" name="billing_address" value="{{.BillingAddress}}"></label><label>Billing ZIP <input id="billing-zip" name="billing_zip" value="{{.BillingZIP}}" autocomplete="postal-code"></label>
-<p id="card-message" role="status">Choose card to load secure card fields.</p>
+<div id="hosted-config"></div>
+<p id="card-message" role="status">A secure card window opens when you save the call.</p>
 {{else}}<label>Secure payment token <input name="processor_token" autocomplete="off"></label><p>Use the token from the linked payment processor's secure card entry.</p>{{end}}
 </div>{{end}}
 </fieldset>
