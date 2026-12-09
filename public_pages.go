@@ -2,6 +2,7 @@ package intake
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"html/template"
 	"net/http"
@@ -16,14 +17,30 @@ func (s *Server) publicRedirect(w http.ResponseWriter, r *http.Request, page, le
 	http.Redirect(w, r, "/p/intake/"+page+"?"+q.Encode(), http.StatusSeeOther)
 }
 
+type publicFormProblem struct {
+	Status  int
+	Message string
+}
+type publicProblemKey struct{}
+type publicBrowserKey struct{}
+type publicFeeDueKey struct{}
+
+const publicFeeDueMessage = "We couldn't take payment online. The firm will contact you about the consultation fee."
+
 func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, title, step, token, csrf string) {
 	data := map[string]any{"Title": title, "Public": true, "Step": step, "Token": token, "CSRF": csrf, "CoreCSRF": r.Header.Get(modulekit.PublicCSRFPassHeader), "PublicStep": r.Header.Get(modulekit.PublicStepHeader)}
+	status := http.StatusOK
+	if problem, ok := r.Context().Value(publicProblemKey{}).(publicFormProblem); ok {
+		status = problem.Status
+		data["Problem"] = problem.Message
+		data["Values"] = r.Form
+	}
 	ctx := r.Context()
 	var lead leadRow
 	var p leadPayload
 	if step == "booking" || step == "payment" || step == "questionnaire" {
 		var err error
-		lead, err = s.leadForStep(r, r.URL.Query().Get("lead"))
+		lead, err = s.leadForStep(r, firstNonEmpty(r.URL.Query().Get("lead"), r.FormValue("lead_id")))
 		if err != nil {
 			s.fail(w, r, err)
 			return
@@ -53,7 +70,7 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		}
 		data["Limit"] = limit
 	case "booking":
-		format := firstNonEmpty(r.URL.Query().Get("format"), "in_person")
+		format := firstNonEmpty(r.FormValue("format"), r.URL.Query().Get("format"), "in_person")
 		slots, err := s.offerSlots(ctx, "", p.Emergency, "", format)
 		if err != nil {
 			s.fail(w, r, err)
@@ -74,14 +91,18 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		if fees.Enabled {
 			amount, err := fees.amount(p.Emergency)
 			if err != nil {
-				data["Problem"] = err.Error()
+				data["Message"], data["FeeDue"] = publicFeeDueMessage, true
 			} else {
 				data["Amount"] = amount
 			}
 			proc, card := s.cardProcessor(ctx, "")
-			data["Processor"], data["Card"] = proc, card
+			data["Processor"], data["Card"] = proc, card && data["FeeDue"] != true
 		}
 	case "questionnaire":
+		var feeStatus string
+		if err := s.c.DB.QueryRowContext(ctx, `SELECT fee_status FROM leads WHERE id=$1`, lead.ID).Scan(&feeStatus); err == nil && feeStatus == "fee due" {
+			data["Message"] = publicFeeDueMessage
+		}
 		if err := s.matterVisible(ctx, "", p.MatterID); err != nil {
 			s.fail(w, r, err)
 			return
@@ -104,6 +125,15 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			s.fail(w, r, err)
 			return
 		}
+		var state string
+		if err := s.c.DB.QueryRowContext(ctx, `SELECT state FROM form_sends WHERE id=$1`, lead.ID).Scan(&state); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		data["Submitted"] = state == "submitted"
+		if status != http.StatusOK && state != "submitted" {
+			answers = forms.MergeFormSubmit(answers, forms.ParseFormAnswers(def, r.Form), def)
+		}
 		var b bytes.Buffer
 		for _, track := range def.Tracks {
 			for _, screen := range track.Screens {
@@ -117,7 +147,7 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		}
 		data["Questions"] = template.HTML(b.String())
 	}
-	s.render(w, http.StatusOK, tmpl, data)
+	s.render(w, status, tmpl, data)
 }
 
 // The lead's random id is also its send id. Concurrent page loads reuse one send.
@@ -167,9 +197,19 @@ func (s *Server) publicQuestionnaireSubmit(w http.ResponseWriter, r *http.Reques
 		s.fail(w, r, err)
 		return
 	}
+	key := "questionnaire:" + lead.ID
+	if err := s.claimCall(r.Context(), key); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	defer s.releaseCall(context.WithoutCancel(r.Context()), key)
 	var state string
 	if err := s.c.DB.QueryRowContext(r.Context(), `SELECT state FROM form_sends WHERE id=$1`, lead.ID).Scan(&state); err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	if state == "submitted" {
+		s.fail(w, r, conflictErr("already_submitted", "These answers are already submitted. Call the firm to change them.", nil))
 		return
 	}
 	if state == "closed" {
@@ -179,7 +219,6 @@ func (s *Server) publicQuestionnaireSubmit(w http.ResponseWriter, r *http.Reques
 	r.SetPathValue("id", lead.ID)
 	// Lead binding is the public authorization boundary. Module-owned secrets stay
 	// server-side when the regular questionnaire parser seals masked answers.
-	r = r.WithContext(withoutPublicStep(r.Context()))
 	if err := s.applyAnswers(r, viewer{UserID: "public:" + lead.ID, Roles: []string{"client"}}, true); err != nil {
 		s.fail(w, r, err)
 		return

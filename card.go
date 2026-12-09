@@ -61,6 +61,41 @@ func (s *Server) authorizeCard(ctx context.Context, tok, key, provider, digest, 
 	if err := s.c.DB.QueryRowContext(ctx, `SELECT i.intent_id,i.provider_module_id,i.request_sha256,i.amount_cents,COALESCE(t.token_sha256,''),i.result_json FROM card_intents i LEFT JOIN card_tokens t USING (workflow_key) WHERE i.workflow_key=$1`, key).Scan(&intent, &originalProvider, &originalDigest, &originalAmount, &originalFingerprint, &stored); err != nil {
 		return result, err
 	}
+	// These refusals happen before the processor. No financial outcome needs
+	// recovery, so a new attempt may use the current fee and a fresh core key.
+	var feeRefused bool
+	if err := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM card_rejections WHERE intent_id=$1 AND code IN ('consult_fee_off','consult_fee_unset'))`, intent).Scan(&feeRefused); err != nil {
+		return result, err
+	}
+	if feeRefused {
+		// An unsent token can be retried, but older processor-used tokens
+		// remain unusable after this price reset.
+		var used bool
+		if fingerprint != "" {
+			if err := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM card_declines WHERE workflow_key=$1 AND token_sha256=$2 UNION ALL SELECT 1 FROM card_rejections WHERE workflow_key=$1 AND token_sha256=$2 AND code NOT IN ('consult_fee_off','consult_fee_unset'))`, key, fingerprint).Scan(&used); err != nil {
+				return result, err
+			}
+		}
+		if used {
+			// This attempt sent nothing either. Do not let its newly read
+			// price become a recovery price for the next valid card.
+			if _, err := s.c.DB.ExecContext(ctx, `WITH old_terms AS (DELETE FROM continuation_terms WHERE workflow_key=$1) DELETE FROM continuation_decisions WHERE workflow_key=$1`, key); err != nil {
+				return result, err
+			}
+			return result, cardRejected()
+		}
+		if strings.HasPrefix(key, "public:") {
+			if _, err := s.c.DB.ExecContext(ctx, `DELETE FROM approval_resolutions WHERE lead_id=$1`, strings.TrimPrefix(key, "public:")); err != nil {
+				return result, err
+			}
+		}
+		intent = newID()
+		if _, err := s.c.DB.ExecContext(ctx, `UPDATE card_intents SET intent_id=$2,provider_module_id=$3,request_sha256=$4,amount_cents=$5,result_json='',recording_json='',updated_at=$6 WHERE workflow_key=$1`, key, intent, provider, digest, amount, s.now()); err != nil {
+			return result, err
+		}
+		originalProvider, originalDigest, originalAmount = provider, digest, amount
+		originalFingerprint, stored, fresh = "", "", int64(one)
+	}
 	digestMatches := originalDigest == digest
 	// Historical card identities may include booking fields.
 	// Upgrade a matching legacy identity once, so later rebooking can change slots.
@@ -144,6 +179,10 @@ func (s *Server) authorizeCard(ctx context.Context, tok, key, provider, digest, 
 				result, err = prior, nil
 			case token != "" && fingerprint == originalFingerprint:
 				result, err = s.lawPayCharge(ctx, tok, key, intent, token, amount)
+				if isCode(err, "consult_fee_off") || isCode(err, "consult_fee_unset") {
+					rejected = true
+					return result, err
+				}
 				var refusal *coreError
 				if errors.As(err, &refusal) && lawPayRefusal(refusal) {
 					err = &coreError{Status: http.StatusNotFound, Code: "not_found", Path: "lawpay"}
@@ -233,7 +272,11 @@ func (s *Server) authorizeCard(ctx context.Context, tok, key, provider, digest, 
 			err = s.callHdr(ctx, http.MethodPost, path+"authorize", tok, hdr, modulekit.ProcessorPaymentWrite{IntentID: intent, AmountCents: modulekit.Cents(amount), Destination: "operating", PaymentToken: token}, &result)
 		}
 		if isCode(err, "consult_fee_off") || isCode(err, "consult_fee_unset") {
-			return result, err
+			rejected = true
+			if provider == coreLawPay {
+				return result, err
+			}
+			return result, s.rejectFeeIntent(ctx, key, intent, fingerprint, err)
 		}
 		var refusal *coreError
 		if errors.As(err, &refusal) && (terminalCardRefusal(refusal) || provider == coreLawPay && lawPayRefusal(refusal)) {
@@ -423,4 +466,31 @@ func (s *Server) sameTerminalCard(ctx context.Context, key, token string) (bool,
  ((NULLIF(i.result_json,'')::jsonb->>'status'='declined' AND NULLIF(i.result_json,'')::jsonb->>'intent_id'=i.intent_id)
  OR EXISTS(SELECT 1 FROM card_rejections r WHERE r.intent_id=i.intent_id)))`, key, token == "", fingerprint).Scan(&terminal)
 	return terminal, err
+}
+
+// Forget only the unsent price decision, preserving the rejected intent as
+// evidence. Callers hold the workflow claim across authorization and recovery.
+func (s *Server) rejectFeeIntent(ctx context.Context, key, intent, fingerprint string, refusalErr error) error {
+	var refusal *coreError
+	if !errors.As(refusalErr, &refusal) {
+		return refusalErr
+	}
+	ctx = context.WithoutCancel(ctx)
+	tx, err := s.c.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO card_rejections(intent_id,workflow_key,token_sha256,http_status,code,attempted_at) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (intent_id) DO NOTHING`, intent, key, fingerprint, refusal.Status, refusal.Code, s.now()); err != nil {
+		return err
+	}
+	for _, table := range []string{"continuation_decisions", "continuation_terms"} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE workflow_key=$1`, key); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return refusalErr
 }

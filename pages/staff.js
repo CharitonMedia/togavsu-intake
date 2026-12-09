@@ -95,6 +95,7 @@
     document.getElementById('other-people').insertBefore(label,document.getElementById('add-person'));input.focus();
   };
   form.addEventListener('change',event=>{
+    if (event.target.name==='emergency'||event.target.name==='method') {field('payment_token').value='';if(field('processor_token'))field('processor_token').value='';}
     if (event.target.name==='format'||event.target.name==='emergency') loadSlots(true);
     if (event.target.name==='appointment_choice' && event.target.value==='none') {clearSlot();times.replaceChildren();}
     payment();

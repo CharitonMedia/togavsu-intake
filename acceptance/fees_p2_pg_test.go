@@ -424,7 +424,13 @@ func TestPass2PublicUnsetFee(t *testing.T) {
 			booked := k.want(p.do("POST", "/p/intake/api/public/book", map[string]any{"step_token": p.tok, "lead_id": lead, "date": date, "time": clock, "format": "in_person", "emergency": urgent}), 200)
 			p.tok = k.str(booked, "step_token")
 			page := k.want(p.browser("GET", "/p/intake/payment?lead="+lead+"&step_token="+p.tok, nil), 200)
-			if !strings.Contains(page.Body, "Set the consultation fee in Admin &gt; Payments.") || strings.Contains(page.Body, "id=\"public-payment\"") || len(k.LawPay.Charges()) != 0 {
+			if !strings.Contains(page.Body, "The firm will contact you about the consultation fee.") || strings.Contains(page.Body, "Admin") || !strings.Contains(page.Body, "id=\"public-payment\"") || len(k.LawPay.Charges()) != 0 {
+				t.Fatal(page.Body)
+			}
+			beforeM := k.matters()
+			f := publicFormP2(t, page.Body, "/p/intake/api/public/pay")
+			page = k.want(p.browser("POST", "", &f), 200)
+			if !strings.Contains(page.Body, "Your appointment is confirmed.") || k.moduleString(`SELECT fee_status FROM leads WHERE id=$1`, lead) != "fee due" || k.matters() != beforeM+1 || len(k.LawPay.Charges()) != 0 || k.Count(`SELECT count(*) FROM core.notifications WHERE title='Public intake booked; contact the client about the consultation fee'`) == 0 {
 				t.Fatal(page.Body)
 			}
 		})

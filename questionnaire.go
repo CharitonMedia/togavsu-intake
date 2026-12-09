@@ -405,7 +405,7 @@ func (s *Server) applyAnswers(r *http.Request, v viewer, submit bool) error {
 		}
 		if issues := forms.Validate(def, merged, aud); len(issues) > zero {
 			extra := map[string]any{"issues": issues}
-			return unprocessable("the questionnaire still needs a few answers", extra)
+			return unprocessable("Please answer the required questions, then submit again.", extra)
 		}
 	}
 	for id, ans := range merged {
@@ -444,12 +444,12 @@ func (s *Server) postedAnswers(r *http.Request, def forms.Form) (forms.Answers, 
 		dec := json.NewDecoder(r.Body)
 		dec.UseNumber()
 		if err := dec.Decode(&body); err != nil {
-			return nil, unprocessable("the answers could not be read", nil)
+			return nil, unprocessable("Your answers could not be read. Check the form and submit again.", nil)
 		}
 		return body.Answers, nil
 	}
 	if err := r.ParseForm(); err != nil {
-		return nil, unprocessable("the form could not be read", nil)
+		return nil, unprocessable("The form could not be read. Reload the page and try again.", nil)
 	}
 	return forms.ParseFormAnswers(def, r.Form), nil
 }

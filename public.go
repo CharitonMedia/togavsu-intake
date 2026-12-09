@@ -81,12 +81,12 @@ func (s *Server) publicQuestionnaire(w http.ResponseWriter, r *http.Request) {
 func (s *Server) publicPage(w http.ResponseWriter, r *http.Request, tmpl, title, step string) {
 	r = r.WithContext(withPublicStep(r.Context(), r.Header.Get(modulekit.PublicStepHeader)))
 	if s.c.DB == nil {
-		s.render(w, http.StatusOK, "public_off", map[string]any{"Title": title, "Message": "Public intake is not available right now."})
+		s.render(w, http.StatusOK, "public_off", map[string]any{"Title": title, "Public": true, "Message": "Public intake is not available right now."})
 		return
 	}
 	on, err := s.publicOn(r.Context())
 	if err != nil || !on {
-		s.render(w, http.StatusOK, "public_off", map[string]any{"Title": title, "Message": "The public intake flow is off."})
+		s.render(w, http.StatusOK, "public_off", map[string]any{"Title": title, "Public": true, "Message": "The public intake flow is off."})
 		return
 	}
 	if s.limited(w, r) {
@@ -99,7 +99,7 @@ func (s *Server) publicPage(w http.ResponseWriter, r *http.Request, tmpl, title,
 		_, err = s.readStep(r)
 	}
 	if err != nil {
-		s.fail(w, r, err)
+		s.fail(w, r, &inputError{Status: http.StatusUnauthorized, Code: "unauthenticated", Msg: "This page expired. Go back to the start and try again."})
 		return
 	}
 	csrf, err := s.csrfFor(r.Context(), tok)
@@ -139,7 +139,7 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !truth(m, "consent") {
-		s.fail(w, r, unprocessable("consent is required", nil))
+		s.fail(w, r, unprocessable("Check the consent box to continue.", nil))
 		return
 	}
 	stg, err := s.settings(r.Context())
@@ -158,7 +158,7 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len([]rune(str(m, "situation"))) > limit {
-		s.fail(w, r, unprocessable("the situation is longer than the firm limit", nil))
+		s.fail(w, r, unprocessable("Your description is too long. Shorten it and try again.", nil))
 		return
 	}
 	id := newID()
@@ -396,7 +396,7 @@ func (s *Server) publicPay(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if lead.ConsentV == "" {
-		s.fail(w, r, unprocessable("consent is required", nil))
+		s.fail(w, r, unprocessable("Check the consent box to continue.", nil))
 		return
 	}
 	var p leadPayload
@@ -412,7 +412,14 @@ func (s *Server) publicPay(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"lead_id": lead.ID, "matter_id": p.MatterID, "paid": p.Paid, "replayed": true})
 		return
 	}
-	out, err := s.payPublic(r.Context(), lead, p, m)
+	ctx := r.Context()
+	if wantsPage(r) != "" {
+		ctx = context.WithValue(ctx, publicBrowserKey{}, true)
+	}
+	out, err := s.payPublic(ctx, lead, p, m)
+	if wantsPage(r) != "" && isCode(err, "consult_fee_unset") {
+		out, err = s.payPublic(context.WithValue(ctx, publicFeeDueKey{}, true), lead, p, map[string]any{})
+	}
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -472,12 +479,13 @@ func (s *Server) payPublic(ctx context.Context, lead leadRow, p leadPayload, m m
 	}
 	var fee int
 	var provider, storedReceipt string
-	err = s.c.DB.QueryRowContext(ctx, `SELECT amount_cents,provider_module_id,result_json FROM card_intents WHERE workflow_key=$1`, key).Scan(&fee, &provider, &storedReceipt)
+	err = s.c.DB.QueryRowContext(ctx, `SELECT amount_cents,provider_module_id,result_json FROM card_intents WHERE workflow_key=$1 AND NOT EXISTS(SELECT 1 FROM card_rejections r WHERE r.intent_id=card_intents.intent_id AND r.code IN ('consult_fee_off','consult_fee_unset'))`, key).Scan(&fee, &provider, &storedReceipt)
 	hadCard := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	feesEnabled := true
+	feeDue, _ := ctx.Value(publicFeeDueKey{}).(bool)
 	if hadTerms {
 		fee = terms.Fee
 		feesEnabled = terms.Method != "none"
@@ -492,11 +500,19 @@ func (s *Server) payPublic(ctx context.Context, lead leadRow, p leadPayload, m m
 			fee, err = fees.amount(p.Emergency)
 		}
 		if err != nil {
-			return nil, err
+			browser, _ := ctx.Value(publicBrowserKey{}).(bool)
+			if browser && isInputCode(err, "consult_fee_unset") {
+				feeDue = true
+			} else {
+				return nil, err
+			}
 		}
 	}
+	if feeDue {
+		fee, provider = zero, ""
+	}
 	if sent, ok := num(m, "amount_cents"); ok && sent != fee {
-		return nil, unprocessable("the amount does not match the firm's consult fee", nil)
+		return nil, unprocessable("The consultation fee has changed. Reload this page to see the current fee, then try again.", nil)
 	}
 	if a := str(m, "practice_area_id"); a != "" && a != areaOf(lead) {
 		return nil, unprocessable("The practice area is fixed on the lead.", nil)
@@ -508,11 +524,11 @@ func (s *Server) payPublic(ctx context.Context, lead leadRow, p leadPayload, m m
 	if hadTerms {
 		provider = terms.Provider
 	} else if !hadCard {
-		if feesEnabled {
+		if feesEnabled && !feeDue {
 			provider, _ = s.cardProcessor(ctx, "")
 		}
 	}
-	if feesEnabled && provider == "" && method == "card" {
+	if feesEnabled && !feeDue && provider == "" && method == "card" {
 		return nil, unprocessable("Card payments need a payment processor. Please contact the firm.", nil)
 	}
 	if storedReceipt != "" {
@@ -714,6 +730,11 @@ func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, 
 	if p.Paid {
 		step, feeStatus = "paid", "paid"
 	}
+	if method == "unpaid" {
+		if err := s.alertPublicFeeDue(ctx, lead.ID); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := s.c.DB.ExecContext(ctx, `UPDATE leads SET contact_id=$2,matter_id=$3,step_reached=$7,payload_json=$4,conflict_hits_json=$5,fee_status=$8,paid=$9,updated_at=$6 WHERE id=$1`, lead.ID, contact.ID, matter.ID, string(raw), string(hitsRaw), s.now(), step, feeStatus, p.Paid); err != nil {
 		return nil, err
 	}
@@ -737,7 +758,7 @@ func (s *Server) publicSlots(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.tokenOK(r) {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"code": "unauthenticated", "message": "the step token is not valid"})
+		s.fail(w, r, &inputError{Status: http.StatusUnauthorized, Code: "unauthenticated", Msg: "This page expired. Go back to the start and try again."})
 		return
 	}
 	ctx := r.Context()
@@ -764,12 +785,12 @@ func (s *Server) publicOn(ctx context.Context) (bool, error) {
 
 func (s *Server) publicPost(w http.ResponseWriter, r *http.Request) bool {
 	if s.c.DB == nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"code": "unauthenticated", "message": "the step token is not valid"})
+		s.fail(w, r, &inputError{Status: http.StatusUnauthorized, Code: "unauthenticated", Msg: "This page expired. Go back to the start and try again."})
 		return false
 	}
 	on, err := s.publicOn(r.Context())
 	if err != nil || !on {
-		writeJSON(w, http.StatusForbidden, map[string]any{"code": "public_off", "message": "The public intake flow is off."})
+		s.fail(w, r, &inputError{Status: http.StatusForbidden, Code: "public_off", Msg: "Public intake is unavailable. Call the firm to arrange a consultation."})
 		return false
 	}
 	if s.limited(w, r) {
@@ -790,7 +811,7 @@ func (s *Server) publicPostToken(w http.ResponseWriter, r *http.Request) (module
 	}
 	st, err := s.readStep(r)
 	if err != nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"code": "unauthenticated", "message": "the step token is not valid"})
+		s.fail(w, r, &inputError{Status: http.StatusUnauthorized, Code: "unauthenticated", Msg: "This page expired. Go back to the start and try again."})
 		return modulekit.StepToken{}, false
 	}
 	return st, true
@@ -884,7 +905,7 @@ func (s *Server) leadForStep(r *http.Request, id string) (leadRow, error) {
 	}
 	st, err := s.readStep(r)
 	if err != nil || st.Nonce == "" {
-		return leadRow{}, &inputError{Status: http.StatusUnauthorized, Code: "unauthenticated", Msg: "the step token is not valid"}
+		return leadRow{}, &inputError{Status: http.StatusUnauthorized, Code: "unauthenticated", Msg: "This page expired. Go back to the start and try again."}
 	}
 	return s.leadByNonce(r.Context(), st.Nonce)
 }
@@ -940,7 +961,7 @@ func (s *Server) csrfOK(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	if stepString(r) == "" || !hmac.Equal([]byte(expected), []byte(submitted)) {
-		writeJSON(w, http.StatusForbidden, map[string]any{"code": "csrf_required", "message": "csrf required"})
+		s.fail(w, r, &inputError{Status: http.StatusForbidden, Code: "csrf_required", Msg: "This page expired. Go back to the start and try again."})
 		return false
 	}
 	return true
@@ -977,7 +998,7 @@ func (s *Server) limited(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	if n >= limit {
-		writeJSON(w, http.StatusTooManyRequests, map[string]any{"code": "rate_limited", "message": "too many requests"})
+		s.fail(w, r, &inputError{Status: http.StatusTooManyRequests, Code: "rate_limited", Msg: "Too many requests were sent. Wait a minute, then try again."})
 		return true
 	}
 	if _, err := tx.ExecContext(r.Context(), `INSERT INTO public_rate_hits (id,ip,hit_at) VALUES ($1,$2,$3)`, newID(), ip, s.now()); err != nil {
@@ -993,7 +1014,7 @@ func (s *Server) limited(w http.ResponseWriter, r *http.Request) bool {
 
 func (s *Server) bindStep(st modulekit.StepToken, lead leadRow) error {
 	if !lead.Nonce.Valid || lead.Nonce.String == "" || st.Nonce != lead.Nonce.String {
-		return &inputError{Status: http.StatusUnauthorized, Code: "unauthenticated", Msg: "the step token is not valid"}
+		return &inputError{Status: http.StatusUnauthorized, Code: "unauthenticated", Msg: "This page expired. Go back to the start and try again."}
 	}
 	return nil
 }
@@ -1001,7 +1022,7 @@ func (s *Server) bindStep(st modulekit.StepToken, lead leadRow) error {
 func (s *Server) bindToken(r *http.Request, lead leadRow) error {
 	st, err := s.readStep(r)
 	if err != nil {
-		return &inputError{Status: http.StatusUnauthorized, Code: "unauthenticated", Msg: "the step token is not valid"}
+		return &inputError{Status: http.StatusUnauthorized, Code: "unauthenticated", Msg: "This page expired. Go back to the start and try again."}
 	}
 	return s.bindStep(st, lead)
 }

@@ -11,6 +11,7 @@
 <main>
 <h1>{{.Title}}</h1>
 {{if .Message}}<p class="note">{{.Message}}</p>{{end}}
+{{if and .Public .Problem}}<p class="problem" role="alert">{{.Problem}}</p><p><a href="/p/intake/start">Go back to the start</a></p>{{end}}
 {{end}}
 
 {{define "foot"}}</main>
@@ -30,6 +31,7 @@
 <main>
 {{if eq .Status 404}}<h1>Not found</h1><p>This page isn't available to you.</p>
 {{else}}<h1>That didn't work</h1><p class="problem">{{index .Body "message"}}</p>{{end}}
+{{if .Public}}<p><a href="/p/intake/start">Go back to the start</a></p>{{end}}
 </main>
 </body>
 </html>
@@ -50,20 +52,20 @@
 {{define "public_triage"}}{{template "head" .}}
 <form method="post" action="/p/intake/api/public/lead">
 {{template "public_fields" .}}
-<label>First name <input name="first_name" autocomplete="given-name" required></label>
-<label>Last name <input name="last_name" autocomplete="family-name" required></label>
-<label>Email <input name="email" type="email" autocomplete="email" required></label>
-<label>Phone <input name="phone" type="tel" autocomplete="tel" required></label>
+<label>First name <input name="first_name" value="{{if .Values}}{{.Values.Get "first_name"}}{{end}}" autocomplete="given-name" required></label>
+<label>Last name <input name="last_name" value="{{if .Values}}{{.Values.Get "last_name"}}{{end}}" autocomplete="family-name" required></label>
+<label>Email <input name="email" value="{{if .Values}}{{.Values.Get "email"}}{{end}}" type="email" autocomplete="email" required></label>
+<label>Phone <input name="phone" value="{{if .Values}}{{.Values.Get "phone"}}{{end}}" type="tel" autocomplete="tel" required></label>
 <fieldset><legend>What brings you here?</legend>
-<label><input type="radio" name="track" value="a_dispute" required> A dispute</label>
-<label><input type="radio" name="track" value="a_deadline"> A deadline</label>
-<label><input type="radio" name="track" value="something_else"> Something else</label>
+<label><input type="radio" name="track" value="a_dispute" {{if $.Values}}{{if eq ($.Values.Get "track") "a_dispute"}}checked{{end}}{{end}} required> A dispute</label>
+<label><input type="radio" name="track" value="a_deadline" {{if $.Values}}{{if eq ($.Values.Get "track") "a_deadline"}}checked{{end}}{{end}}> A deadline</label>
+<label><input type="radio" name="track" value="something_else" {{if $.Values}}{{if eq ($.Values.Get "track") "something_else"}}checked{{end}}{{end}}> Something else</label>
 </fieldset>
-<label>What kind of help do you need? <select name="practice_area_id" required><option value="">Choose an area</option>{{range .Areas}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
-<label>Tell us what happened <textarea name="situation" maxlength="{{.Limit}}" required></textarea></label>
-<label>Other people involved <input name="others"></label>
-<label><input type="checkbox" name="emergency" value="true"> Emergency</label>
-<label><input type="checkbox" name="consent" value="true" required> I agree you may use these details to see whether you can help me.</label>
+<label>What kind of help do you need? <select name="practice_area_id" required><option value="">Choose an area</option>{{range .Areas}}<option value="{{.ID}}" {{if $.Values}}{{if eq ($.Values.Get "practice_area_id") .ID}}selected{{end}}{{end}}>{{.Name}}</option>{{end}}</select></label>
+<label>Tell us what happened <textarea name="situation" maxlength="{{.Limit}}" required>{{if .Values}}{{.Values.Get "situation"}}{{end}}</textarea></label>
+<label>Other people involved <input name="others" value="{{if .Values}}{{.Values.Get "others"}}{{end}}"></label>
+<label><input type="checkbox" name="emergency" value="true" {{if $.Values}}{{if eq ($.Values.Get "emergency") "true"}}checked{{end}}{{end}}> Emergency</label>
+<label><input type="checkbox" name="consent" value="true" {{if $.Values}}{{if eq ($.Values.Get "consent") "true"}}checked{{end}}{{end}} required> I agree you may use these details to see whether you can help me.</label>
 <button type="submit">Choose an appointment</button>
 </form>
 {{template "foot" .}}{{end}}
@@ -76,14 +78,13 @@
 <form method="post" action="/p/intake/api/public/book">
 {{template "public_fields" .}}
 <input type="hidden" name="format" value="{{.Format}}"><input type="hidden" name="emergency" value="{{.Emergency}}">
-<label>Appointment <select name="starts_at" required>{{range .Slots}}<option value="{{.Start}}">{{.Date}} at {{.Time}}</option>{{else}}<option value="">No times available. Choose another format.</option>{{end}}</select></label>
+<label>Appointment <select name="starts_at" required>{{range .Slots}}<option value="{{.Start}}" {{if $.Values}}{{if eq ($.Values.Get "starts_at") .Start}}selected{{end}}{{end}}>{{.Date}} at {{.Time}}</option>{{else}}<option value="">No times available. Choose another format.</option>{{end}}</select></label>
 <button type="submit">Continue</button>
 </form>
 {{template "foot" .}}{{end}}
 
 {{define "public_payment"}}{{template "head" .}}
-{{if and .Enabled (not .Problem)}}<p>Consultation fee: {{money .Amount}}.</p>{{end}}
-{{if .Problem}}<p class="problem">{{.Problem}}</p>{{else}}
+{{if and .Enabled (not .FeeDue)}}<p>Consultation fee: {{money .Amount}}.</p>{{end}}
 <script src="/p/intake/static/module-card.js" defer></script><script src="/p/intake/static/public.js" defer></script>
 <form method="post" action="/p/intake/api/public/pay" id="public-payment" data-processor="{{.Processor}}" data-step="{{.PublicStep}}" data-purpose="{{if .Emergency}}emergency_consultation{{else}}standard_consultation{{end}}">
 {{template "public_fields" .}}
@@ -92,16 +93,17 @@
 <button type="submit">Pay {{money .Amount}} and confirm appointment</button>
 {{else}}<button type="submit">Confirm appointment</button>{{end}}
 <p id="payment-problem" class="problem" role="alert"></p>
-</form>{{end}}
+</form>
 {{template "foot" .}}{{end}}
 
 {{define "public_questionnaire"}}{{template "head" .}}
 <p>Your appointment is confirmed. Please complete the questionnaire.</p>
+{{if .Submitted}}<p>These answers are already submitted. Call the firm to change them.</p><fieldset disabled>{{.Questions}}</fieldset>{{else}}
 <form method="post" action="/p/intake/api/public/questionnaire">
 {{template "public_fields" .}}
 {{.Questions}}
 <button type="submit">Submit questionnaire</button>
-</form>
+</form>{{end}}
 {{template "foot" .}}{{end}}
 
 {{define "public_submitted"}}{{template "head" .}}

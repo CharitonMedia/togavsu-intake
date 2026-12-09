@@ -2,8 +2,10 @@ package intake
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"io"
 	"io/fs"
@@ -178,8 +180,25 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if status == http.StatusBadGateway {
 		s.c.Log.Printf("intake: %s %s: %v", r.Method, r.URL.Path, err)
 	}
-	if wantsPage(r) != "" || (r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/")) {
-		s.render(w, status, "error", map[string]any{"Status": status, "Body": body, "Context": contextToken(r)})
+	public := strings.HasPrefix(r.URL.Path, "/api/public/") || r.URL.Path == "/start" || r.URL.Path == "/triage" || r.URL.Path == "/booking" || r.URL.Path == "/payment" || r.URL.Path == "/questionnaire"
+	browserForm := strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") || strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")
+	if public && browserForm && r.Context().Value(publicProblemKey{}) == nil {
+		// Reuse the page renderer with the posted controls. The context marker
+		// prevents a failed page dependency from recursively rendering again.
+		_ = r.ParseForm()
+		pages := map[string]string{"/api/public/lead": "triage", "/api/public/book": "booking", "/api/public/pay": "payment", "/api/public/questionnaire": "questionnaire"}
+		if page := pages[r.URL.Path]; page != "" && s.tokenOK(r) {
+			ctx := context.WithValue(r.Context(), publicProblemKey{}, publicFormProblem{status, fmt.Sprint(body["message"])})
+			ctx = withPublicStep(ctx, r.Header.Get(modulekit.PublicStepHeader))
+			csrf, csrfErr := s.csrfFor(ctx, stepString(r))
+			if csrfErr == nil {
+				s.renderPublicStep(w, r.WithContext(ctx), "public_"+page, "Continue your intake", page, stepString(r), csrf)
+				return
+			}
+		}
+	}
+	if public && browserForm || wantsPage(r) != "" || (r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/")) {
+		s.render(w, status, "error", map[string]any{"Status": status, "Body": body, "Context": contextToken(r), "Public": public})
 		return
 	}
 	writeJSON(w, status, body)

@@ -609,13 +609,15 @@ func (s *Server) publishFile(ctx context.Context, tok, uploadID, name, matterID 
 }
 
 // Secret store for masked fields (forms.SecretStore / CreateIfAbsentStore).
+// Secrets are module-owned server data, outside the public-operation allowlist.
+// Drop the public step only for these secret calls, not answer-related events.
 
 func (s *Server) PutSecret(ctx context.Context, name, value string) error {
-	return s.call(ctx, http.MethodPut, secretPath(name), "", map[string]string{"value": value}, nil)
+	return s.call(withoutPublicStep(ctx), http.MethodPut, secretPath(name), "", map[string]string{"value": value}, nil)
 }
 
 func (s *Server) CreateSecretIfAbsent(ctx context.Context, name, value string) (bool, error) {
-	err := s.callHdr(ctx, http.MethodPut, secretPath(name), "", map[string]string{"If-None-Match": "*"}, map[string]string{"value": value}, nil)
+	err := s.callHdr(withoutPublicStep(ctx), http.MethodPut, secretPath(name), "", map[string]string{"If-None-Match": "*"}, map[string]string{"value": value}, nil)
 	if isStatus(err, http.StatusConflict) {
 		return false, nil
 	}
@@ -629,7 +631,7 @@ func (s *Server) GetSecret(ctx context.Context, name string) (string, error) {
 	var out struct {
 		Value string `json:"value"`
 	}
-	err := s.call(ctx, http.MethodGet, secretPath(name), "", nil, &out)
+	err := s.call(withoutPublicStep(ctx), http.MethodGet, secretPath(name), "", nil, &out)
 	if isStatus(err, http.StatusNotFound) {
 		return "", forms.ErrSecretNotFound
 	}

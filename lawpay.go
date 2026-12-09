@@ -71,6 +71,9 @@ func (s *Server) lawPayCharge(ctx context.Context, tok, key, intent, token strin
 		Processor     string `json:"processor"`
 	}
 	err := s.callHdr(ctx, http.MethodPost, "/api/v1/operating/pay", tok, map[string]string{"Idempotency-Key": "intake-lawpay:" + intent}, body, &out)
+	if isCode(err, "consult_fee_off") || isCode(err, "consult_fee_unset") {
+		return result, s.rejectFeeIntent(ctx, key, intent, tokenFingerprint(token), err)
+	}
 	var refusal *coreError
 	if errors.As(err, &refusal) && refusal.Status == http.StatusUnprocessableEntity && refusal.Code != "validation_failed" && refusal.Code != "consult_fee_off" && refusal.Code != "consult_fee_unset" {
 		// The gateway answered and refused the card. Nothing was charged.
