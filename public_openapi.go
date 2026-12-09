@@ -14,6 +14,7 @@ func publicOperation(rt route, op map[string]any) {
 		for _, k := range []string{"first_name", "last_name", "email", "phone", "situation", "track", "practice_area_id"} {
 			props[k] = text
 		}
+		props["practice_area_id"] = staffSchema{"type": "string", "description": "An active core practice-area id selected from the public form. Missing, inactive and unavailable areas are refused before saving the lead."}
 		props["emergency"], props["consent"], props["others"] = boolean, boolean, staffArray(text)
 		response["properties"].(staffSchema)["recorded_before_payment"] = boolean
 	case "/api/public/book":
@@ -31,7 +32,11 @@ func publicOperation(rt route, op map[string]any) {
 		response = staffObject(staffSchema{"slots": staffArray(staffObject(staffSchema{"starts_at": text, "date": text, "time": text, "format": text, "duration_minutes": integer}))})
 	}
 	if rt.Method == "POST" {
-		op["requestBody"] = staffSchema{"required": true, "content": staffSchema{"application/json": staffSchema{"schema": staffObject(props, "step_token", "csrf")}, "application/x-www-form-urlencoded": staffSchema{"schema": staffObject(props, "step_token", "csrf")}}}
+		required := []string{"step_token", "csrf"}
+		if rt.Path == "/api/public/lead" {
+			required = append(required, "practice_area_id")
+		}
+		op["requestBody"] = staffSchema{"required": true, "content": staffSchema{"application/json": staffSchema{"schema": staffObject(props, required...)}, "application/x-www-form-urlencoded": staffSchema{"schema": staffObject(props, required...)}}}
 	}
 	op["responses"] = staffSchema{"200": staffResponse("Success", response), "201": staffResponse("Created", response), "303": staffSchema{"description": "Follow Location to the next public page"}, "422": staffResponse("Correct the request", staffObject(staffSchema{"code": text, "message": text}))}
 }

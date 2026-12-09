@@ -17,7 +17,7 @@ func TestStaffOpenAPI(t *testing.T) {
 	}
 	paths := doc["paths"].(map[string]any)
 	for _, rt := range []struct{ method, path string }{
-		{"post", "/api/phone-intake"}, {"get", "/api/phone-intake/{id}"}, {"post", "/api/phone-intake/{id}/portal-retry"}, {"post", "/api/calls/{id}/portal"}, {"get", "/api/home"}, {"get", "/api/leads/{id}"}, {"post", "/api/leads/{id}/resolve"}, {"get", "/api/slots"}, {"get", "/api/payment-methods"}, {"get", "/api/widget/week"},
+		{"post", "/api/phone-intake"}, {"get", "/api/phone-intake/{id}"}, {"post", "/api/phone-intake/{id}/portal-retry"}, {"post", "/api/calls/{id}/portal"}, {"get", "/api/home"}, {"get", "/api/leads/{id}"}, {"post", "/api/leads/{id}/resolve"}, {"get", "/api/slots"}, {"get", "/api/payment-methods"}, {"get", "/api/widget/week"}, {"get", "/api/settings/status"},
 	} {
 		op := paths[Prefix+rt.path].(map[string]any)[rt.method].(map[string]any)
 		responses := op["responses"].(map[string]any)

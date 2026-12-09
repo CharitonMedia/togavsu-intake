@@ -5,6 +5,3 @@ pending:
   - runtime: phone.matter_pro_bono_flag
     core: CORE-30
     reason: "The pinned MatterWrite schema advertises pro_bono, but both createMatter and updateMatter ignore true and return pro_bono=false. Staff intake sets the supported billing_type=pro_bono. The separate matter boolean waits for core to honor its public write schema."
-  - runtime: public.practice_area_directory
-    core: CORE-30
-    reason: "Public intake needs listPracticeArea with settings:read to show the required practice-area picker. Core refuses module service and public-step calls with scope_denied, while createMatter requires practice_area_id. Hold public browser completion until this directory read is supported."

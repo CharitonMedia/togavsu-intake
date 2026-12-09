@@ -1,0 +1,77 @@
+package intake
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+)
+
+const publicNoAreasMessage = "Online intake isn't available right now. Please call the firm."
+
+// Directory calls keep the core public step. Staff status checks use the module
+// service principal, so they exercise the same approved directory permission.
+func (s *Server) activePracticeAreas(ctx context.Context) ([]practiceArea, error) {
+	return listAll[practiceArea](ctx, s, "/api/v1/practice-areas", url.Values{"active": {"true"}}, "")
+}
+
+func (s *Server) validatePublicPracticeArea(ctx context.Context, id string) error {
+	if id == "" {
+		return unprocessable("Choose a practice area to continue.", nil)
+	}
+	var area practiceArea
+	if err := s.call(ctx, http.MethodGet, "/api/v1/practice-areas/"+url.PathEscape(id), "", nil, &area); err != nil {
+		if isStatus(err, http.StatusNotFound) {
+			return unprocessable("That practice area isn't available. Choose another area or call the firm.", nil)
+		}
+		return err
+	}
+	if !area.Active {
+		return unprocessable("That practice area isn't available. Choose another area or call the firm.", nil)
+	}
+	return nil
+}
+
+type intakeSettingsStatus struct {
+	PracticeAreasAvailable bool   `json:"practice_areas_available"`
+	Message                string `json:"message"`
+}
+
+func (s *Server) settingsStatus(ctx context.Context) (intakeSettingsStatus, error) {
+	areas, err := s.activePracticeAreas(ctx)
+	if err != nil {
+		return intakeSettingsStatus{}, err
+	}
+	status := intakeSettingsStatus{PracticeAreasAvailable: len(areas) > zero, Message: "Active practice areas are available for online intake."}
+	if !status.PracticeAreasAvailable {
+		status.Message = "Online intake is unavailable because the firm has no active practice areas. Ask an admin to activate a practice area in core."
+	}
+	return status, nil
+}
+
+func (s *Server) settingsStatusAPI(w http.ResponseWriter, r *http.Request, v viewer) {
+	status, err := s.settingsStatus(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, v viewer) {
+	status, err := s.settingsStatus(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	data := s.formPageData(r, v, "Intake settings")
+	data["DirectoryMessage"] = status.Message
+	if v.admin() {
+		settings, err := s.settings(r.Context())
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		data["Settings"] = settings
+	}
+	s.render(w, http.StatusOK, "settings", data)
+}

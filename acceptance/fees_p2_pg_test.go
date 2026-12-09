@@ -15,6 +15,18 @@ import (
 func (k *kit) coreFees(enabled bool, standard, emergency any) {
 	k.t.Helper()
 	for key, value := range map[string]any{"lawpay.consult_fee_enabled": enabled, "lawpay.consult_fee_cents": standard, "lawpay.emergency_fee_cents": emergency} {
+		if value == "" {
+			// Current admin validation refuses blanks. Seed only the legacy
+			// stored state documented by CARD-CAPTURE.md, using the harness's
+			// core-role fixture access. Runtime module code still uses the API.
+			k.Admin.Must(http.StatusBadRequest, "PATCH", "/api/v1/settings/"+key, map[string]any{"value": ""})
+			// A non-default value guarantees a stored row for either fee.
+			k.Admin.Must(http.StatusOK, "PATCH", "/api/v1/settings/"+key, map[string]any{"value": 10100})
+			if k.Count(`WITH saved AS (UPDATE core.settings SET value='' WHERE key=$1 RETURNING 1) SELECT count(*) FROM saved`, key) != 1 {
+				k.t.Fatal("legacy blank fee fixture was not saved")
+			}
+			continue
+		}
 		k.Admin.Must(http.StatusOK, "PATCH", "/api/v1/settings/"+key, map[string]any{"value": value})
 	}
 }
@@ -169,13 +181,25 @@ func TestPass2PublicRenderedFlows(t *testing.T) {
 			f := publicFormP2(t, page.Body, "/p/intake/triage")
 			page = k.want(p.browser("GET", f.action+"?"+f.values.Encode(), nil), 200)
 			f = publicFormP2(t, page.Body, "/p/intake/api/public/lead")
-			for name, value := range map[string]string{"first_name": "Avery", "last_name": "Sample", "email": k.email("public-browser"), "phone": k.phone(), "practice_area_id": k.PracticeArea, "situation": "A sample contract question.", "track": "something_else", "consent": "true"} {
+			choices := publicAreaChoicesP3(page.Body)
+			if len(choices) == 0 || choices[k.PracticeArea] == "" {
+				t.Fatalf("no named core practice-area choice: %v", choices)
+			}
+			selectedArea := ""
+			for id := range choices {
+				selectedArea = id
+				break
+			}
+			for name, value := range map[string]string{"first_name": "Avery", "last_name": "Sample", "email": k.email("public-browser"), "phone": k.phone(), "practice_area_id": selectedArea, "situation": "A sample contract question.", "track": "something_else", "consent": "true"} {
 				f.set(t, name, value)
 			}
 			if mode == "emergency" {
 				f.set(t, "emergency", "true")
 			}
 			page = k.want(p.browser("POST", "", &f), 200)
+			if k.moduleCount(`SELECT count(*) FROM leads WHERE practice_area_id=$1`, selectedArea) != 1 {
+				t.Fatal("lead did not keep the selected core practice area")
+			}
 			f = publicFormP2(t, page.Body, "/p/intake/api/public/book")
 			if f.values.Get("starts_at") == "" {
 				t.Fatal("no rendered slot")

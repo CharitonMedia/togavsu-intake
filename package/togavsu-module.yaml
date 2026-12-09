@@ -105,6 +105,7 @@ public_pages:
   - path: /static/app.js
 public_operations:
   - listPracticeArea
+  - getPracticeArea
   - getConsultFees
   - getPaymentHostedFields
   - chargeOperatingFee
@@ -168,6 +169,10 @@ tabs:
     title: Intake forms
     placement: home
     path: /forms
+  - id: settings
+    title: Intake settings
+    placement: home
+    path: /settings
   - id: questionnaire
     title: Your questionnaire
     placement: client
@@ -224,6 +229,8 @@ help:
       covers: [/modules/intake/tabs/home]
       body: |
         The public flow at `/p/intake/start` walks orientation, triage, booking, payment and questionnaire. Card amounts are set on the server. The public and phone forms use core's secure card window for built-in LawPay. Turn the public flow on with the Public intake flow on checkbox in Admin > Modules. Core consultation fees in Admin > Payments apply to every method. When fees are off, public intake goes from booking to the questionnaire without payment.
+
+        Practice-area cards show active names from core. The chosen core id is checked before the lead is saved. With no active areas, online intake asks the client to call the firm. Open Intake settings to see why; an admin must activate a practice area in core. GET /m/intake/api/settings/status returns the same availability and explanation as the settings page.
     - id: forms
       title: Forms and questionnaires
       keywords: [form, questionnaire, upload, SSN]

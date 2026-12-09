@@ -25,3 +25,6 @@ table { border-collapse: collapse; width: 100%; text-align: left; }
 th, td { padding: .6rem; border-bottom: 1px solid #d6d3d1; vertical-align: top; }
 .button { display: inline-block; padding: .5rem .8rem; background: #1c1917; color: white; text-decoration: none; }
 @media (max-width: 650px) { .staff-columns, .fields { grid-template-columns: 1fr; } table { font-size: .85rem; } }
+
+.practice-areas label { padding: .8rem; border: 1px solid #d6d3d1; border-radius: .3rem; cursor: pointer; }
+.practice-areas label:has(input:checked) { border-color: #1c1917; background: #faf7f2; }

@@ -251,8 +251,9 @@ type firmProfile struct {
 }
 
 type practiceArea struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Active bool   `json:"active"`
 }
 
 // withoutPublicStep drops the public-page credential so a call can use the module's full

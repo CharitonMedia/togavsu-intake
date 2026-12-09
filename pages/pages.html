@@ -61,7 +61,9 @@
 <label><input type="radio" name="track" value="a_deadline" {{if $.Values}}{{if eq ($.Values.Get "track") "a_deadline"}}checked{{end}}{{end}}> A deadline</label>
 <label><input type="radio" name="track" value="something_else" {{if $.Values}}{{if eq ($.Values.Get "track") "something_else"}}checked{{end}}{{end}}> Something else</label>
 </fieldset>
-<label>What kind of help do you need? <select name="practice_area_id" required><option value="">Choose an area</option>{{range .Areas}}<option value="{{.ID}}" {{if $.Values}}{{if eq ($.Values.Get "practice_area_id") .ID}}selected{{end}}{{end}}>{{.Name}}</option>{{end}}</select></label>
+<fieldset class="practice-areas"><legend>What kind of help do you need?</legend>
+{{range .Areas}}<label><input type="radio" name="practice_area_id" value="{{.ID}}" {{if $.Values}}{{if eq ($.Values.Get "practice_area_id") .ID}}checked{{end}}{{end}} required> {{.Name}}</label>{{end}}
+</fieldset>
 <label>Tell us what happened <textarea name="situation" maxlength="{{.Limit}}" required>{{if .Values}}{{.Values.Get "situation"}}{{end}}</textarea></label>
 <label>Other people involved <input name="others" value="{{if .Values}}{{.Values.Get "others"}}{{end}}"></label>
 <label><input type="checkbox" name="emergency" value="true" {{if $.Values}}{{if eq ($.Values.Get "emergency") "true"}}checked{{end}}{{end}}> Emergency</label>

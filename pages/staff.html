@@ -1,5 +1,6 @@
 {{define "home"}}{{template "head" .}}
 <p><a class="button" href="{{link .Context "/phone-intake"}}">New intake call</a></p>
+<p><a href="{{link .Context "/settings"}}">Intake settings</a></p>
 <h2>Calls and leads</h2>
 <table><thead><tr><th>Name</th><th>Practice area</th><th>Source</th><th>Date</th><th>Status</th></tr></thead><tbody>
 {{range .Leads}}<tr><td><a href="{{.url}}">{{.name}}</a></td><td>{{.practice_area}}</td><td>{{.source}}</td><td>{{.date}}</td><td>{{.status_label}}{{if .declined_attempts}}; {{.declined_attempts}} declined card attempt(s){{end}}{{if .rejected_attempts}}; {{.rejected_attempts}} card attempt(s) could not be processed{{end}}
@@ -97,3 +98,11 @@
 {{with index .Lead "video_join_url"}}<p><a href="{{.}}">Join video consult</a></p>{{end}}
 {{with index .Lead "video_message"}}<p class="problem">{{.}}</p>{{end}}
 <p><a href="{{.CallURL}}">Take this call</a></p><p><a href="{{link .Context "/home"}}">Calls and leads</a></p>{{template "foot" .}}{{end}}
+
+{{define "settings"}}{{template "head" .}}
+<h2>Online intake</h2>
+<p>{{.DirectoryMessage}}</p>
+<p>Change the public intake switch and booking rules in Admin &gt; Modules. Change consultation fees in Admin &gt; Payments.</p>
+{{if .Admin}}<details><summary>Current module settings</summary><dl>{{range $key, $value := .Settings}}<dt>{{$key}}</dt><dd>{{$value}}</dd>{{end}}</dl></details>{{end}}
+<p><a href="{{link .Context "/home"}}">Back to Intake</a></p>
+{{template "foot" .}}{{end}}

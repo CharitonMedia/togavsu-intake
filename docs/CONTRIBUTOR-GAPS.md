@@ -1,8 +1,8 @@
-# Current Intake payment integration on core cf45a00f
+# Current Intake integration on core 0b3222fc
 
 Pass 2 uses the local core snapshot and Go 1.27. Every new consultation uses core's consult-fees endpoint. Both card pages use modulekit.CardCaptureJS. Approved built-in LawPay receipts attach to the matter and client with attachOperatingIntakePayment. Tests use coretest's LawPay stand-in. The older public Hosted Fields, receipt attachment and test-kit gaps below are closed by this snapshot.
 
-Open, CORE-30 public practice-area directory: listPracticeArea refuses a module service principal and a public step with scope_denied, even with settings:read. createMatter requires practice_area_id. The public browser's practice-area picker cannot load, so public completion is held under public.practice_area_directory in package/pending.yaml. Tests remain active and report this refusal. The server payment and questionnaire path can be tested with a known synthetic practice-area id supplied through the existing agent endpoint.
+Closed, CORE-30 public practice-area directory: core 0b3222fc permits listPracticeArea and getPracticeArea with approved settings:read for the module service principal and core-signed public steps. Both operations are in public_operations. The public form requests active areas, shows their names and posts the chosen core id; getPracticeArea refuses inactive or missing choices before any lead write. With no active area, public pages ask the client to call and Intake settings explains what an admin needs to activate. The public.practice_area_directory hold is removed. The rendered standard, emergency and fees-off acceptance tests exercise the full flow from the start page.
 
 The existing CORE-31 workflow adoption hold, CORE-30 separate pro bono flag hold and calendar continuation lifecycle limitation remain. The dependency replacement must become a published pin before merge.
 

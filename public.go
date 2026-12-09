@@ -161,6 +161,10 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, unprocessable("Your description is too long. Shorten it and try again.", nil))
 		return
 	}
+	if err := s.validatePublicPracticeArea(r.Context(), str(m, "practice_area_id")); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	id := newID()
 	payload := leadPayload{Nonce: st.Nonce, Track: str(m, "track"),
 		First: firstNonEmpty(str(m, "given_name"), str(m, "first_name")), Last: firstNonEmpty(str(m, "family_name"), str(m, "last_name")),

@@ -56,10 +56,14 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		data["Lead"], data["Emergency"] = lead.ID, p.Emergency
 	}
 	switch step {
-	case "triage":
-		areas, err := s.practiceAreas(ctx, "")
+	case "orientation", "triage":
+		areas, err := s.activePracticeAreas(ctx)
 		if err != nil {
 			s.fail(w, r, err)
+			return
+		}
+		if len(areas) == zero {
+			s.render(w, status, "public_off", map[string]any{"Title": title, "Public": true, "Message": publicNoAreasMessage})
 			return
 		}
 		data["Areas"] = areas
