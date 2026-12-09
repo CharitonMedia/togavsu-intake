@@ -25,7 +25,7 @@ func publicOperation(rt route, op map[string]any) {
 		props["emergency"] = boolean
 	case "/api/public/pay":
 		props["method"], props["payment_token"], props["amount_cents"] = text, staffSchema{"type": "string", "writeOnly": true}, integer
-		response = staffObject(staffSchema{"lead_id": text, "matter_id": text, "contact_id": text, "paid": boolean, "fee_status": text, "amount_cents": integer, "payment_method": text, "payment_id": text, "portal_status": text, "portal_reason": text, "confirmation_status": text, "confirmation_reason": text, "replayed": boolean})
+		response = staffObject(staffSchema{"lead_id": text, "matter_id": text, "contact_id": text, "paid": boolean, "fee_status": text, "amount_cents": integer, "payment_method": text, "payment_id": text, "portal_status": text, "portal_reason": text, "portal_mail_status": text, "confirmation_status": text, "confirmation_reason": text, "replayed": boolean})
 	case "/api/public/questionnaire":
 		props["answers"] = staffSchema{"type": "object", "additionalProperties": staffObject(staffSchema{"value": staffSchema{}, "unknown": boolean})}
 		response = staffObject(staffSchema{"lead_id": text, "state": text})

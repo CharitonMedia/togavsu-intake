@@ -81,11 +81,11 @@ func TestPass4PublicDetailsPortalAndConfirmation(t *testing.T) {
 	f.set(t, "payment_token", fakeCardToken(t))
 	k.want(p.browser("POST", "", &f), 200)
 	k.want(p.browser("POST", "", &f), 200)
-	if k.moduleString(`SELECT portal_status FROM lead_portal_access WHERE lead_id=$1`, lead) != "not_made" || !strings.Contains(k.moduleString(`SELECT portal_reason FROM lead_portal_access WHERE lead_id=$1`, lead), "Give portal access from the contact") {
-		t.Fatal("portal failure hidden")
+	if k.moduleString(`SELECT portal_status FROM lead_portal_access WHERE lead_id=$1`, lead) != "created" || k.moduleString(`SELECT mail_status FROM lead_portal_delivery WHERE lead_id=$1`, lead) != "sent" {
+		t.Fatal("new public contact did not receive invitation")
 	}
-	if k.Count(`SELECT count(*) FROM core.notifications WHERE title LIKE 'Portal account not made.%'`) == 0 {
-		t.Fatal("portal failure not raised to staff")
+	if k.Count(`SELECT count(*) FROM core.notifications WHERE title LIKE 'Portal account%'`) != 0 {
+		t.Fatal("successful portal invitation raised an alert")
 	}
 	contact := k.moduleString(`SELECT contact_id FROM leads WHERE id=$1`, lead)
 	address := k.Admin.Must(200, "GET", "/api/v1/contact-addresses?contact_id="+contact, nil)
@@ -142,7 +142,7 @@ func TestPass4PublicDetailsPortalAndConfirmation(t *testing.T) {
 	}
 
 	page = k.want(k.do(coretest.Staff, "GET", "/lead?lead="+lead, "", nil), 200)
-	for _, v := range []string{"100 Sample Street", "65000", "Referral", "1990-02-03", "Portal access not made.", "Give portal access from the contact", "Confirmation email sent."} {
+	for _, v := range []string{"100 Sample Street", "65000", "Referral", "1990-02-03", "Portal account created.", "Invitation email: sent.", "Confirmation email sent."} {
 		if !strings.Contains(page.Body, v) {
 			t.Fatal(v, page.Body)
 		}
@@ -160,8 +160,8 @@ func TestPass4PublicDetailsPortalAndConfirmation(t *testing.T) {
 			t.Fatal(v, mails[0])
 		}
 	}
-	if strings.Contains(mails[0], "/portal/") {
-		t.Fatal("public mail claimed portal access", mails[0])
+	if !strings.Contains(mails[0], "/portal/") || !strings.Contains(mails[0], "sign-in details arrive in a separate email from the firm") {
+		t.Fatal("public mail omitted portal instructions", mails[0])
 	}
 }
 func TestPass4PublicOptionalScopes(t *testing.T) {

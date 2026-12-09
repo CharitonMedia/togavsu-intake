@@ -23,4 +23,4 @@ require (
 )
 
 // local core snapshot; replaced by a pinned version before merge
-replace github.com/CharitonMedia/togavsu => /work/zz-intake/core-snap2
+replace github.com/CharitonMedia/togavsu => /work/zz-intake/core-snap4

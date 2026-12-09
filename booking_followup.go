@@ -41,30 +41,71 @@ func followupReason(err error) string {
 	return "Core could not complete the request."
 }
 
-// Keep the core public step on this invitation. Once core accepts the public
-// operation, this same request can succeed without a module-side bypass.
-func (s *Server) publicBookingFollowup(ctx context.Context, lead leadRow, p leadPayload) map[string]any {
-	status, reason := portalNotMade, ""
-	err := s.c.DB.QueryRowContext(ctx, `SELECT COALESCE(p.portal_status,'not_yet'),COALESCE(p.portal_reason,'') FROM leads l LEFT JOIN lead_portal_access p ON p.lead_id=l.id WHERE l.id=$1`, lead.ID).Scan(&status, &reason)
-	if err == nil && status != portalMade {
-		if err = s.grantPortal(ctx, "", lead.ID+":portal", lead.ContactID.String, p.Email); err == nil {
-			status, reason = portalMade, ""
-		} else {
-			status = portalNotMade
-			reason = followupReason(err) + " Give portal access from the contact."
+// The caller holds the public workflow claim. Use this request's renewed core
+// step, and only retry invitations whose core outcome is still unavailable.
+func (s *Server) publicPortalInvitation(ctx context.Context, lead leadRow) (status, reason, mail string) {
+	status = portalDeferred
+	err := s.c.DB.QueryRowContext(ctx, `SELECT p.portal_status,p.portal_reason,COALESCE(d.mail_status,'') FROM lead_portal_access p LEFT JOIN lead_portal_delivery d ON d.lead_id=p.lead_id WHERE p.lead_id=$1`, lead.ID).Scan(&status, &reason, &mail)
+	if err != nil && err != sql.ErrNoRows {
+		s.c.Log.Print("intake: public portal outcome could not be read")
+		return "core_unavailable", "Portal outcome unavailable. Check the contact before giving access.", ""
+	}
+	if status == portalDeferred || status == "core_unavailable" {
+		var out struct {
+			Created    bool   `json:"created"`
+			MailStatus string `json:"mail_status"`
 		}
-		_, err = s.c.DB.ExecContext(ctx, `INSERT INTO lead_portal_access(lead_id,portal_status,portal_reason) VALUES($1,$2,$3) ON CONFLICT (lead_id) DO UPDATE SET portal_status=EXCLUDED.portal_status,portal_reason=EXCLUDED.portal_reason`, lead.ID, status, reason)
+		err = s.call(ctx, http.MethodPost, "/api/v1/client-access", "", map[string]string{"contact_id": lead.ContactID.String}, &out)
+		status, reason, mail = "core_unavailable", "Core could not create portal access. Give portal access from the contact.", ""
+		if err == nil && out.Created {
+			status, mail = "created", out.MailStatus
+			reason = "Portal account created."
+			if mail == "sent" {
+				reason += " Sign-in details sent by the firm."
+			} else {
+				reason += " Invitation email not sent. Reset the password from the contact."
+			}
+		} else {
+			var ce *coreError
+			if errors.As(err, &ce) {
+				switch ce.Code {
+				case "conflict":
+					status, reason = "conflict", "An account already exists or the email is in use. Check the contact and reset the password if the client needs help signing in."
+				case "validation", "validation_failed":
+					status, reason = "validation", "No usable primary email. Add an email and give portal access from the contact."
+				case "scope_denied", "not_found":
+					status, reason = ce.Code, "Portal access not allowed. Check Intake's client access permission and give portal access from the contact."
+				}
+			}
+		}
+		// Save account outcome and mail status together before attempting confirmation.
+		tx, saveErr := s.c.DB.BeginTx(context.WithoutCancel(ctx), nil)
+		if saveErr == nil {
+			defer tx.Rollback()
+			_, saveErr = tx.ExecContext(context.WithoutCancel(ctx), `INSERT INTO lead_portal_access(lead_id,portal_status,portal_reason) VALUES($1,$2,$3) ON CONFLICT(lead_id) DO UPDATE SET portal_status=EXCLUDED.portal_status,portal_reason=EXCLUDED.portal_reason`, lead.ID, status, reason)
+			if saveErr == nil {
+				_, saveErr = tx.ExecContext(context.WithoutCancel(ctx), `INSERT INTO lead_portal_delivery(lead_id,mail_status) VALUES($1,$2) ON CONFLICT(lead_id) DO UPDATE SET mail_status=EXCLUDED.mail_status`, lead.ID, mail)
+			}
+			if saveErr == nil {
+				saveErr = tx.Commit()
+			}
+		}
+		if saveErr != nil {
+			s.c.Log.Print("intake: public portal outcome could not be saved")
+		}
 	}
-	if err != nil {
-		s.c.Log.Print("intake: public portal outcome could not be saved")
+	if status != "created" || mail != "sent" {
+		s.alertIntakeFollowup(ctx, "portal:"+lead.ID, reason, "/modules/intake/tabs/start?lead="+lead.ID)
 	}
+	return
+}
+
+func (s *Server) publicBookingFollowup(ctx context.Context, lead leadRow, p leadPayload) map[string]any {
+	status, reason, mail := s.publicPortalInvitation(ctx, lead)
 	link := "/modules/intake/tabs/start?lead=" + lead.ID
-	if status != portalMade {
-		s.alertIntakeFollowup(ctx, "portal:"+lead.ID, "Portal account not made. Give portal access from the contact.", link)
-	}
 	var event, method string
 	var fee int
-	err = s.c.DB.QueryRowContext(ctx, `SELECT calendar_event_id FROM bookings WHERE lead_id=$1`, lead.ID).Scan(&event)
+	err := s.c.DB.QueryRowContext(ctx, `SELECT calendar_event_id FROM bookings WHERE lead_id=$1`, lead.ID).Scan(&event)
 	if err == nil {
 		var terms continuationTerms
 		var found bool
@@ -80,7 +121,7 @@ func (s *Server) publicBookingFollowup(ctx context.Context, lead leadRow, p lead
 	} else {
 		s.c.Log.Print("intake: booked consultation follow-up lookup failed")
 	}
-	return map[string]any{"portal_status": status, "portal_reason": reason, "confirmation_status": mailStatus, "confirmation_reason": mailReason}
+	return map[string]any{"portal_status": status, "portal_reason": reason, "portal_mail_status": mail, "confirmation_status": mailStatus, "confirmation_reason": mailReason}
 }
 
 func (s *Server) consultationConfirmation(ctx context.Context, tok, event, contact, matter, method string, fee int, portal, staffLink string) (status, reason string) {
@@ -179,7 +220,10 @@ func (s *Server) confirmationRequest(ctx context.Context, tok, event, contact, m
 		text += "\nThe consultation fee is due. The firm will contact you."
 	}
 	body := map[string]any{"subject": firm.Name + ": Consultation Confirmed", "text": text, "matter_id": matter, "to_contact_ids": []string{contact}}
-	if portal == portalMade {
+	if portal == "created" {
+		body["text"] = text + "\nYour sign-in details arrive in a separate email from the firm."
+	}
+	if portal == portalMade || portal == "created" || portal == "conflict" {
 		body["link_path"] = "/portal/intake/questionnaire?matter_id=" + matter
 	}
 	raw, err := json.Marshal(body)

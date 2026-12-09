@@ -114,6 +114,9 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			return
 		}
 		data["Enabled"] = fees.Enabled
+		if !fees.Enabled {
+			data["Message"] = "No charge will be made. Confirm your appointment to continue."
+		}
 		if fees.Enabled {
 			amount, err := fees.amount(p.Emergency)
 			if err != nil {

@@ -56,7 +56,7 @@ func (s *Server) lawPayCharge(ctx context.Context, tok, key, intent, token strin
 	if err := s.c.DB.QueryRowContext(ctx, `SELECT fee_type,COALESCE(contact_id,'') FROM lawpay_charges WHERE intent_id=$1`, intent).Scan(&feeType, &contactID); err != nil {
 		return result, err
 	}
-	body := operatingChargeRequest{TokenID: token, FeeType: feeType, ContactID: contactID, IntakeReference: key}
+	body := operatingChargeRequest{TokenID: token, FeeType: feeType, ContactID: contactID, IntakeReference: key, ExpectedAmountCents: amount}
 	var out struct {
 		OK            bool   `json:"ok"`
 		PaymentID     string `json:"payment_id"`
@@ -179,13 +179,13 @@ func (s *Server) insertCall(ctx context.Context, operatingPaymentID, query strin
 	return tx.Commit()
 }
 
-// Keep the charge schema in one place. Add core's expected_amount_cents here
-// when the pinned API accepts it; all fee refusals already share one reset path.
+// Every new charge and recovery sends the original confirmed price.
 type operatingChargeRequest struct {
-	TokenID         string `json:"token_id"`
-	FeeType         string `json:"fee_type"`
-	ContactID       string `json:"contact_id,omitempty"`
-	IntakeReference string `json:"intake_reference"`
+	ExpectedAmountCents int    `json:"expected_amount_cents"`
+	TokenID             string `json:"token_id"`
+	FeeType             string `json:"fee_type"`
+	ContactID           string `json:"contact_id,omitempty"`
+	IntakeReference     string `json:"intake_reference"`
 }
 
 func feeRefusal(err error) bool {

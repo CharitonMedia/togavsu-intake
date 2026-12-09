@@ -3,7 +3,6 @@ package acceptance
 import (
 	"errors"
 	"github.com/CharitonMedia/togavsu/pkg/modulekit/coretest"
-	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -132,8 +131,7 @@ func TestPass4MoneyFeesOffAtPay(t *testing.T) {
 	}
 }
 
-// This compatibility response models the announced core refusal. The pinned
-// core does not emit it yet. Every successful charge still uses real core.
+// Change the fee immediately before real core checks the confirmed amount.
 type changedFeeP4 struct {
 	armed  atomic.Bool
 	before func()
@@ -145,7 +143,6 @@ func (f *changedFeeP4) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	if r.URL.Path == "/api/v1/operating/pay" && f.armed.CompareAndSwap(true, false) {
 		f.before()
-		return &http.Response{StatusCode: 409, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"code":"consult_fee_changed","details":{"amount_cents":19300,"enabled":true}}`)), Request: r}, nil
 	}
 	return http.DefaultTransport.RoundTrip(r)
 }

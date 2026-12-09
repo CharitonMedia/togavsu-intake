@@ -104,6 +104,7 @@ public_pages:
   - path: /static/style.css
   - path: /static/app.js
 public_operations:
+  - grantClientAccess
   - listPracticeArea
   - getPracticeArea
   - getConsultFees
@@ -233,8 +234,8 @@ help:
         Practice-area cards show active names from core. The chosen core id is checked before the lead is saved. With no active areas, online intake asks the client to call the firm. Open Intake settings to see why; an admin must activate a practice area in core. GET /m/intake/api/settings/status returns the same availability and explanation as the settings page.
         Intake settings also shows whether consultation charging is on and the current standard and emergency prices from core. Change them in Admin > Payments.
         A new card after a decline or refusal uses the current consultation fee. If the price changed, review it before paying. Recover an approved or uncertain payment with the same key; do not pay again.
-        Public intake saves street address, ZIP, referral source and the other party's date of birth on the lead. The core snapshot refuses public contact-address writes; staff must add the saved address from the contact. Public portal invitations also wait on core task intake-portal-invite. The lead shows each outcome and what staff must do.
-        Consultation confirmations use core mail and include the appointment in the firm's time zone, format, location and amount paid. The portal link is included when access was made. Failed mail and portal access never undo the booking. Lead and call details show the confirmation outcome; staff receive a follow-up notice when notifications are approved.
+        Public intake saves street address, ZIP, referral source and the other party's date of birth on the lead. The core snapshot refuses public contact-address writes; staff must add the saved address from the contact. Core creates portal accounts for new public contacts and sends their sign-in details separately. The lead shows the account and invitation mail outcomes. Staff must give access from the contact when refused, or reset the password when invitation mail was not sent.
+        Consultation confirmations use core mail and include the appointment in the firm's time zone, format, location and amount paid. The portal link is included when an account was created or already exists. New clients are told that sign-in details arrive in a separate email from the firm. Failed mail and portal access never undo the booking. Lead and call details show the confirmation outcome; staff receive a follow-up notice when notifications are approved.
     - id: forms
       title: Forms and questionnaires
       keywords: [form, questionnaire, upload, SSN]

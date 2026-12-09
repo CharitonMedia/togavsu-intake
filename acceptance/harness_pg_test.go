@@ -29,18 +29,19 @@ import (
 
 type kit struct {
 	*coretest.Core
-	t         *testing.T
-	logs      *syncBuffer
-	api       map[string]any
-	signed    []byte
-	priv      ed25519.PrivateKey
-	now       time.Time
-	clock     *time.Time // mutable module clock when set
-	n         int
-	modToken  string
-	modCore   string
-	coreHTTP  *http.Client // optional loopback core transport fault injection
-	frameCSRF sync.Map     // real frame GET headers, in memory only
+	t                 *testing.T
+	logs              *syncBuffer
+	api               map[string]any
+	signed            []byte
+	priv              ed25519.PrivateKey
+	now               time.Time
+	clock             *time.Time // mutable module clock when set
+	n                 int
+	modToken          string
+	modCore           string
+	coreHTTP          *http.Client // optional loopback core transport fault injection
+	publicRequestStep func(string) // observe the current core-signed public request in tests
+	frameCSRF         sync.Map     // real frame GET headers, in memory only
 }
 
 type syncBuffer struct {
@@ -90,6 +91,9 @@ func newKitAt(t *testing.T, now time.Time) *kit {
 		}
 		handler := intake.New(cfg).Handler()
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if k.publicRequestStep != nil && r.Header.Get(modulekit.PublicStepHeader) != "" {
+				k.publicRequestStep(r.Header.Get(modulekit.PublicStepHeader))
+			}
 			// Observe the actual core-supplied frame header for API drivers.
 			// The separate raw-browser test must read its rendered hidden field.
 			if r.Method == http.MethodGet && r.Header.Get(modulekit.FrameSessionCSRFHeader) != "" {

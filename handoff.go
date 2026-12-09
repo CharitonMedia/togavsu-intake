@@ -213,6 +213,11 @@ func (s *Server) leadView(ctx context.Context, v viewer, id string) (map[string]
 		return nil, err
 	}
 	out["portal_status"], out["portal_reason"] = portal, reason
+	var portalMail string
+	if err := s.c.DB.QueryRowContext(ctx, `SELECT mail_status FROM lead_portal_delivery WHERE lead_id=$1`, id).Scan(&portalMail); err != nil && err != sql.ErrNoRows {
+		return nil, err
+	}
+	out["portal_mail_status"] = portalMail
 	var addressStatus, addressReason string
 	if err := s.c.DB.QueryRowContext(ctx, `SELECT address_status,address_reason FROM lead_contact_details WHERE lead_id=$1`, id).Scan(&addressStatus, &addressReason); err != nil && err != sql.ErrNoRows {
 		return nil, err
