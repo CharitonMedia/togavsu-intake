@@ -56,12 +56,7 @@ func (s *Server) lawPayCharge(ctx context.Context, tok, key, intent, token strin
 	if err := s.c.DB.QueryRowContext(ctx, `SELECT fee_type,COALESCE(contact_id,'') FROM lawpay_charges WHERE intent_id=$1`, intent).Scan(&feeType, &contactID); err != nil {
 		return result, err
 	}
-	body := struct {
-		TokenID         string `json:"token_id"`
-		FeeType         string `json:"fee_type"`
-		ContactID       string `json:"contact_id,omitempty"`
-		IntakeReference string `json:"intake_reference"`
-	}{token, feeType, contactID, key}
+	body := operatingChargeRequest{TokenID: token, FeeType: feeType, ContactID: contactID, IntakeReference: key}
 	var out struct {
 		OK            bool   `json:"ok"`
 		PaymentID     string `json:"payment_id"`
@@ -71,11 +66,11 @@ func (s *Server) lawPayCharge(ctx context.Context, tok, key, intent, token strin
 		Processor     string `json:"processor"`
 	}
 	err := s.callHdr(ctx, http.MethodPost, "/api/v1/operating/pay", tok, map[string]string{"Idempotency-Key": "intake-lawpay:" + intent}, body, &out)
-	if isCode(err, "consult_fee_off") || isCode(err, "consult_fee_unset") {
+	if feeRefusal(err) {
 		return result, s.rejectFeeIntent(ctx, key, intent, tokenFingerprint(token), err)
 	}
 	var refusal *coreError
-	if errors.As(err, &refusal) && refusal.Status == http.StatusUnprocessableEntity && refusal.Code != "validation_failed" && refusal.Code != "consult_fee_off" && refusal.Code != "consult_fee_unset" {
+	if errors.As(err, &refusal) && refusal.Status == http.StatusUnprocessableEntity && refusal.Code != "validation_failed" && !feeRefusal(err) {
 		// The gateway answered and refused the card. Nothing was charged.
 		result.Status, result.DeclineCode = "declined", refusal.Code
 		return result, nil
@@ -182,4 +177,22 @@ func (s *Server) insertCall(ctx context.Context, operatingPaymentID, query strin
 		}
 	}
 	return tx.Commit()
+}
+
+// Keep the charge schema in one place. Add core's expected_amount_cents here
+// when the pinned API accepts it; all fee refusals already share one reset path.
+type operatingChargeRequest struct {
+	TokenID         string `json:"token_id"`
+	FeeType         string `json:"fee_type"`
+	ContactID       string `json:"contact_id,omitempty"`
+	IntakeReference string `json:"intake_reference"`
+}
+
+func feeRefusal(err error) bool {
+	for _, code := range []string{"consult_fee_off", "consult_fee_unset", "consult_fee_changed"} {
+		if isCode(err, code) || isInputCode(err, code) {
+			return true
+		}
+	}
+	return false
 }

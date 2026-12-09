@@ -42,7 +42,7 @@ func TestMODITK07PublicFlow(t *testing.T) {
 	wrong := p.do(http.MethodPost, "/p/intake/api/public/pay", map[string]any{
 		"step_token": p.tok, "lead_id": leadID, "method": "check", "amount_cents": 1,
 	})
-	if wrong.Code < 400 || !strings.Contains(wrong.Body, "The consultation fee has changed. Reload this page to see the current fee, then try again.") {
+	if wrong.Code < 400 || !strings.Contains(wrong.Body, "The consultation fee has changed. Review the current fee, then try again.") {
 		t.Fatalf("changed amount: %d %s", wrong.Code, wrong.Body)
 	}
 	if k.matters() != mattersBeforePay || k.payments() != paysBefore {

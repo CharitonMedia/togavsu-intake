@@ -246,6 +246,7 @@ type corePayment struct {
 }
 
 type firmProfile struct {
+	Address  string `json:"address"`
 	TimeZone string `json:"time_zone"`
 	Name     string `json:"name"`
 }
@@ -334,6 +335,17 @@ func (s *Server) firmZone(ctx context.Context, tok string) (string, error) {
 
 func (s *Server) practiceAreas(ctx context.Context, tok string) ([]practiceArea, error) {
 	return listAll[practiceArea](ctx, s, "/api/v1/practice-areas", nil, tok)
+}
+
+func (s *Server) activeStaffPracticeAreas(ctx context.Context, tok string) ([]practiceArea, error) {
+	areas, err := listAll[practiceArea](ctx, s, "/api/v1/practice-areas", url.Values{"active": {"true"}}, tok)
+	active := []practiceArea{}
+	for _, area := range areas {
+		if area.Active {
+			active = append(active, area)
+		}
+	}
+	return active, err
 }
 
 func (s *Server) listContactsByEmail(ctx context.Context, tok, email string) ([]coreContact, error) {

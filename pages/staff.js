@@ -95,7 +95,7 @@
     document.getElementById('other-people').insertBefore(label,document.getElementById('add-person'));input.focus();
   };
   form.addEventListener('change',event=>{
-    if (event.target.name==='emergency'||event.target.name==='method') {field('payment_token').value='';if(field('processor_token'))field('processor_token').value='';}
+    if (event.target.name==='emergency'||event.target.name==='method') {if(field('payment_token'))field('payment_token').value='';if(field('processor_token'))field('processor_token').value='';}
     if (event.target.name==='format'||event.target.name==='emergency') loadSlots(true);
     if (event.target.name==='appointment_choice' && event.target.value==='none') {clearSlot();times.replaceChildren();}
     payment();
@@ -121,7 +121,7 @@
       if (response.status === 401) refreshContext();
       const markup = await response.text();
       const result = new DOMParser().parseFromString(markup, 'text/html');
-      if (response.status === 402 || result.querySelector('.guard')) {
+      if (response.status === 402 || result.querySelector('.guard') || result.querySelector('[data-code=card_rejected]') || result.querySelector('[data-code=consult_fee_changed]') || result.querySelector('[data-code=consult_fee_off]') || result.querySelector('[data-code=consult_fee_unset]')) {
         document.open(); document.write(markup); document.close(); return;
       }
       const message = result.querySelector('.problem');

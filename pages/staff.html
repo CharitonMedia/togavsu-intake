@@ -13,12 +13,13 @@
 {{define "phone"}}{{template "head" .}}
 <script src="{{prefix}}/static/module-card.js" defer></script>
 <script src="{{prefix}}/static/staff.js" defer></script>
-{{if .Problem}}<p class="problem" role="alert">{{.Problem}}</p>{{end}}
+{{if .Problem}}<p class="problem" data-code="{{.Code}}" role="alert">{{.Problem}}</p>{{end}}
 <form method="post" action="{{prefix}}/api/phone-intake" id="phone-intake" data-prefix="{{prefix}}" data-processor="{{.Processor}}" data-default-attorney="{{.DefaultAttorney}}">
 <input type="hidden" name="context" value="{{.Context}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="_return" value="/phone-intake">
 <input type="hidden" name="idempotency_key" value="{{.Input.IdempotencyKey}}">
+<input type="hidden" name="quoted_standard_cents" value="{{if .Fees.Standard}}{{.Fees.Standard}}{{end}}"><input type="hidden" name="quoted_emergency_cents" value="{{if .Fees.Emergency}}{{.Fees.Emergency}}{{end}}">
 {{if .Input.ContactID}}<input type="hidden" name="contact_id" value="{{.Input.ContactID}}">{{end}}
 {{if .Input.NewContact}}<input type="hidden" name="new_contact" value="true">{{end}}
 {{if .Input.AttachMatterID}}<input type="hidden" name="attach_matter_id" value="{{.Input.AttachMatterID}}">{{end}}
@@ -84,6 +85,7 @@
 {{with index .Call "video_join_url"}}<p><a href="{{.}}">Join video consult</a></p>{{end}}
 {{with index .Call "video_message"}}<p class="problem">{{.}}</p>{{end}}
 {{if .Portal}}<p>{{.Portal}}</p><form method="post" action="{{prefix}}{{.Retry}}"><input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/phone-intake/{{.ID}}"><button type="submit">{{if .Deferred}}Make it now{{else}}Retry{{end}}</button></form>{{else if not .Declined}}<p>Portal account made.</p>{{end}}
+{{with index .Call "confirmation_status"}}<p>{{if eq . "sent"}}Confirmation email sent.{{else}}Confirmation email not sent. {{index $.Call "confirmation_reason"}}{{end}}</p>{{end}}
 <h2>Advisory conflict hits</h2><ul>{{range .Hits}}<li>{{.name}}</li>{{else}}<li>No advisory conflict hits.</li>{{end}}</ul>
 <p><a href="{{link .Context "/phone-intake"}}">Take another call</a></p>
 {{template "foot" .}}{{end}}
@@ -95,6 +97,10 @@
 {{if index .Lead "contact_name"}}<p>Contact: {{index .Lead "contact_name"}}</p>{{end}}
 {{if index .Lead "matter_name"}}<p>Matter: <a href="/matters/{{index .Lead "matter_id"}}" target="_top">{{index .Lead "matter_number"}} {{index .Lead "matter_name"}}</a></p>{{end}}
 <p>Source: {{index .Lead "source"}}; status: {{statusLabel (index .Lead "step")}}</p>
+<dl>{{with index .Lead "street_address"}}<dt>Street address</dt><dd>{{.}}</dd>{{end}}{{with index .Lead "city"}}<dt>City</dt><dd>{{.}}</dd>{{end}}{{with index .Lead "region"}}<dt>State</dt><dd>{{.}}</dd>{{end}}{{with index .Lead "postal_code"}}<dt>ZIP</dt><dd>{{.}}</dd>{{end}}{{with index .Lead "referral_source"}}<dt>Referral source</dt><dd>{{.}}</dd>{{end}}{{with index .Lead "other_party_date_of_birth"}}<dt>Other party's date of birth</dt><dd>{{.}}</dd>{{end}}</dl>
+{{with index .Lead "address_reason"}}<p>{{.}}</p>{{end}}
+{{with index .Lead "portal_status"}}<p>{{if eq . "made"}}Portal access made.{{else}}Portal access not made. {{index $.Lead "portal_reason"}}{{end}}</p>{{end}}
+{{with index .Lead "confirmation_status"}}<p>{{if eq . "sent"}}Confirmation email sent.{{else}}Confirmation email not sent. {{index $.Lead "confirmation_reason"}}{{end}}</p>{{end}}
 {{with index .Lead "video_join_url"}}<p><a href="{{.}}">Join video consult</a></p>{{end}}
 {{with index .Lead "video_message"}}<p class="problem">{{.}}</p>{{end}}
 <p><a href="{{.CallURL}}">Take this call</a></p><p><a href="{{link .Context "/home"}}">Calls and leads</a></p>{{template "foot" .}}{{end}}
@@ -102,6 +108,8 @@
 {{define "settings"}}{{template "head" .}}
 <h2>Online intake</h2>
 <p>{{.DirectoryMessage}}</p>
+<p>Consultation charging: {{if .ChargingEnabled}}on{{else}}off{{end}}.</p>
+<dl><dt>Standard consultation</dt><dd>{{.StandardFee}}</dd><dt>Emergency consultation</dt><dd>{{.EmergencyFee}}</dd></dl>
 <p>Change the public intake switch and booking rules in Admin &gt; Modules. Change consultation fees in Admin &gt; Payments.</p>
 {{if .Admin}}<details><summary>Current module settings</summary><dl>{{range $key, $value := .Settings}}<dt>{{$key}}</dt><dd>{{$value}}</dd>{{end}}</dl></details>{{end}}
 <p><a href="{{link .Context "/home"}}">Back to Intake</a></p>

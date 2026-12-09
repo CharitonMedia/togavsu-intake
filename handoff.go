@@ -203,6 +203,27 @@ func (s *Server) leadView(ctx context.Context, v viewer, id string) (map[string]
 	caller := parsePhone(payload)
 	name := firstNonEmpty(caller.First+" "+caller.Last, caller.Phone, "Caller details not entered")
 	out := map[string]any{"name": name, "lead_id": lead.ID, "phone": payload["phone"], "contact_id": lead.ContactID.String, "matter_id": matter.String, "source": lead.Source, "step": lead.Step}
+	for _, field := range []string{"street_address", "city", "region", "postal_code", "referral_source", "other_party_date_of_birth"} {
+		if value := str(payload, field); value != "" {
+			out[field] = value
+		}
+	}
+	var portal, reason string
+	if err := s.c.DB.QueryRowContext(ctx, `SELECT COALESCE(p.portal_status,'not_yet'),COALESCE(p.portal_reason,'') FROM leads l LEFT JOIN lead_portal_access p ON p.lead_id=l.id WHERE l.id=$1`, id).Scan(&portal, &reason); err != nil {
+		return nil, err
+	}
+	out["portal_status"], out["portal_reason"] = portal, reason
+	var addressStatus, addressReason string
+	if err := s.c.DB.QueryRowContext(ctx, `SELECT address_status,address_reason FROM lead_contact_details WHERE lead_id=$1`, id).Scan(&addressStatus, &addressReason); err != nil && err != sql.ErrNoRows {
+		return nil, err
+	}
+	out["address_status"], out["address_reason"] = addressStatus, addressReason
+	var booking string
+	if err := s.c.DB.QueryRowContext(ctx, `SELECT calendar_event_id FROM bookings WHERE lead_id=$1`, id).Scan(&booking); err == nil {
+		out["confirmation_status"], out["confirmation_reason"] = s.confirmationOutcome(ctx, booking)
+	} else if err != sql.ErrNoRows {
+		return nil, err
+	}
 	if lead.ContactID.Valid {
 		var c coreContact
 		if err := s.call(ctx, http.MethodGet, "/api/v1/contacts/"+url.PathEscape(lead.ContactID.String), v.Token, nil, &c); err != nil {

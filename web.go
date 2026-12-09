@@ -136,6 +136,9 @@ func statusOf(err error) (int, map[string]any) {
 		if ce.Code == "consult_fee_off" {
 			return ce.Status, map[string]any{"code": ce.Code, "message": feeOffMessage}
 		}
+		if ce.Code == "consult_fee_changed" {
+			return http.StatusConflict, map[string]any{"code": ce.Code, "message": "The consultation fee has changed. Review the current fee, then try again."}
+		}
 		if ce.Code == "consult_fee_unset" {
 			return ce.Status, map[string]any{"code": ce.Code, "message": feeUnsetMessage}
 		}
@@ -188,7 +191,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		_ = r.ParseForm()
 		pages := map[string]string{"/api/public/lead": "triage", "/api/public/book": "booking", "/api/public/pay": "payment", "/api/public/questionnaire": "questionnaire"}
 		if page := pages[r.URL.Path]; page != "" && s.tokenOK(r) {
-			ctx := context.WithValue(r.Context(), publicProblemKey{}, publicFormProblem{status, fmt.Sprint(body["message"])})
+			ctx := context.WithValue(r.Context(), publicProblemKey{}, publicFormProblem{Status: status, Message: fmt.Sprint(body["message"]), Code: str(body, "code")})
 			ctx = withPublicStep(ctx, r.Header.Get(modulekit.PublicStepHeader))
 			csrf, csrfErr := s.csrfFor(ctx, stepString(r))
 			if csrfErr == nil {

@@ -20,6 +20,7 @@ func (s *Server) publicRedirect(w http.ResponseWriter, r *http.Request, page, le
 type publicFormProblem struct {
 	Status  int
 	Message string
+	Code    string
 }
 type publicProblemKey struct{}
 type publicBrowserKey struct{}
@@ -33,6 +34,7 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 	if problem, ok := r.Context().Value(publicProblemKey{}).(publicFormProblem); ok {
 		status = problem.Status
 		data["Problem"] = problem.Message
+		data["Code"] = problem.Code
 		data["Values"] = r.Form
 	}
 	ctx := r.Context()
@@ -67,6 +69,17 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			return
 		}
 		data["Areas"] = areas
+		st, err := s.settings(ctx)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		var referrals []string
+		if err = json.Unmarshal([]byte(st["referral_sources_json"]), &referrals); err != nil {
+			s.fail(w, r, unprocessable("The intake form isn't available. Please call the firm.", nil))
+			return
+		}
+		data["Referrals"] = referrals
 		limit, err := s.intSetting(ctx, "situation_length")
 		if err != nil {
 			s.fail(w, r, err)
@@ -74,6 +87,15 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		}
 		data["Limit"] = limit
 	case "booking":
+		var booked bool
+		if err := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bookings WHERE lead_id=$1)`, lead.ID).Scan(&booked); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if booked {
+			data["FinishURL"] = "/p/intake/payment?" + url.Values{"lead": {lead.ID}, "step_token": {token}}.Encode()
+			break
+		}
 		format := firstNonEmpty(r.FormValue("format"), r.URL.Query().Get("format"), "in_person")
 		slots, err := s.offerSlots(ctx, "", p.Emergency, "", format)
 		if err != nil {
@@ -104,8 +126,13 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		}
 	case "questionnaire":
 		var feeStatus string
-		if err := s.c.DB.QueryRowContext(ctx, `SELECT fee_status FROM leads WHERE id=$1`, lead.ID).Scan(&feeStatus); err == nil && feeStatus == "fee due" {
-			data["Message"] = publicFeeDueMessage
+		if err := s.c.DB.QueryRowContext(ctx, `SELECT fee_status FROM leads WHERE id=$1`, lead.ID).Scan(&feeStatus); err == nil {
+			if feeStatus == "fee due" {
+				data["Message"] = publicFeeDueMessage
+			}
+			if feeStatus == "off" {
+				data["Message"] = "No charge was made."
+			}
 		}
 		if err := s.matterVisible(ctx, "", p.MatterID); err != nil {
 			s.fail(w, r, err)

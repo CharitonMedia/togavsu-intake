@@ -5,3 +5,9 @@ pending:
   - runtime: phone.matter_pro_bono_flag
     core: CORE-30
     reason: "The pinned MatterWrite schema advertises pro_bono, but both createMatter and updateMatter ignore true and return pro_bono=false. Staff intake sets the supported billing_type=pro_bono. The separate matter boolean waits for core to honor its public write schema."
+  - runtime: public.portal_invite
+    core: CORE-32
+    reason: "Core task intake-portal-invite must allow a module with client_access:write to invite a new contact through a public step listing grantClientAccess. The request keeps the public step; its refusal is recorded on the lead and staff must give portal access from the contact. Add grantClientAccess to public_operations only after that core change."
+  - runtime: public.contact_address_write
+    core: [CORE-30, CORE-32]
+    reason: "createContactAddress exists but requires a delegated staff viewer; the public step is refused even when the operation is listed. Public intake keeps the address on its lead, records the refusal and asks staff to add it from the contact. The same keyed request can work once core permits public address creation."

@@ -11,9 +11,10 @@ func publicOperation(rt route, op map[string]any) {
 	response := staffObject(staffSchema{"lead_id": text, "step_token": text, "csrf": text})
 	switch rt.Path {
 	case "/api/public/lead":
-		for _, k := range []string{"first_name", "last_name", "email", "phone", "situation", "track", "practice_area_id"} {
+		for _, k := range []string{"first_name", "last_name", "email", "phone", "situation", "track", "practice_area_id", "street_address", "city", "region", "postal_code", "referral_source", "referral_other", "other_party_date_of_birth"} {
 			props[k] = text
 		}
+		props["other_party_date_of_birth"] = staffSchema{"type": "string", "format": "date", "description": "Date of birth for the first named person in others, for family law when known. Kept on the lead and sent to that person's core conflict record."}
 		props["practice_area_id"] = staffSchema{"type": "string", "description": "An active core practice-area id selected from the public form. Missing, inactive and unavailable areas are refused before saving the lead."}
 		props["emergency"], props["consent"], props["others"] = boolean, boolean, staffArray(text)
 		response["properties"].(staffSchema)["recorded_before_payment"] = boolean
@@ -24,7 +25,7 @@ func publicOperation(rt route, op map[string]any) {
 		props["emergency"] = boolean
 	case "/api/public/pay":
 		props["method"], props["payment_token"], props["amount_cents"] = text, staffSchema{"type": "string", "writeOnly": true}, integer
-		response = staffObject(staffSchema{"lead_id": text, "matter_id": text, "contact_id": text, "paid": boolean, "fee_status": text, "amount_cents": integer, "payment_method": text, "payment_id": text, "portal_status": text, "replayed": boolean})
+		response = staffObject(staffSchema{"lead_id": text, "matter_id": text, "contact_id": text, "paid": boolean, "fee_status": text, "amount_cents": integer, "payment_method": text, "payment_id": text, "portal_status": text, "portal_reason": text, "confirmation_status": text, "confirmation_reason": text, "replayed": boolean})
 	case "/api/public/questionnaire":
 		props["answers"] = staffSchema{"type": "object", "additionalProperties": staffObject(staffSchema{"value": staffSchema{}, "unknown": boolean})}
 		response = staffObject(staffSchema{"lead_id": text, "state": text})
@@ -38,5 +39,5 @@ func publicOperation(rt route, op map[string]any) {
 		}
 		op["requestBody"] = staffSchema{"required": true, "content": staffSchema{"application/json": staffSchema{"schema": staffObject(props, required...)}, "application/x-www-form-urlencoded": staffSchema{"schema": staffObject(props, required...)}}}
 	}
-	op["responses"] = staffSchema{"200": staffResponse("Success", response), "201": staffResponse("Created", response), "303": staffSchema{"description": "Follow Location to the next public page"}, "422": staffResponse("Correct the request", staffObject(staffSchema{"code": text, "message": text}))}
+	op["responses"] = staffSchema{"200": staffResponse("Success", response), "201": staffResponse("Created", response), "303": staffSchema{"description": "Follow Location to the next public page"}, "409": staffResponse("Review the current consultation fee before a new charge", staffObject(staffSchema{"code": text, "message": text})), "422": staffResponse("Correct the request", staffObject(staffSchema{"code": text, "message": text}))}
 }

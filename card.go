@@ -64,7 +64,7 @@ func (s *Server) authorizeCard(ctx context.Context, tok, key, provider, digest, 
 	// These refusals happen before the processor. No financial outcome needs
 	// recovery, so a new attempt may use the current fee and a fresh core key.
 	var feeRefused bool
-	if err := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM card_rejections WHERE intent_id=$1 AND code IN ('consult_fee_off','consult_fee_unset'))`, intent).Scan(&feeRefused); err != nil {
+	if err := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM card_rejections WHERE intent_id=$1 AND code IN ('consult_fee_off','consult_fee_unset','consult_fee_changed'))`, intent).Scan(&feeRefused); err != nil {
 		return result, err
 	}
 	if feeRefused {
@@ -72,7 +72,7 @@ func (s *Server) authorizeCard(ctx context.Context, tok, key, provider, digest, 
 		// remain unusable after this price reset.
 		var used bool
 		if fingerprint != "" {
-			if err := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM card_declines WHERE workflow_key=$1 AND token_sha256=$2 UNION ALL SELECT 1 FROM card_rejections WHERE workflow_key=$1 AND token_sha256=$2 AND code NOT IN ('consult_fee_off','consult_fee_unset'))`, key, fingerprint).Scan(&used); err != nil {
+			if err := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM card_declines WHERE workflow_key=$1 AND token_sha256=$2 UNION ALL SELECT 1 FROM card_rejections WHERE workflow_key=$1 AND token_sha256=$2 AND code NOT IN ('consult_fee_off','consult_fee_unset','consult_fee_changed'))`, key, fingerprint).Scan(&used); err != nil {
 				return result, err
 			}
 		}
@@ -179,7 +179,7 @@ func (s *Server) authorizeCard(ctx context.Context, tok, key, provider, digest, 
 				result, err = prior, nil
 			case token != "" && fingerprint == originalFingerprint:
 				result, err = s.lawPayCharge(ctx, tok, key, intent, token, amount)
-				if isCode(err, "consult_fee_off") || isCode(err, "consult_fee_unset") {
+				if feeRefusal(err) {
 					rejected = true
 					return result, err
 				}
@@ -222,6 +222,26 @@ func (s *Server) authorizeCard(ctx context.Context, tok, key, provider, digest, 
 		if token == "" {
 			return result, unprocessable("Enter card details through the payment processor before trying a new card.", nil)
 		}
+		// This branch starts an unsent intent. Recovery above must never reprice.
+		var priceRefusal error
+		if terms.FeeType != "" {
+			fees, feeErr := s.consultFees(ctx, tok)
+			if feeErr != nil {
+				return result, feeErr
+			}
+			current, feeErr := fees.amount(terms.FeeType == feeEmergency)
+			if feeErr != nil || current != amount {
+				status := http.StatusConflict
+				code, message := "consult_fee_changed", "The consultation fee has changed. Review the current fee, then try again."
+				if feeErr != nil {
+					var body map[string]any
+					status, body = statusOf(feeErr)
+					code, message = str(body, "code"), feeErr.Error()
+				}
+				priceRefusal = &coreError{Status: status, Code: code, Detail: message}
+			}
+		}
+
 		tx, txErr := s.c.DB.BeginTx(ctx, nil)
 		if txErr != nil {
 			return result, txErr
@@ -263,6 +283,10 @@ func (s *Server) authorizeCard(ctx context.Context, tok, key, provider, digest, 
 		rejected = false
 		originalFingerprint = fingerprint
 		result = modulekit.ProcessorPaymentResult{}
+		if priceRefusal != nil {
+			rejected = true
+			return result, s.rejectFeeIntent(ctx, key, intent, fingerprint, priceRefusal)
+		}
 		if provider == coreLawPay {
 			if err := s.bindLawPayCharge(ctx, key, intent, terms.FeeType, terms.ContactID); err != nil {
 				return result, err
@@ -271,7 +295,7 @@ func (s *Server) authorizeCard(ctx context.Context, tok, key, provider, digest, 
 		} else {
 			err = s.callHdr(ctx, http.MethodPost, path+"authorize", tok, hdr, modulekit.ProcessorPaymentWrite{IntentID: intent, AmountCents: modulekit.Cents(amount), Destination: "operating", PaymentToken: token}, &result)
 		}
-		if isCode(err, "consult_fee_off") || isCode(err, "consult_fee_unset") {
+		if feeRefusal(err) {
 			rejected = true
 			if provider == coreLawPay {
 				return result, err

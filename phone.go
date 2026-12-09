@@ -192,6 +192,34 @@ func (s *Server) phoneIntakeAPI(w http.ResponseWriter, r *http.Request, v viewer
 	if key := strings.TrimSpace(r.Header.Get("Idempotency-Key")); key != "" {
 		in.IdempotencyKey = key
 	}
+	// A fresh browser form carries both displayed prices, so switching Emergency
+	// still submits the price staff saw. Existing intents remain recovery-only.
+	if wantsPage(r) != "" && in.Method == "card" {
+		quote := "quoted_standard_cents"
+		if in.Emergency {
+			quote = "quoted_emergency_cents"
+		}
+		quoted, knownQuote := num(m, quote)
+		if _, hasQuote := m[quote]; hasQuote {
+			var exists bool
+			err := s.c.DB.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM card_intents i WHERE workflow_key=$1 AND (NULLIF(result_json,'')::jsonb->>'status'='approved' OR (COALESCE(NULLIF(result_json,'')::jsonb->>'status','')<>'declined' AND NOT EXISTS(SELECT 1 FROM card_rejections r WHERE r.intent_id=i.intent_id) AND EXISTS(SELECT 1 FROM card_tokens t WHERE t.workflow_key=i.workflow_key))))`, in.IdempotencyKey).Scan(&exists)
+			if err == nil && !exists {
+				var fees consultFees
+				fees, err = s.consultFees(r.Context(), v.Token)
+				if err == nil && fees.Enabled {
+					var current int
+					current, err = fees.amount(in.Emergency)
+					if err == nil && (!knownQuote || quoted != current) {
+						err = conflictErr("consult_fee_changed", "The consultation fee has changed. Review the current fee, then try again.", nil)
+					}
+				}
+			}
+			if err != nil {
+				s.renderPhone(w, r, v, in, err)
+				return
+			}
+		}
+	}
 	out, err := s.takeCall(r.Context(), v, in)
 	if err != nil {
 		if wantsPage(r) != "" {
@@ -287,6 +315,12 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 			return nil, err
 		}
 		if existing.Decline == "" {
+			if existing.EventID.Valid {
+				t, _, err := s.loadTerms(ctx, in.IdempotencyKey)
+				if err == nil {
+					s.consultationConfirmation(ctx, v.Token, existing.EventID.String, existing.ContactID, existing.MatterID.String, existing.Method, t.Fee, existing.Portal, "/modules/intake/tabs/home")
+				}
+			}
 			return s.callView(ctx, v, existing, false), nil
 		}
 	}
@@ -309,7 +343,7 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	}
 	var fee int
 	var originalProvider string
-	err = s.c.DB.QueryRowContext(ctx, `SELECT amount_cents,provider_module_id FROM card_intents WHERE workflow_key=$1 AND NOT EXISTS(SELECT 1 FROM card_rejections r WHERE r.intent_id=card_intents.intent_id AND r.code IN ('consult_fee_off','consult_fee_unset'))`, in.IdempotencyKey).Scan(&fee, &originalProvider)
+	err = s.c.DB.QueryRowContext(ctx, `SELECT amount_cents,provider_module_id FROM card_intents WHERE workflow_key=$1 AND NOT EXISTS(SELECT 1 FROM card_rejections r WHERE r.intent_id=card_intents.intent_id AND r.code IN ('consult_fee_off','consult_fee_unset','consult_fee_changed'))`, in.IdempotencyKey).Scan(&fee, &originalProvider)
 	hadCard := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -337,6 +371,9 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	} else if !hadCard && method != "waived" && method != "pro_bono" && method != "none" {
 		fee, err = (feeLookup{s, v.Token}).feeFor(ctx, in.Emergency)
 		if err != nil {
+			if isInputCode(err, "consult_fee_off") || isInputCode(err, "consult_fee_unset") {
+				err = errors.Join(err, s.releaseSlot(context.WithoutCancel(ctx), in.IdempotencyKey))
+			}
 			return nil, err
 		}
 	}
@@ -475,7 +512,7 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 		receipt, err := s.authorizeCard(ctx, v.Token, in.IdempotencyKey, provider, requestDigest, in.PaymentToken, in.AmountCents, chargeTerms{FeeType: lawPayFeeType(in.Emergency), ContactID: in.ContactID}, legacyDigest)
 		if err != nil {
 			var failure *inputError
-			if errors.As(err, &failure) && failure.Code == "card_rejected" {
+			if errors.As(err, &failure) && failure.Code == "card_rejected" || feeRefusal(err) {
 				return nil, errors.Join(err, s.releaseSlot(context.WithoutCancel(ctx), in.IdempotencyKey))
 			}
 			return nil, err
@@ -662,6 +699,9 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 			portalMsg = portalMessage
 		}
 	}
+	if eventID != "" {
+		s.consultationConfirmation(ctx, v.Token, eventID, contactID, matterID, method, in.AmountCents, portalStatus, "/modules/intake/tabs/home")
+	}
 	id := newID()
 	hitsJSON, err := json.Marshal(map[string]any{
 		"names": append([]string{strings.TrimSpace(in.First + " " + in.Last)}, in.Others...),
@@ -684,6 +724,9 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 		"id": id, "contact_id": contactID, "matter_id": matterID, "payment_method": method,
 		"payment_id": firstNonEmpty(paymentID, operatingPaymentID), "calendar_event_id": eventID, "portal_status": portalStatus,
 		"conflict_hits": json.RawMessage(hitsJSON), "idempotency_key": in.IdempotencyKey, "forced": in.Force,
+	}
+	if eventID != "" {
+		out["confirmation_status"], out["confirmation_reason"] = s.confirmationOutcome(ctx, eventID)
 	}
 	if videoJoin != "" {
 		out["video_join_url"] = videoJoin
@@ -878,6 +921,7 @@ func (s *Server) callView(ctx context.Context, v viewer, c storedCall, fresh boo
 	}
 	if c.EventID.Valid {
 		out["calendar_event_id"] = c.EventID.String
+		out["confirmation_status"], out["confirmation_reason"] = s.confirmationOutcome(ctx, c.EventID.String)
 		var format string
 		err := s.c.DB.QueryRowContext(ctx, `SELECT format FROM bookings WHERE calendar_event_id=$1`, c.EventID.String).Scan(&format)
 		if err == nil && format == "video" {
@@ -1025,7 +1069,9 @@ func (s *Server) location(ctx context.Context, tok string) *time.Location {
 	return loc
 }
 
-func (s *Server) conflictPeople(ctx context.Context, tok, matterID, key string, names []string) ([]any, error) {
+// Dates, when supplied, align with names. An empty date omits that field
+// from the create request; public intake supplies it only for the named other party.
+func (s *Server) conflictPeople(ctx context.Context, tok, matterID, key string, names []string, dates ...string) ([]any, error) {
 	own := map[string]bool{}
 	for i, name := range names {
 		name = strings.TrimSpace(name)
@@ -1036,6 +1082,9 @@ func (s *Server) conflictPeople(ctx context.Context, tok, matterID, key string, 
 			ID string `json:"id"`
 		}
 		body := map[string]any{"name": name, "source": "intake", "relationship": "other", "scope": "matter", "matter_id": matterID}
+		if i < len(dates) && dates[i] != "" {
+			body["date_of_birth"] = dates[i]
+		}
 		if err := s.callIdem(ctx, http.MethodPost, "/api/v1/conflict-records", tok, key+":conflict:"+strconvI(i), body, &record); err != nil {
 			return nil, err
 		}

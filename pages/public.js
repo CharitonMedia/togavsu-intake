@@ -21,7 +21,11 @@
       const response = await fetch(form.action, {method: 'POST', credentials: 'include', body: new URLSearchParams(new FormData(form))});
       if (response.ok) { window.location.assign(response.url); return; }
       if (response.status === 402) {form.elements.payment_token.value = '';if(form.elements.processor_token)form.elements.processor_token.value = '';}
-      const result = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const markup = await response.text();
+      const result = new DOMParser().parseFromString(markup, 'text/html');
+      if (result.querySelector('[data-code=consult_fee_changed]') || result.querySelector('[data-code=card_rejected]')) {
+        document.open(); document.write(markup); document.close(); return;
+      }
       const message = result.querySelector('.problem');
       throw new Error(message ? message.textContent : 'Your appointment could not be confirmed. Retry here; do not pay again.');
     } catch (error) {

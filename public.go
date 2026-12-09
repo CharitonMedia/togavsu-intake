@@ -38,24 +38,30 @@ type leadRow struct {
 }
 
 type leadPayload struct {
-	Attorney   string   `json:"attorney_user_id,omitempty"`
-	Nonce      string   `json:"nonce"`
-	Track      string   `json:"track"`
-	Date       string   `json:"date"`
-	Time       string   `json:"time"`
-	Format     string   `json:"format"`
-	Emergency  bool     `json:"emergency"`
-	Paid       bool     `json:"paid"`
-	Attempts   int      `json:"attempts"`
-	CardTries  int      `json:"card_tries"`
-	LastCardOK bool     `json:"last_card_ok"`
-	MatterID   string   `json:"matter_id"`
-	First      string   `json:"first"`
-	Last       string   `json:"last"`
-	Email      string   `json:"email"`
-	Phone      string   `json:"phone"`
-	Situation  string   `json:"situation"`
-	Others     []string `json:"others"`
+	StreetAddress string   `json:"street_address,omitempty"`
+	City          string   `json:"city,omitempty"`
+	Region        string   `json:"region,omitempty"`
+	PostalCode    string   `json:"postal_code,omitempty"`
+	Referral      string   `json:"referral_source,omitempty"`
+	OtherPartyDOB string   `json:"other_party_date_of_birth,omitempty"`
+	Attorney      string   `json:"attorney_user_id,omitempty"`
+	Nonce         string   `json:"nonce"`
+	Track         string   `json:"track"`
+	Date          string   `json:"date"`
+	Time          string   `json:"time"`
+	Format        string   `json:"format"`
+	Emergency     bool     `json:"emergency"`
+	Paid          bool     `json:"paid"`
+	Attempts      int      `json:"attempts"`
+	CardTries     int      `json:"card_tries"`
+	LastCardOK    bool     `json:"last_card_ok"`
+	MatterID      string   `json:"matter_id"`
+	First         string   `json:"first"`
+	Last          string   `json:"last"`
+	Email         string   `json:"email"`
+	Phone         string   `json:"phone"`
+	Situation     string   `json:"situation"`
+	Others        []string `json:"others"`
 }
 
 func (s *Server) publicStart(w http.ResponseWriter, r *http.Request) {
@@ -165,8 +171,15 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	if dob := str(m, "other_party_date_of_birth"); dob != "" {
+		if _, err := time.Parse(time.DateOnly, dob); err != nil {
+			s.fail(w, r, unprocessable("Enter the other party's date of birth as a valid date.", nil))
+			return
+		}
+	}
 	id := newID()
 	payload := leadPayload{Nonce: st.Nonce, Track: str(m, "track"),
+		StreetAddress: str(m, "street_address"), City: str(m, "city"), Region: str(m, "region"), PostalCode: str(m, "postal_code"), Referral: firstNonEmpty(str(m, "referral_other"), str(m, "referral_source")), OtherPartyDOB: str(m, "other_party_date_of_birth"),
 		First: firstNonEmpty(str(m, "given_name"), str(m, "first_name")), Last: firstNonEmpty(str(m, "family_name"), str(m, "last_name")),
 		Email: strings.ToLower(str(m, "email")), Phone: str(m, "phone"), Situation: str(m, "situation"), Emergency: truth(m, "emergency"),
 		Others: othersOf(m)}
@@ -409,11 +422,15 @@ func (s *Server) publicPay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if lead.Step == "booked" || lead.Step == "paid" {
+		followup := s.publicBookingFollowup(r.Context(), lead, p)
 		if wantsPage(r) != "" {
 			s.publicRedirect(w, r, "questionnaire", lead.ID, stepString(r))
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"lead_id": lead.ID, "matter_id": p.MatterID, "paid": p.Paid, "replayed": true})
+		for k, v := range map[string]any{"lead_id": lead.ID, "matter_id": p.MatterID, "paid": p.Paid, "replayed": true} {
+			followup[k] = v
+		}
+		writeJSON(w, http.StatusOK, followup)
 		return
 	}
 	ctx := r.Context()
@@ -421,7 +438,7 @@ func (s *Server) publicPay(w http.ResponseWriter, r *http.Request) {
 		ctx = context.WithValue(ctx, publicBrowserKey{}, true)
 	}
 	out, err := s.payPublic(ctx, lead, p, m)
-	if wantsPage(r) != "" && isCode(err, "consult_fee_unset") {
+	if wantsPage(r) != "" && (isCode(err, "consult_fee_unset") || isCode(err, "consult_fee_off")) {
 		out, err = s.payPublic(context.WithValue(ctx, publicFeeDueKey{}, true), lead, p, map[string]any{})
 	}
 	if err != nil {
@@ -483,7 +500,7 @@ func (s *Server) payPublic(ctx context.Context, lead leadRow, p leadPayload, m m
 	}
 	var fee int
 	var provider, storedReceipt string
-	err = s.c.DB.QueryRowContext(ctx, `SELECT amount_cents,provider_module_id,result_json FROM card_intents WHERE workflow_key=$1 AND NOT EXISTS(SELECT 1 FROM card_rejections r WHERE r.intent_id=card_intents.intent_id AND r.code IN ('consult_fee_off','consult_fee_unset'))`, key).Scan(&fee, &provider, &storedReceipt)
+	err = s.c.DB.QueryRowContext(ctx, `SELECT amount_cents,provider_module_id,result_json FROM card_intents WHERE workflow_key=$1 AND NOT EXISTS(SELECT 1 FROM card_rejections r WHERE r.intent_id=card_intents.intent_id AND r.code IN ('consult_fee_off','consult_fee_unset','consult_fee_changed'))`, key).Scan(&fee, &provider, &storedReceipt)
 	hadCard := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -515,8 +532,8 @@ func (s *Server) payPublic(ctx context.Context, lead leadRow, p leadPayload, m m
 	if feeDue {
 		fee, provider = zero, ""
 	}
-	if sent, ok := num(m, "amount_cents"); ok && sent != fee {
-		return nil, unprocessable("The consultation fee has changed. Reload this page to see the current fee, then try again.", nil)
+	if sent, ok := num(m, "amount_cents"); ok && sent != fee && feesEnabled && !feeDue && !hadTerms {
+		return nil, &inputError{Status: http.StatusUnprocessableEntity, Code: "consult_fee_changed", Msg: "The consultation fee has changed. Review the current fee, then try again."}
 	}
 	if a := str(m, "practice_area_id"); a != "" && a != areaOf(lead) {
 		return nil, unprocessable("The practice area is fixed on the lead.", nil)
@@ -654,6 +671,18 @@ func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, 
 	if err := s.createEmail(ctx, "", lead.ID+":email", contact.ID, p.Email); err != nil {
 		return nil, err
 	}
+	if p.StreetAddress != "" {
+		err := s.callIdem(ctx, http.MethodPost, "/api/v1/contact-addresses", "", lead.ID+":address", map[string]any{"contact_id": contact.ID, "label": "home", "primary": true, "line1": p.StreetAddress, "city": p.City, "region": p.Region, "postal_code": p.PostalCode}, nil)
+		status, reason := "made", ""
+		if err != nil {
+			status, reason = "not_made", followupReason(err)+" The street address is saved on this lead. Add it from the contact."
+			s.c.Log.Printf("intake: public contact address not saved: %v", err)
+			s.alertIntakeFollowup(ctx, "address:"+lead.ID, "Street address saved on the intake lead. Add it from the contact.", "/modules/intake/tabs/start?lead="+lead.ID)
+		}
+		if _, err := s.c.DB.ExecContext(ctx, `INSERT INTO lead_contact_details(lead_id,address_status,address_reason) VALUES($1,$2,$3) ON CONFLICT(lead_id) DO UPDATE SET address_status=EXCLUDED.address_status,address_reason=EXCLUDED.address_reason`, lead.ID, status, reason); err != nil {
+			s.c.Log.Print("intake: contact address outcome could not be saved")
+		}
+	}
 	matter, err := s.createMatter(ctx, "", lead.ID+":matter", strings.TrimSpace(p.First+" "+p.Last), areaOf(lead), opened)
 	if err != nil {
 		return nil, err
@@ -669,6 +698,12 @@ func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, 
 	if err := s.createParty(ctx, "", lead.ID+":party", matter.ID, contact.ID); err != nil {
 		return nil, err
 	}
+	if p.Referral != "" {
+		if err := s.createNote(ctx, "", lead.ID+":referral", matter.ID, "Intake referral", "How the client heard about the firm: "+p.Referral); err != nil {
+			return nil, err
+		}
+	}
+
 	var paymentID string
 	if method == "card" {
 		if proc == coreLawPay {
@@ -706,7 +741,7 @@ func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, 
 	if err := s.insertBooking(ctx, lead.ID, "", matter.ID, eventID, p.Format, start, dur); err != nil {
 		return nil, err
 	}
-	hits, err := s.conflictPeople(ctx, "", matter.ID, lead.ID, append([]string{p.First + " " + p.Last}, p.Others...))
+	hits, err := s.conflictPeople(ctx, "", matter.ID, lead.ID, append([]string{p.First + " " + p.Last}, p.Others...), "", p.OtherPartyDOB)
 	if err != nil {
 		return nil, err
 	}
@@ -736,7 +771,7 @@ func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, 
 	}
 	if method == "unpaid" {
 		if err := s.alertPublicFeeDue(ctx, lead.ID); err != nil {
-			return nil, err
+			s.c.Log.Print("intake: fee due notification failed; booking saved")
 		}
 	}
 	if _, err := s.c.DB.ExecContext(ctx, `UPDATE leads SET contact_id=$2,matter_id=$3,step_reached=$7,payload_json=$4,conflict_hits_json=$5,fee_status=$8,paid=$9,updated_at=$6 WHERE id=$1`, lead.ID, contact.ID, matter.ID, string(raw), string(hitsRaw), s.now(), step, feeStatus, p.Paid); err != nil {
@@ -746,11 +781,12 @@ func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, 
 	if err := s.releaseSlot(ctx, lead.ID); err != nil {
 		s.c.Log.Print("intake: completed booking slot release failed")
 	}
-	portal := portalMade
-	if err := s.grantPortal(ctx, "", lead.ID+":portal", contact.ID, p.Email); err != nil {
-		portal = portalNotMade
+	lead.ContactID = sql.NullString{String: contact.ID, Valid: true}
+	out := s.publicBookingFollowup(ctx, lead, p)
+	for k, v := range map[string]any{"lead_id": lead.ID, "matter_id": matter.ID, "contact_id": contact.ID, "paid": p.Paid, "fee_status": feeStatus, "amount_cents": fee, "payment_method": method, "payment_id": paymentID, "video_join_url": videoJoin, "video_message": videoMessage} {
+		out[k] = v
 	}
-	return map[string]any{"lead_id": lead.ID, "matter_id": matter.ID, "contact_id": contact.ID, "paid": p.Paid, "fee_status": feeStatus, "amount_cents": fee, "payment_method": method, "payment_id": paymentID, "portal_status": portal, "video_join_url": videoJoin, "video_message": videoMessage}, nil
+	return out, nil
 }
 
 func (s *Server) publicSlots(w http.ResponseWriter, r *http.Request) {
@@ -886,6 +922,10 @@ func jsonField(raw []byte, key string) string {
 func othersOf(m map[string]any) []string {
 	var others []string
 	switch raw := m["others"].(type) {
+	case string:
+		if strings.TrimSpace(raw) != "" {
+			others = append(others, strings.TrimSpace(raw))
+		}
 	case []any:
 		for _, item := range raw {
 			switch p := item.(type) {

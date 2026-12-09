@@ -72,7 +72,7 @@ permissions:
     reason: Check whether a questionnaire recipient can sign in to the client portal.
   - scope: mail:send
     required: false
-    reason: Email a questionnaire recipient the client portal link.
+    reason: Email consultation confirmations and questionnaire portal links.
   - scope: client_access:write
     required: false
     reason: Make the client portal account after the matter exists.
@@ -113,6 +113,7 @@ public_operations:
   - createContact
   - createContactPhone
   - createContactEmail
+  - createContactAddress
   - listContact
   - createMatter
   - createMatterParty
@@ -133,7 +134,6 @@ public_operations:
   - putFileChunk
   - completeFileUpload
   - publishFile
-  - grantClientAccess
   - getFirmProfile
 widgets:
   - id: new-intake-week
@@ -231,6 +231,10 @@ help:
         The public flow at `/p/intake/start` walks orientation, triage, booking, payment and questionnaire. Card amounts are set on the server. The public and phone forms use core's secure card window for built-in LawPay. Turn the public flow on with the Public intake flow on checkbox in Admin > Modules. Core consultation fees in Admin > Payments apply to every method. When fees are off, public intake goes from booking to the questionnaire without payment.
 
         Practice-area cards show active names from core. The chosen core id is checked before the lead is saved. With no active areas, online intake asks the client to call the firm. Open Intake settings to see why; an admin must activate a practice area in core. GET /m/intake/api/settings/status returns the same availability and explanation as the settings page.
+        Intake settings also shows whether consultation charging is on and the current standard and emergency prices from core. Change them in Admin > Payments.
+        A new card after a decline or refusal uses the current consultation fee. If the price changed, review it before paying. Recover an approved or uncertain payment with the same key; do not pay again.
+        Public intake saves street address, ZIP, referral source and the other party's date of birth on the lead. The core snapshot refuses public contact-address writes; staff must add the saved address from the contact. Public portal invitations also wait on core task intake-portal-invite. The lead shows each outcome and what staff must do.
+        Consultation confirmations use core mail and include the appointment in the firm's time zone, format, location and amount paid. The portal link is included when access was made. Failed mail and portal access never undo the booking. Lead and call details show the confirmation outcome; staff receive a follow-up notice when notifications are approved.
     - id: forms
       title: Forms and questionnaires
       keywords: [form, questionnaire, upload, SSN]
@@ -369,6 +373,9 @@ settings:
     type: string
     default: "1.0"
 notifications:
+  - kind: followup
+    label: Intake follow-up
+    default_channels: [in_app, email]
   - kind: payment_outage
     label: Public intake payment outage
     default_channels: [in_app, email]

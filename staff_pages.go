@@ -114,12 +114,12 @@ func (s *Server) widgetPage(w http.ResponseWriter, r *http.Request, v viewer) {
 }
 
 func (s *Server) renderPhone(w http.ResponseWriter, r *http.Request, v viewer, in phoneRequest, problem error) {
-	if isInputCode(problem, "card_declined") {
-		// A confirmed decline charged nothing. Staff can correct this form or
+	if isInputCode(problem, "card_declined") || isInputCode(problem, "card_rejected") || feeRefusal(problem) {
+		// A confirmed decline or fee refusal charged nothing. Staff can correct this form or
 		// choose another method without changing the original payment attempt.
 		in.IdempotencyKey = newID()
 	}
-	areas, err := s.practiceAreas(r.Context(), v.Token)
+	areas, err := s.activeStaffPracticeAreas(r.Context(), v.Token)
 	if err != nil {
 		s.fail(w, r, err)
 		return
