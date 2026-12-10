@@ -17,9 +17,9 @@ func TestStaffOpenAPI(t *testing.T) {
 	}
 	paths := doc["paths"].(map[string]any)
 	for _, rt := range []struct{ method, path string }{
-		{"post", "/api/phone-intake"}, {"get", "/api/phone-intake/{id}"}, {"post", "/api/phone-intake/{id}/portal-retry"}, {"post", "/api/calls/{id}/portal"}, {"get", "/api/home"}, {"get", "/api/leads/{id}"}, {"post", "/api/leads/{id}/resolve"}, {"get", "/api/slots"}, {"get", "/api/payment-methods"}, {"get", "/api/widget/week"}, {"get", "/api/settings/status"},
+		{"post", "/api/phone-intake"}, {"get", "/api/phone-intake/{id}"}, {"post", "/api/phone-intake/{id}/portal-retry"}, {"post", "/api/calls/{id}/portal"}, {"get", "/api/home"}, {"get", "/api/leads/{id}"}, {"post", "/api/leads/{id}/resolve"}, {"get", "/api/slots"}, {"get", "/api/payment-methods"}, {"get", "/api/widget/week"}, {"get", "/api/settings/status"}, {"get", "/api/phone-intake/options"},
 	} {
-		op := paths[Prefix+rt.path].(map[string]any)[rt.method].(map[string]any)
+		op := paths[rt.path].(map[string]any)[rt.method].(map[string]any)
 		responses := op["responses"].(map[string]any)
 		schema := responses["200"].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
 		if schema["type"] != "object" || len(schema["properties"].(map[string]any)) == 0 {
@@ -31,7 +31,7 @@ func TestStaffOpenAPI(t *testing.T) {
 			}
 		}
 	}
-	phone := paths[Prefix+"/api/phone-intake"].(map[string]any)["post"].(map[string]any)
+	phone := paths["/api/phone-intake"].(map[string]any)["post"].(map[string]any)
 	request := phone["requestBody"].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
 	required := map[string]bool{}
 	for _, name := range request["required"].([]any) {

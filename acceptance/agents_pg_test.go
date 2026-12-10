@@ -13,12 +13,14 @@ import (
 // each of them under /m/intake and lists them in its OpenAPI document and help guide.
 var screenActions = []struct{ method, path string }{
 	{"POST", "/api/phone-intake"},
+	{"GET", "/api/phone-intake/options"},
 	{"GET", "/api/phone-intake/{id}"},
 	{"POST", "/api/phone-intake/{id}/portal-retry"},
 	{"GET", "/api/slots"},
 	{"GET", "/api/payment-methods"},
 	{"GET", "/api/matters/{matter_id}/questionnaires"},
 	{"POST", "/api/matters/{matter_id}/questionnaires"},
+	{"GET", "/api/sends"},
 	{"GET", "/api/sends/{id}"},
 	{"POST", "/api/sends/{id}/autosave"},
 	{"POST", "/api/sends/{id}/answers"},
@@ -79,8 +81,13 @@ func TestMODITK17Agents(t *testing.T) {
 		t.Fatal("agent phone intake wrote no matter")
 	}
 	home := agent.Do("GET", at("/api/openapi.json", tok), nil)
-	if home.Code != http.StatusOK || !strings.Contains(home.Body, "/api/phone-intake") || !strings.Contains(home.Body, "/m/intake/api/phone-intake") {
+	if home.Code != http.StatusOK || !strings.Contains(home.Body, "/api/phone-intake") {
 		t.Fatalf("agent openapi: %d %s", home.Code, home.Body)
+	}
+	// Paths are relative to the server url, so /api/phone-intake is /m/intake/api/phone-intake.
+	servers, _ := home.JSON["servers"].([]any)
+	if len(servers) != 1 || servers[0].(map[string]any)["url"] != "/m/"+intake.ID {
+		t.Fatalf("agent openapi servers: %v", home.JSON["servers"])
 	}
 }
 

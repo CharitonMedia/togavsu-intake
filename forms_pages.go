@@ -320,48 +320,12 @@ func (s *Server) clientQuestionnairePage(w http.ResponseWriter, r *http.Request,
 		s.renderClientSend(w, r, v, id, nil, nil, "", http.StatusOK)
 		return
 	}
-	matter := firstNonEmpty(r.URL.Query().Get("matter_id"), v.MatterID)
-	contact := ""
-	if v.client() && !v.firm() {
-		me, err := s.currentClient(r.Context(), v)
-		if err != nil {
-			s.fail(w, r, err)
-			return
-		}
-		contact = me.Contact
-		r = r.WithContext(context.WithValue(r.Context(), clientIdentityKey{}, me))
-	}
-	rows, err := s.c.DB.QueryContext(r.Context(), `SELECT id FROM form_sends WHERE state <> 'closed' AND ($1='' OR matter_id=$1) AND ($2='' OR contact_id=$2) ORDER BY created_at DESC`, matter, contact)
+	ctx, sends, err := s.openSends(r.Context(), v, firstNonEmpty(r.URL.Query().Get("matter_id"), v.MatterID))
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			s.fail(w, r, err)
-			return
-		}
-		ids = append(ids, id)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	sends := []map[string]any{}
-	for _, id := range ids {
-		view, err := s.sendView(r.Context(), id, v, false)
-		if err == nil {
-			sends = append(sends, view)
-		} else if status, _ := statusOf(err); status != http.StatusNotFound {
-			s.fail(w, r, err)
-			return
-		}
-	}
+	r = r.WithContext(ctx)
 	if len(sends) == one {
 		s.renderClientSend(w, r, v, sends[zero]["id"].(string), nil, nil, "", http.StatusOK)
 		return
@@ -568,4 +532,56 @@ func requiredControls(markup string, sc forms.Screen, answers forms.Answers) str
 		}
 		return tag
 	})
+}
+
+// openSends lists the questionnaires that are not closed and that v can open, newest
+// first, on one matter or all. A client sees only sends to their own contact. The
+// returned context carries the client's identity for later send reads.
+func (s *Server) openSends(ctx context.Context, v viewer, matter string) (context.Context, []map[string]any, error) {
+	contact := ""
+	if v.client() && !v.firm() {
+		me, err := s.currentClient(ctx, v)
+		if err != nil {
+			return ctx, nil, err
+		}
+		contact = me.Contact
+		ctx = context.WithValue(ctx, clientIdentityKey{}, me)
+	}
+	rows, err := s.c.DB.QueryContext(ctx, `SELECT id FROM form_sends WHERE state <> 'closed' AND ($1='' OR matter_id=$1) AND ($2='' OR contact_id=$2) ORDER BY created_at DESC`, matter, contact)
+	if err != nil {
+		return ctx, nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return ctx, nil, err
+		}
+		ids = append(ids, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return ctx, nil, err
+	}
+	sends := []map[string]any{}
+	for _, id := range ids {
+		view, err := s.sendView(ctx, id, v, false)
+		if err == nil {
+			sends = append(sends, view)
+		} else if status, _ := statusOf(err); status != http.StatusNotFound {
+			return ctx, nil, err
+		}
+	}
+	return ctx, sends, nil
+}
+
+func (s *Server) openSendsAPI(w http.ResponseWriter, r *http.Request, v viewer) {
+	_, sends, err := s.openSends(r.Context(), v, firstNonEmpty(r.URL.Query().Get("matter_id"), v.MatterID))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": sends})
 }

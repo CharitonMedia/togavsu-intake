@@ -76,7 +76,7 @@ func TestCombinedHomeOpenAPI(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/api/home", Prefix + "/api/home"} {
+	for _, path := range []string{"/api/home"} {
 		op := doc["paths"].(map[string]any)[path].(map[string]any)["get"].(map[string]any)
 		schema := op["responses"].(map[string]any)["200"].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
 		props := schema["properties"].(map[string]any)

@@ -37,7 +37,11 @@ func questionnaireSchemas(rt route, op map[string]any) {
 	if strings.Contains(rt.Path, "/forms") {
 		response = obj(map[string]any{"id": str, "title": str, "slug": str, "version": integer, "version_id": str, "definition": formDefinitionSchema(), "archived": boolean, "created_at": str, "updated_at": str, "previous_version_id": str, "triage_maps": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "array", "items": str}}, "disqualifiers": map[string]any{"type": "array", "items": obj(map[string]any{"field_id": str, "op": str, "value": map[string]any{}, "message": str})}})
 	}
-	if rt.Method == "GET" && (rt.Path == "/api/forms" || strings.Contains(rt.Path, "/questionnaires")) {
+	if rt.Method == "GET" && rt.Path == "/api/sends" {
+		params, _ := op["parameters"].([]map[string]any)
+		op["parameters"] = append(params, map[string]any{"name": "matter_id", "in": "query", "description": "Only this matter. A client token for a matter uses that matter.", "schema": str})
+	}
+	if rt.Method == "GET" && (rt.Path == "/api/forms" || rt.Path == "/api/sends" || strings.Contains(rt.Path, "/questionnaires")) {
 		response = obj(map[string]any{"data": map[string]any{"type": "array", "items": response}, "portal": str})
 	}
 	if strings.HasSuffix(rt.Path, "/preview") {
