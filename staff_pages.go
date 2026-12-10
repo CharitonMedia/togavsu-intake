@@ -1,6 +1,7 @@
 package intake
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -119,12 +120,7 @@ func (s *Server) renderPhone(w http.ResponseWriter, r *http.Request, v viewer, i
 		// choose another method without changing the original payment attempt.
 		in.IdempotencyKey = newID()
 	}
-	areas, err := s.activeStaffPracticeAreas(r.Context(), v.Token)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	st, err := s.settings(r.Context())
+	opts, err := s.phoneOptions(r.Context(), v)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -154,26 +150,17 @@ func (s *Server) renderPhone(w http.ResponseWriter, r *http.Request, v viewer, i
 	} else {
 		feeText = "Consultation fee: " + money(amount) + "."
 	}
-	var referrals []string
-	if err := json.Unmarshal([]byte(st["referral_sources_json"]), &referrals); err != nil {
-		s.fail(w, r, unprocessable("Set the referral source choices in Intake settings.", nil))
-		return
-	}
+	referrals, areas, limit := opts.ReferralSources, opts.PracticeAreas, opts.SituationLength
 	other := in.Referral
 	for _, referral := range referrals {
 		if referral == in.Referral {
 			other = ""
 		}
 	}
-	limit, err := s.intSetting(r.Context(), "situation_length")
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
 	if len(in.Others) == 0 {
 		in.Others = []string{""}
 	}
-	data := map[string]any{"Title": "New intake call", "Referrals": referrals, "OtherReferral": other, "Context": contextToken(r), "CSRF": firstNonEmpty(r.Header.Get(modulekit.FrameSessionCSRFHeader), r.FormValue("csrf")), "Input": in, "Methods": methods, "Card": card, "Processor": processor, "Note": note, "Areas": areas, "Limit": limit, "Fees": fees, "FeeText": feeText, "DefaultAttorney": st["booking_attorney_user_id"]}
+	data := map[string]any{"Title": "New intake call", "Referrals": referrals, "OtherReferral": other, "Context": contextToken(r), "CSRF": firstNonEmpty(r.Header.Get(modulekit.FrameSessionCSRFHeader), r.FormValue("csrf")), "Input": in, "Methods": methods, "Card": card, "Processor": processor, "Note": note, "Areas": areas, "Limit": limit, "Fees": fees, "FeeText": feeText, "DefaultAttorney": opts.DefaultAttorneyUserID}
 	status := http.StatusOK
 	if problem != nil {
 		var body map[string]any
@@ -184,4 +171,44 @@ func (s *Server) renderPhone(w http.ResponseWriter, r *http.Request, v viewer, i
 		data["Matters"] = body["matters"]
 	}
 	s.render(w, status, "phone", data)
+}
+
+// phoneOptions are the choices the phone intake form offers. The form and GET
+// /api/phone-intake/options read them here, so a bot sees what staff see.
+type phoneOptions struct {
+	PracticeAreas         []practiceArea `json:"practice_areas"`
+	ReferralSources       []string       `json:"referral_sources"`
+	SituationLength       int            `json:"situation_length"`
+	DefaultAttorneyUserID string         `json:"default_attorney_user_id"`
+	Formats               []string       `json:"formats"`
+}
+
+func (s *Server) phoneOptions(ctx context.Context, v viewer) (phoneOptions, error) {
+	areas, err := s.activeStaffPracticeAreas(ctx, v.Token)
+	if err != nil {
+		return phoneOptions{}, err
+	}
+	st, err := s.settings(ctx)
+	if err != nil {
+		return phoneOptions{}, err
+	}
+	var referrals []string
+	if err := json.Unmarshal([]byte(st["referral_sources_json"]), &referrals); err != nil {
+		return phoneOptions{}, unprocessable("Set the referral source choices in Intake settings.", nil)
+	}
+	limit, err := s.intSetting(ctx, "situation_length")
+	if err != nil {
+		return phoneOptions{}, err
+	}
+	return phoneOptions{PracticeAreas: areas, ReferralSources: referrals, SituationLength: limit,
+		DefaultAttorneyUserID: st["booking_attorney_user_id"], Formats: []string{"in_person", "video", "telephone"}}, nil
+}
+
+func (s *Server) phoneOptionsAPI(w http.ResponseWriter, r *http.Request, v viewer) {
+	opts, err := s.phoneOptions(r.Context(), v)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, opts)
 }

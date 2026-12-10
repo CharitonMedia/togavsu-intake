@@ -46,6 +46,8 @@ func staffOperation(rt route, op map[string]any, params []map[string]any) {
 			"then": staffSchema{"if": staffObject(staffSchema{"emergency": staffSchema{"const": true}}, "emergency"), "then": staffSchema{"required": []string{"quoted_emergency_cents"}}, "else": staffSchema{"required": []string{"quoted_standard_cents"}}},
 		}}
 		params = append(params, staffParameter("Idempotency-Key", "header", "Required unless idempotency_key is supplied in the body.", text))
+	case "/api/phone-intake/options":
+		response = staffObject(staffSchema{"practice_areas": staffArray(staffObject(staffSchema{"id": text, "name": text, "active": boolean}, "id", "name")), "referral_sources": staffArray(text), "situation_length": integer, "default_attorney_user_id": text, "formats": staffArray(text)}, "practice_areas", "referral_sources", "situation_length", "formats")
 	case "/api/phone-intake/{id}":
 		response = call
 	case "/api/phone-intake/{id}/portal-retry", "/api/calls/{id}/portal":
@@ -69,7 +71,11 @@ func staffOperation(rt route, op map[string]any, params []map[string]any) {
 	default:
 		return
 	}
-	op["parameters"] = params
+	if len(params) > 0 {
+		op["parameters"] = params
+	} else {
+		delete(op, "parameters")
+	}
 	responses := map[string]any{"400": staffResponse("Missing quoted amount", errorSchema), "200": staffResponse("Success", response), "401": staffResponse("Sign in through Togavsu", errorSchema), "403": staffResponse("Permission refused", errorSchema), "404": staffResponse("Record unavailable", errorSchema), "409": staffResponse("Duplicate choice or retry required", errorSchema), "422": staffResponse("Correct the request", errorSchema), "502": staffResponse("Core unavailable; retry the same operation", errorSchema)}
 	if request != nil {
 		op["requestBody"] = staffSchema{"required": rt.Path == "/api/phone-intake", "content": staffSchema{"application/json": staffSchema{"schema": request}, "application/x-www-form-urlencoded": staffSchema{"schema": request}}}

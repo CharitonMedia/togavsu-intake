@@ -3,15 +3,16 @@ package intake
 import (
 	"net/http"
 	"regexp"
-	"sort"
 	"strings"
 )
 
 // route is one page or JSON endpoint. Every JSON endpoint is listed in the module's
 // OpenAPI document at /api/openapi.json, so an agent reaches what a person reaches.
 type route struct {
-	Method  string
-	Path    string
+	Method string
+	Path   string
+	// Op is the operationId in openapi.json; the core names the matching bot tool after it.
+	Op      string
 	Summary string
 	Kind    audience
 	Page    bool
@@ -24,7 +25,7 @@ type route struct {
 func (s *Server) routes() []route {
 	rs := []route{
 		{Method: "GET", Path: "/lead", Summary: "Open an intake lead", Page: true, h: s.leadPage},
-		{Method: "GET", Path: "/api/leads/{id}", Summary: "Read an intake lead and its linked records", h: s.leadAPI},
+		{Method: "GET", Path: "/api/leads/{id}", Op: "getLead", Summary: "Read an intake lead and its linked records", h: s.leadAPI},
 		{Method: "GET", Path: "/home", Summary: "Intake home: leads, submitted questionnaires and flags", Page: true, h: s.homePage},
 		{Method: "GET", Path: "/phone-intake", Summary: "Phone intake form", Page: true, h: s.phonePage},
 		{Method: "GET", Path: "/phone-intake/{id}", Summary: "One phone intake, with portal retry", Page: true, h: s.phoneDetailPage},
@@ -32,59 +33,61 @@ func (s *Server) routes() []route {
 		{Method: "GET", Path: "/matter/questionnaires", Summary: "Matter questionnaires tab", Page: true, h: s.matterQuestionnairesPage},
 		{Method: "GET", Path: "/matter/send", Summary: "Send a questionnaire", Page: true, h: s.sendPage},
 		{Method: "GET", Path: "/settings", Summary: "Intake settings and public availability", Page: true, h: s.settingsPage},
-		{Method: "GET", Path: "/api/settings/status", Summary: "Public practice-area availability, current consultation fees and setup explanation", h: s.settingsStatusAPI},
+		{Method: "GET", Path: "/api/settings/status", Op: "getSettingsStatus", Summary: "Public practice-area availability, current consultation fees and setup explanation", h: s.settingsStatusAPI},
 		{Method: "GET", Path: "/forms", Summary: "Form editor", Page: true, h: s.formsPage},
 		{Method: "GET", Path: "/forms/{id}", Summary: "Edit one form", Page: true, h: s.formPage},
 		{Method: "GET", Path: "/forms/{id}/preview", Summary: "Preview a form", Page: true, h: s.previewPage},
 		{Method: "GET", Path: "/forms/new", Summary: "Create an intake form", Kind: audAdmin, Page: true, h: s.newFormPage},
 		{Method: "GET", Path: "/matter/answers/{id}", Summary: "Read and edit questionnaire answers", Page: true, h: s.answersPage},
-		{Method: "POST", Path: "/api/forms/{id}/copy", Summary: "Copy a form", Kind: audAdmin, h: s.copyFormAPI},
-		{Method: "POST", Path: "/api/forms/{id}/archive", Summary: "Archive a form", Kind: audAdmin, h: s.archiveFormAPI},
+		{Method: "POST", Path: "/api/forms/{id}/copy", Op: "copyForm", Summary: "Copy a form", Kind: audAdmin, h: s.copyFormAPI},
+		{Method: "POST", Path: "/api/forms/{id}/archive", Op: "archiveForm", Summary: "Archive a form", Kind: audAdmin, h: s.archiveFormAPI},
 
 		{Method: "GET", Path: "/client/questionnaire", Summary: "Client questionnaire", Kind: audClient, Page: true, h: s.clientQuestionnairePage},
 
-		{Method: "POST", Path: "/api/leads/{id}/resolve", Summary: "Resolve an intake payment attempt needing staff attention", h: s.resolveApprovalAPI},
-		{Method: "GET", Path: "/api/home", Summary: "List leads, submitted questionnaires and flagged answers", h: s.homeAPI},
-		{Method: "GET", Path: "/api/widget/week", Summary: "Count new intake this week", h: s.widgetAPI},
-		{Method: "GET", Path: "/api/payment-methods", Summary: "Payment methods; card is hidden when no processor is linked", h: s.paymentMethodsAPI},
-		{Method: "POST", Path: "/api/phone-intake", Summary: "Take or retry a phone intake; admin retries with original details adopt approved workflows with an audit", h: s.phoneIntakeAPI},
-		{Method: "GET", Path: "/api/phone-intake/{id}", Summary: "One phone intake, including conflict hits and portal status", h: s.phoneDetailAPI},
-		{Method: "POST", Path: "/api/phone-intake/{id}/portal-retry", Summary: "Retry making the client portal account", h: s.retryPortalAPI},
-		{Method: "POST", Path: "/api/calls/{id}/portal", Summary: "Retry making the client portal account", h: s.retryPortalAPI},
-		{Method: "GET", Path: "/api/slots", Summary: "Consult slots the booking rules and the calendar allow", h: s.slotsAPI},
+		{Method: "POST", Path: "/api/leads/{id}/resolve", Op: "resolveLead", Summary: "Resolve an intake payment attempt needing staff attention", h: s.resolveApprovalAPI},
+		{Method: "GET", Path: "/api/home", Op: "getHome", Summary: "List leads, submitted questionnaires and flagged answers", h: s.homeAPI},
+		{Method: "GET", Path: "/api/widget/week", Op: "getWeekCount", Summary: "Count new intake this week", h: s.widgetAPI},
+		{Method: "GET", Path: "/api/payment-methods", Op: "listPaymentMethods", Summary: "Payment methods; card is hidden when no processor is linked", h: s.paymentMethodsAPI},
+		{Method: "POST", Path: "/api/phone-intake", Op: "takePhoneIntake", Summary: "Take or retry a phone intake; admin retries with original details adopt approved workflows with an audit", h: s.phoneIntakeAPI},
+		{Method: "GET", Path: "/api/phone-intake/options", Op: "getPhoneIntakeOptions", Summary: "Choices for a phone intake: practice areas, referral sources, situation length and default booking attorney", h: s.phoneOptionsAPI},
+		{Method: "GET", Path: "/api/phone-intake/{id}", Op: "getPhoneIntake", Summary: "One phone intake, including conflict hits and portal status", h: s.phoneDetailAPI},
+		{Method: "POST", Path: "/api/phone-intake/{id}/portal-retry", Op: "retryPhoneIntakePortal", Summary: "Retry making the client portal account", h: s.retryPortalAPI},
+		{Method: "POST", Path: "/api/calls/{id}/portal", Op: "retryCallPortal", Summary: "Retry making the client portal account", h: s.retryPortalAPI},
+		{Method: "GET", Path: "/api/slots", Op: "listSlots", Summary: "Consult slots the booking rules and the calendar allow", h: s.slotsAPI},
 
-		{Method: "GET", Path: "/api/matters/{matter_id}/questionnaires", Summary: "Questionnaires on a matter, with progress, answers and flags", h: s.matterQuestionnairesAPI},
-		{Method: "POST", Path: "/api/matters/{matter_id}/questionnaires", Summary: "Send a questionnaire to the client", h: s.sendQuestionnaireAPI},
-		{Method: "POST", Path: "/api/matters/{matter_id}/request-details", Summary: "Ask the client for details", h: s.requestDetailsAPI},
-		{Method: "POST", Path: "/api/sends", Summary: "Send a questionnaire to the client", h: s.sendCreateAPI},
-		{Method: "GET", Path: "/api/sends/{id}", Summary: "One questionnaire send, answers and edit history", Kind: audEither, h: s.sendAPI},
-		{Method: "POST", Path: "/api/sends/{id}/answers", Summary: "Autosave questionnaire answers", Kind: audEither, h: s.autosaveAPI},
-		{Method: "POST", Path: "/api/sends/{id}/autosave", Summary: "Autosave questionnaire answers", Kind: audEither, h: s.autosaveAPI},
-		{Method: "POST", Path: "/api/sends/{id}/submit", Summary: "Submit a questionnaire; it stays editable", Kind: audEither, h: s.submitAPI},
-		{Method: "GET", Path: "/api/sends/{id}/answers/{question_id}", Summary: "Read one answer; sensitive values stay masked", Kind: audEither, h: s.answerAPI},
-		{Method: "POST", Path: "/api/sends/{id}/answers/{question_id}", Summary: "Edit one answer as staff; the edit is audited", h: s.editAnswerAPI},
-		{Method: "POST", Path: "/api/sends/{id}/uploads", Summary: "Upload a file answer onto the matter", Kind: audEither, h: s.uploadAPI},
-		{Method: "DELETE", Path: "/api/sends/{id}/uploads/{upload_id}", Summary: "Delete an upload the caller created", Kind: audEither, h: s.deleteUploadAPI},
-		{Method: "DELETE", Path: "/api/uploads/{id}", Summary: "Delete an upload the caller created", Kind: audEither, h: s.deleteUploadAPI},
+		{Method: "GET", Path: "/api/matters/{matter_id}/questionnaires", Op: "listMatterQuestionnaires", Summary: "Questionnaires on a matter, with progress, answers and flags", h: s.matterQuestionnairesAPI},
+		{Method: "POST", Path: "/api/matters/{matter_id}/questionnaires", Op: "sendMatterQuestionnaire", Summary: "Send a questionnaire to the client", h: s.sendQuestionnaireAPI},
+		{Method: "POST", Path: "/api/matters/{matter_id}/request-details", Op: "requestDetails", Summary: "Ask the client for details", h: s.requestDetailsAPI},
+		{Method: "GET", Path: "/api/sends", Op: "listOpenSends", Summary: "Open questionnaires the caller can see (matter_id); a client sees only their own", Kind: audEither, h: s.openSendsAPI},
+		{Method: "POST", Path: "/api/sends", Op: "createSend", Summary: "Send a questionnaire to the client", h: s.sendCreateAPI},
+		{Method: "GET", Path: "/api/sends/{id}", Op: "getSend", Summary: "One questionnaire send, answers and edit history", Kind: audEither, h: s.sendAPI},
+		{Method: "POST", Path: "/api/sends/{id}/answers", Op: "saveSendAnswers", Summary: "Autosave questionnaire answers", Kind: audEither, h: s.autosaveAPI},
+		{Method: "POST", Path: "/api/sends/{id}/autosave", Op: "autosaveSend", Summary: "Autosave questionnaire answers", Kind: audEither, h: s.autosaveAPI},
+		{Method: "POST", Path: "/api/sends/{id}/submit", Op: "submitSend", Summary: "Submit a questionnaire; it stays editable", Kind: audEither, h: s.submitAPI},
+		{Method: "GET", Path: "/api/sends/{id}/answers/{question_id}", Op: "getSendAnswer", Summary: "Read one answer; sensitive values stay masked", Kind: audEither, h: s.answerAPI},
+		{Method: "POST", Path: "/api/sends/{id}/answers/{question_id}", Op: "editSendAnswer", Summary: "Edit one answer as staff; the edit is audited", h: s.editAnswerAPI},
+		{Method: "POST", Path: "/api/sends/{id}/uploads", Op: "uploadSendFile", Summary: "Upload a file answer onto the matter", Kind: audEither, h: s.uploadAPI},
+		{Method: "DELETE", Path: "/api/sends/{id}/uploads/{upload_id}", Op: "deleteSendUpload", Summary: "Delete an upload the caller created", Kind: audEither, h: s.deleteUploadAPI},
+		{Method: "DELETE", Path: "/api/uploads/{id}", Op: "deleteUpload", Summary: "Delete an upload the caller created", Kind: audEither, h: s.deleteUploadAPI},
 
-		{Method: "GET", Path: "/api/forms", Summary: "List intake forms", h: s.formsAPI},
-		{Method: "POST", Path: "/api/forms", Summary: "Create a form", Kind: audAdmin, h: s.createFormAPI},
-		{Method: "GET", Path: "/api/forms/{id}", Summary: "Get a form and its current version", h: s.formAPI},
-		{Method: "POST", Path: "/api/forms/{id}", Summary: "Save a new form version; older answers keep their version", Kind: audAdmin, h: s.saveFormAPI},
-		{Method: "POST", Path: "/api/forms/{id}/versions", Summary: "Save a new form version; older answers keep their version", Kind: audAdmin, h: s.saveFormAPI},
-		{Method: "GET", Path: "/api/forms/{id}/preview", Summary: "Preview a form as staff, client or public", h: s.previewAPI},
+		{Method: "GET", Path: "/api/forms", Op: "listForms", Summary: "List intake forms", h: s.formsAPI},
+		{Method: "POST", Path: "/api/forms", Op: "createForm", Summary: "Create a form", Kind: audAdmin, h: s.createFormAPI},
+		{Method: "GET", Path: "/api/forms/{id}", Op: "getForm", Summary: "Get a form and its current version", h: s.formAPI},
+		{Method: "POST", Path: "/api/forms/{id}", Op: "saveForm", Summary: "Save a new form version; older answers keep their version", Kind: audAdmin, h: s.saveFormAPI},
+		{Method: "POST", Path: "/api/forms/{id}/versions", Op: "saveFormVersion", Summary: "Save a new form version; older answers keep their version", Kind: audAdmin, h: s.saveFormAPI},
+		{Method: "GET", Path: "/api/forms/{id}/preview", Op: "previewForm", Summary: "Preview a form as staff, client or public", h: s.previewAPI},
 
 		{Method: "GET", Path: "/start", Summary: "Public intake orientation", Public: true, public: s.publicStart},
 		{Method: "GET", Path: "/triage", Summary: "Public intake triage", Public: true, public: s.publicTriage},
 		{Method: "GET", Path: "/booking", Summary: "Public intake booking", Public: true, public: s.publicBooking},
 		{Method: "GET", Path: "/payment", Summary: "Public intake payment", Public: true, public: s.publicPayment},
 		{Method: "GET", Path: "/questionnaire", Summary: "Public intake questionnaire", Public: true, public: s.publicQuestionnaire},
-		{Method: "POST", Path: "/api/public/questionnaire", Summary: "Submit the booked intake questionnaire", Public: true, public: s.publicQuestionnaireSubmit},
-		{Method: "POST", Path: "/api/public/step", Summary: "Issue the next public step token", Public: true, public: s.publicStep},
-		{Method: "POST", Path: "/api/public/lead", Summary: "Record the public lead before payment", Public: true, public: s.publicLead},
-		{Method: "POST", Path: "/api/public/book", Summary: "Hold a consult slot on the public flow", Public: true, public: s.publicBook},
-		{Method: "POST", Path: "/api/public/pay", Summary: "Pay the server-set consult amount", Public: true, public: s.publicPay},
-		{Method: "GET", Path: "/api/public/slots", Summary: "Public consult slots", Public: true, public: s.publicSlots},
+		{Method: "POST", Path: "/api/public/questionnaire", Op: "publicSubmitQuestionnaire", Summary: "Submit the booked intake questionnaire", Public: true, public: s.publicQuestionnaireSubmit},
+		{Method: "POST", Path: "/api/public/step", Op: "publicNextStep", Summary: "Issue the next public step token", Public: true, public: s.publicStep},
+		{Method: "POST", Path: "/api/public/lead", Op: "publicCreateLead", Summary: "Record the public lead before payment", Public: true, public: s.publicLead},
+		{Method: "POST", Path: "/api/public/book", Op: "publicBookSlot", Summary: "Hold a consult slot on the public flow", Public: true, public: s.publicBook},
+		{Method: "POST", Path: "/api/public/pay", Op: "publicPay", Summary: "Pay the server-set consult amount", Public: true, public: s.publicPay},
+		{Method: "GET", Path: "/api/public/slots", Op: "publicListSlots", Summary: "Public consult slots", Public: true, public: s.publicSlots},
 	}
 	for i := range rs {
 		if rs[i].Public {
@@ -103,6 +106,12 @@ func (s *Server) routes() []route {
 var pathParam = regexp.MustCompile(`\{([a-z_]+)\}`)
 
 func (s *Server) openapi(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.openapiDoc())
+}
+
+// openapiDoc lists every JSON endpoint in Server.routes. Paths are relative to the
+// server url /m/intake, so each operation appears once with its own operationId.
+func (s *Server) openapiDoc() map[string]any {
 	paths := map[string]map[string]any{}
 	for _, rt := range s.routes() {
 		if rt.Page || !strings.HasPrefix(rt.Path, "/api/") || rt.Path == "/api/{$}" || rt.Path == "/api/openapi.json" {
@@ -135,29 +144,17 @@ func (s *Server) openapi(w http.ResponseWriter, r *http.Request) {
 		}
 		staffOperation(rt, op, params)
 		publicOperation(rt, op)
+		op["operationId"] = rt.Op
 		paths[p][strings.ToLower(rt.Method)] = op
-		// Agents and the help guide also look up paths under /m/intake/.
-		framed := "/m/" + ID + p
-		if paths[framed] == nil {
-			paths[framed] = map[string]any{}
-		}
-		paths[framed][strings.ToLower(rt.Method)] = op
 	}
-	keys := make([]string, zero, len(paths))
-	for k := range paths {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	ordered := map[string]any{}
-	for _, k := range keys {
-		ordered[k] = paths[k]
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"openapi": "3.1.0",
-		"info":    map[string]string{"title": "Togavsu Intake", "version": Version},
+		"info": map[string]string{"title": "Togavsu Intake", "version": Version,
+			"description": "Agent API of the Intake module, served by the core under " + Prefix + "/api/. Staff and client calls carry the viewer's " + contextHeader + " header, and the module acts only as that viewer can. Public calls carry step_token instead."},
+		"servers": []map[string]string{{"url": Prefix}},
 		"components": map[string]any{"securitySchemes": map[string]any{"context": map[string]string{
 			"type": "apiKey", "in": "header", "name": contextHeader}}},
 		"security": []map[string][]string{{"context": {}}},
-		"paths":    ordered,
-	})
+		"paths":    paths,
+	}
 }
