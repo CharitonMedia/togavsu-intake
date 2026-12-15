@@ -1,7 +1,7 @@
 # Intake: staff phone intake, public intake flow, and questionnaires with uploads.
 id: intake
 name: Intake
-version: "1.0.0"
+version: "1.0.1"
 author: Chariton Media
 homepage: https://github.com/CharitonMedia/togavsu-intake
 license: Same as Togavsu
