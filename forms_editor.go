@@ -126,7 +126,11 @@ func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, v viewer, 
 	b.WriteString("</fieldset>")
 	d["Editor"] = template.HTML(strings.ReplaceAll(b.String(), `name="edit.triage.`, `name="triage.`))
 	d["Preview"] = template.HTML(renderDef(def, forms.AudienceStaff))
-	s.render(w, status, "form", d)
+	back := "/forms/new"
+	if id != "" {
+		back = "/forms/" + id
+	}
+	s.renderScreen(w, r, v, status, "form", layoutForm, back, d, false)
 }
 
 var conditionOps = []string{"eq", "neq", "in", "exists", "notExists", "gt", "lt", "gte", "lte", "countEq", "countNeq", "countGt", "countLt", "countGte", "countLte"}

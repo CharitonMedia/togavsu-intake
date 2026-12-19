@@ -31,10 +31,10 @@ func (s *Server) homePage(w http.ResponseWriter, r *http.Request, v viewer) {
 		return
 	}
 
-	s.render(w, http.StatusOK, "home", map[string]any{
+	s.renderScreen(w, r, v, http.StatusOK, "home", layoutHome, r.URL.Path, map[string]any{
 		"Title": "Intake", "Context": contextToken(r), "CSRF": r.Header.Get(modulekit.FrameSessionCSRFHeader), "Message": r.URL.Query().Get("message"),
 		"Leads": leads, "Next": staffHomeURL(v.Token, next), "Submitted": submitted, "Flags": flags,
-	})
+	}, false)
 }
 
 func (s *Server) phonePage(w http.ResponseWriter, r *http.Request, v viewer) {
@@ -94,7 +94,7 @@ func (s *Server) phoneDetailPage(w http.ResponseWriter, r *http.Request, v viewe
 	}
 	_ = json.Unmarshal([]byte(row.Hits), &conflicts)
 	data["Hits"] = conflicts.Hits
-	s.render(w, http.StatusOK, "phone_detail", data)
+	s.renderScreen(w, r, v, http.StatusOK, "phone_detail", layoutCall, r.URL.Path, data, false)
 }
 
 func (s *Server) widgetPage(w http.ResponseWriter, r *http.Request, v viewer) {
@@ -170,7 +170,7 @@ func (s *Server) renderPhone(w http.ResponseWriter, r *http.Request, v viewer, i
 		data["Contacts"] = body["contacts"]
 		data["Matters"] = body["matters"]
 	}
-	s.render(w, status, "phone", data)
+	s.renderScreen(w, r, v, status, "phone", layoutPhone, "/phone-intake", data, true)
 }
 
 // phoneOptions are the choices the phone intake form offers. The form and GET

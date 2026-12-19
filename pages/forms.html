@@ -1,23 +1,15 @@
-{{define "questionnaire_lists"}}
-<h2>Submitted</h2>
-<ul>{{range .Submitted}}<li data-send="{{.id}}"><a href="{{link $.Context (printf "/matter/answers/%s" .id)}}">{{.client_name}}. {{.matter_number}} {{.matter_name}}. {{.form_name}}</a>, {{.date}}</li>{{else}}<li>No submitted questionnaires.</li>{{end}}</ul>
-<h2>Flagged</h2>
-<ul>{{range .Flags}}<li><a href="{{link $.Context (printf "/matter/answers/%s" .send_id)}}">{{.client_name}}. {{.matter_number}} {{.matter_name}}. {{.form_name}}</a>, {{.date}}. {{.message}}</li>{{else}}<li>No flagged answers.</li>{{end}}</ul>
-{{end}}
-
 {{define "matter_q"}}{{template "head" .}}
-<p>{{.Matter}}</p>
-<p><a href="{{link .Context (printf "/matter/send?matter_id=%s" .MatterID)}}">Send another</a></p>
-{{range .Sends}}<section>
-<h2><a href="{{link $.Context (printf "/matter/answers/%s" .id)}}">{{.form_name}}</a></h2>
+{{template "layout" .Layout}}
+{{template "foot" .}}{{end}}
+{{define "matter_q.matter"}}<p>{{.Matter}}</p>
+<p><a href="{{link .Context (printf "/matter/send?matter_id=%s" .MatterID)}}">Send another</a></p>{{end}}
+{{define "matter_q.sends"}}{{range .Sends}}<section>
+<h3><a href="{{link $.Context (printf "/matter/answers/%s" .id)}}">{{.form_name}}</a></h3>
 <p>{{.client_name}}. Sent {{.sent_at}}. {{.state_label}}. Version {{.version}}.</p>
 <ul>{{range .screens}}<li>{{.title}}: {{.answered}} of {{.total}} answered</li>{{end}}</ul>
 {{range .flags}}<p class="problem">{{.message}}</p>{{end}}
-</section>{{else}}<p>No questionnaires have been sent.</p>{{end}}
-<details><summary>Request details from the client</summary>
-<form method="post" action="{{prefix}}/api/matters/{{.MatterID}}/request-details"><input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/matter/questionnaires"><input type="hidden" name="idempotency_key" value="{{.Key}}"><label>Details needed <textarea name="message" required></textarea></label><button type="submit">Request details</button></form>
-</details>
-{{template "foot" .}}{{end}}
+</section>{{else}}<p>No questionnaires have been sent.</p>{{end}}{{end}}
+{{define "matter_q.request"}}<form method="post" action="{{prefix}}/api/matters/{{.MatterID}}/request-details"><input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/matter/questionnaires"><input type="hidden" name="idempotency_key" value="{{.Key}}"><label>Details needed <textarea name="message" required></textarea></label><button type="submit">Request details</button></form>{{end}}
 
 {{define "send"}}{{template "head" .}}
 {{if .Problem}}<p class="problem" role="alert">{{.Problem}}</p>{{end}}
@@ -39,31 +31,32 @@
 {{template "foot" .}}{{end}}
 
 {{define "forms"}}{{template "head" .}}
-{{if .Admin}}<p><a href="{{link .Context "/forms/new"}}">Create form</a></p>{{end}}
+{{template "layout" .Layout}}
+{{template "foot" .}}{{end}}
+{{define "forms.list"}}{{if .Admin}}<p><a href="{{link .Context "/forms/new"}}">Create form</a></p>{{end}}
 <table><thead><tr><th>Form</th><th>Current version</th><th>Created</th><th>Updated</th><th>State</th></tr></thead><tbody>
 {{range .Forms}}<tr><td><a href="{{link $.Context (printf "/forms/%s" .id)}}">{{.title}}</a></td><td>{{.version}}</td><td>{{.created_at}}</td><td>{{.updated_at}}</td><td>{{if .archived}}Archived{{else}}Active{{end}}</td></tr>{{end}}
-</tbody></table>
-<details><summary>General intake questionnaire</summary>{{.Seed}}</details>
-{{if .Admin}}<details><summary>Current module settings</summary><dl>{{range $key, $value := .Settings}}<dt>{{$key}}</dt><dd>{{$value}}</dd>{{end}}</dl></details>{{end}}
-{{template "foot" .}}{{end}}
+</tbody></table>{{end}}
+{{define "forms.seed"}}<details><summary>General intake questionnaire</summary>{{.Seed}}</details>{{end}}
+{{define "forms.module"}}{{if .Admin}}<details><summary>Current module settings</summary><dl>{{range $key, $value := .Settings}}<dt>{{$key}}</dt><dd>{{$value}}</dd>{{end}}</dl></details>{{end}}{{end}}
 
 {{define "form"}}{{template "head" .}}
-<p>{{if .Version}}Current version {{.Version}}. Saving makes a new version. Existing answers keep their version.{{else}}This form has not been saved.{{end}}</p>
 {{if .Problem}}<p class="problem" role="alert">{{.Problem}}</p>{{end}}
-{{if .ID}}<p>Preview: <a href="{{link .Context (printf "/forms/%s/preview?audience=staff" .ID)}}">Staff</a>, <a href="{{link .Context (printf "/forms/%s/preview?audience=client" .ID)}}">Client</a>, <a href="{{link .Context (printf "/forms/%s/preview?audience=public" .ID)}}">Public</a></p>{{end}}
-{{if .Admin}}
+{{template "layout" .Layout}}
+<p><a href="{{link .Context "/forms"}}">Back to forms</a></p>
+{{template "foot" .}}{{end}}
+{{define "form.version"}}<p>{{if .Version}}Current version {{.Version}}. Saving makes a new version. Existing answers keep their version.{{else}}This form has not been saved.{{end}}</p>
+{{if .ID}}<p>Preview: <a href="{{link .Context (printf "/forms/%s/preview?audience=staff" .ID)}}">Staff</a>, <a href="{{link .Context (printf "/forms/%s/preview?audience=client" .ID)}}">Client</a>, <a href="{{link .Context (printf "/forms/%s/preview?audience=public" .ID)}}">Public</a></p>{{end}}{{end}}
+{{define "form.editor"}}{{if .Admin}}
 <form method="post" action="{{prefix}}/api/forms{{if .ID}}/{{.ID}}{{end}}">
 <input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/forms"><input type="hidden" name="idempotency_key" value="{{.Key}}"><input type="hidden" name="draft" value="{{.Draft}}">
 {{.Editor}}
 <button type="submit" name="editor_action" value="save">{{if .Version}}Save new version{{else}}Create form{{end}}</button>
-</form>
-{{if .ID}}
+</form>{{else}}<p>Only admins can change forms.</p>{{.Preview}}{{end}}{{end}}
+{{define "form.manage"}}{{if and .Admin .ID}}
 <form method="post" action="{{prefix}}/api/forms/{{.ID}}/copy"><input type="hidden" name="idempotency_key" value="{{.CopyKey}}"><input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/forms"><button type="submit">Copy form</button></form>
 <form method="post" action="{{prefix}}/api/forms/{{.ID}}/archive"><input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/forms"><button type="submit">Archive form</button></form>
-{{end}}
-{{else}}<p>Only admins can change forms.</p>{{.Preview}}{{end}}
-<p><a href="{{link .Context "/forms"}}">Back to forms</a></p>
-{{template "foot" .}}{{end}}
+{{end}}{{end}}
 
 {{define "form_saved"}}{{template "head" .}}
 <p>{{if .Archived}}This form is archived. Existing sends and answers remain available.{{else}}Version {{.Version}} was saved.{{end}}</p>
@@ -73,22 +66,22 @@
 {{define "preview"}}{{template "head" .}}<p>Preview as {{.Audience}}. Answers here are not saved.</p>{{.Body}}{{template "foot" .}}{{end}}
 
 {{define "answers"}}{{template "head" .}}
-<p>{{.Send.client_name}}. {{.Send.matter_number}} {{.Send.matter_name}}. Version {{.Send.version}}.</p>
-<p>Sent {{.Send.sent_at}}. {{.Send.state_label}}.</p>
-{{range .Send.flags}}<p class="problem">{{.message}}</p>{{end}}
-{{range .Sections}}<section><h2>{{.Title}}</h2>
-{{range .Fields}}<h3>{{.Label}}</h3><p class="answer">{{.Value}}</p>
-{{if $.Send.editable}}<details><summary>Edit answer</summary>
-<form method="post" action="{{prefix}}/api/sends/{{$.Send.id}}/answers/{{.ID}}" data-upload="{{prefix}}/api/sends/{{$.Send.id}}/uploads">
-<input type="hidden" name="context" value="{{$.Context}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="_return" value="/matter/answers/{{$.Send.id}}">
-{{.Control}}<button type="submit">Save answer</button></form></details>{{end}}{{end}}</section>{{end}}
-<p id="questionnaire-save-status" role="status"></p>
-<h2>Edit history</h2>
-<ul>{{range .Send.history}}<li>{{.question_label}}. {{.editor_name}} ({{.editor_role}}), {{.created_at}}. Old: {{.old_text}}. New: {{.new_text}}.</li>{{else}}<li>No edits yet.</li>{{end}}</ul>
+{{template "layout" .Layout}}
 <p><a href="{{link .Context (printf "/matter/send?matter_id=%s" .Send.matter_id)}}">Send another</a></p>
 <p><a href="{{link .Context (printf "/matter/questionnaires?matter_id=%s" .Send.matter_id)}}">Back to questionnaires</a></p>
 <script>{{.Repeat}}</script><script>{{.Unknown}}</script><script src="{{prefix}}/static/forms.js" defer></script>
 {{template "foot" .}}{{end}}
+{{define "answers.summary"}}<p>{{.Send.client_name}}. {{.Send.matter_number}} {{.Send.matter_name}}. Version {{.Send.version}}.</p>
+<p>Sent {{.Send.sent_at}}. {{.Send.state_label}}.</p>
+{{range .Send.flags}}<p class="problem">{{.message}}</p>{{end}}{{end}}
+{{define "answers.answers"}}{{range .Sections}}<section><h3>{{.Title}}</h3>
+{{range .Fields}}<h4>{{.Label}}</h4><p class="answer">{{.Value}}</p>
+{{if $.Send.editable}}<details><summary>Edit answer</summary>
+<form method="post" action="{{prefix}}/api/sends/{{$.Send.id}}/answers/{{.ID}}" data-upload="{{prefix}}/api/sends/{{$.Send.id}}/uploads">
+<input type="hidden" name="context" value="{{$.Context}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="_return" value="/matter/answers/{{$.Send.id}}">
+{{.Control}}<button type="submit">Save answer</button></form></details>{{end}}{{end}}</section>{{end}}
+<p id="questionnaire-save-status" role="status"></p>{{end}}
+{{define "answers.history"}}<ul>{{range .Send.history}}<li>{{.question_label}}. {{.editor_name}} ({{.editor_role}}), {{.created_at}}. Old: {{.old_text}}. New: {{.new_text}}.</li>{{else}}<li>No edits yet.</li>{{end}}</ul>{{end}}
 
 {{define "client_sends"}}{{template "head" .}}
 <p>Choose a questionnaire.</p><ul>{{range .Sends}}<li><a href="{{link $.Context (printf "/client/questionnaire?send_id=%s" .id)}}">{{.matter_number}} {{.matter_name}}. {{.form_name}}</a>, sent {{.sent_at}}, {{.state_label}}</li>{{else}}<li>No open questionnaire has been sent. Please contact the firm if you expected one.</li>{{end}}</ul>

@@ -1,7 +1,7 @@
 # Intake: staff phone intake, public intake flow, and questionnaires with uploads.
 id: intake
 name: Intake
-version: "1.0.1"
+version: "1.0.2"
 author: Chariton Media
 homepage: https://github.com/CharitonMedia/togavsu-intake
 license: Same as Togavsu
@@ -43,6 +43,10 @@ permissions:
     reason: Write intake.call_taken, lead_recorded, questionnaire and flagged timeline events.
   - scope: settings:read
     reason: Read core consultation fees, module settings and firm time zone for booking and limits.
+  - scope: layouts:read
+    reason: Show each person's arrangement of each Intake screen.
+  - scope: layouts:write
+    reason: Save each person's changes to how each Intake screen is arranged.
   - scope: users:directory
     reason: Resolve calendar users for occupancy-only availability across matter walls.
   - scope: firm:read
@@ -195,6 +199,99 @@ quick_create:
   - id: phone-intake
     title: New intake call
     path: /phone-intake
+layout_pages:
+  - id: home
+    title: Intake home
+    panels:
+      - id: start
+        title: Start a call
+      - id: leads
+        title: Calls and leads
+      - id: submitted
+        title: Submitted questionnaires
+      - id: flagged
+        title: Flagged answers
+  - id: lead
+    title: Intake lead
+    panels:
+      - id: caller
+        title: Caller
+      - id: details
+        title: Lead details
+      - id: portal
+        title: Portal and confirmation
+      - id: next
+        title: Next steps
+  - id: phone
+    title: New intake call
+    panels:
+      - id: caller
+        title: Caller
+      - id: matter
+        title: Matter
+      - id: appointment
+        title: Appointment
+      - id: payment
+        title: Payment
+      - id: notes
+        title: Call notes
+        side: true
+  - id: call
+    title: Intake call saved
+    panels:
+      - id: summary
+        title: Call summary
+      - id: portal
+        title: Portal and confirmation
+      - id: conflicts
+        title: Advisory conflict hits
+      - id: next
+        title: Next steps
+  - id: questionnaires
+    title: Matter questionnaires
+    panels:
+      - id: matter
+        title: Matter
+      - id: sends
+        title: Questionnaires sent
+      - id: request
+        title: Request details from the client
+  - id: forms
+    title: Intake forms
+    panels:
+      - id: list
+        title: Forms
+      - id: seed
+        title: General intake questionnaire
+      - id: module
+        title: Module settings
+  - id: form
+    title: Edit intake form
+    panels:
+      - id: version
+        title: Version and preview
+      - id: editor
+        title: Form editor
+      - id: manage
+        title: Copy or archive
+  - id: answers
+    title: Questionnaire answers
+    panels:
+      - id: summary
+        title: Summary
+      - id: answers
+        title: Answers
+      - id: history
+        title: Edit history
+  - id: settings
+    title: Intake settings
+    panels:
+      - id: online
+        title: Online intake
+      - id: fees
+        title: Consultation fees
+      - id: module
+        title: Module settings
 help:
   heading: Intake
   pages:
@@ -206,6 +303,8 @@ help:
         Take new matters by phone, on the public intake flow, or with a questionnaire.
 
         **Where it is:** sidebar **Intake**, quick create **New intake call**, and on a matter the **Questionnaires** tab.
+
+        Each Intake screen can be arranged with Customize: move or hide panels and save setups. Agents read and change a screen's layout with GET and PUT `/api/v1/me/layout?page=m.intake.<page>`.
 
         Every screen action is also a JSON endpoint under `/m/intake/api/`, described at `/m/intake/api/openapi.json`.
     - id: phone
@@ -256,6 +355,7 @@ help:
         Forms: GET/POST /m/intake/api/forms; GET/POST /m/intake/api/forms/{id}; POST /m/intake/api/forms/{id}/versions, /copy and /archive; GET /m/intake/api/forms/{id}/preview?audience=staff|client|public. Create, copy and new versions accept an Idempotency-Key header or idempotency_key body field. Reusing a key returns the first result; changed details return 409.
         Questionnaires: GET/POST /m/intake/api/matters/{matter_id}/questionnaires; GET /m/intake/api/sends lists the open questionnaires you can see (add matter_id for one matter; a client sees only their own); POST /m/intake/api/sends; GET /m/intake/api/sends/{id}; POST /m/intake/api/sends/{id}/autosave, /answers and /submit; GET/POST /m/intake/api/sends/{id}/answers/{question_id}; POST /m/intake/api/matters/{matter_id}/request-details. Editing one answer is staff only. Clients use autosave and submit. Send accepts an Idempotency-Key header or idempotency_key body field and send_again confirmation.
         Documents: POST /m/intake/api/sends/{id}/uploads (multipart file and question_id); DELETE /m/intake/api/sends/{id}/uploads/{upload_id} or /m/intake/api/uploads/{id}. GET /m/intake/api/home lists submitted sends and flagged answers with client and matter names.
+        Screen layouts: GET /m/intake/api/layouts/{page} reads your arrangement of an Intake screen (page is home, lead, phone, call, questionnaires, forms, form, answers or settings). POST /m/intake/api/layouts/{page}/panels/{panel}/{op} moves, hides or shows a panel; op is hide, show, up, down, side or main, and the optional past field names the shown panel it moves past. POST /m/intake/api/layouts/{page}/setups saves a setup with name and default. POST /m/intake/api/layouts/{page}/setups/{setup_id}/apply, /default, /rename (with name) and /overwrite open, set as default, rename and replace a saved setup; DELETE /m/intake/api/layouts/{page}/setups/{setup_id} deletes one. POST /m/intake/api/layouts/{page}/reset resets to a setup_id, or to your default setup when it is empty. POST /m/intake/api/layouts/{page}/role-layout with role saves the starting layout for a role; only admins can do that. Each answer is the arrangement after the change. To retry a change after a lost answer, send the same Idempotency-Key header; the change is made once.
         Retry a phone intake with its original caller and matter details and the same idempotency key. Booking choices may change before the keyed calendar write. When an approved intake belongs to another staff member, an admin can adopt it by submitting that retry to `/m/intake/api/phone-intake`; ownership changes are audited with the previous principal, admin principal and time. Adoption is available before the first record write and for completed replays. Partially written workflows must be retried by their original staff member until core supports cross-viewer replay. Do not pay again.
 events: [matter.closed, file.trashed]
 emits: [intake.call_taken, intake.lead_recorded, intake.questionnaire_sent, intake.questionnaire_submitted, intake.flagged]

@@ -288,5 +288,5 @@ func (s *Server) leadPage(w http.ResponseWriter, r *http.Request, v viewer) {
 		s.fail(w, r, err)
 		return
 	}
-	s.render(w, http.StatusOK, "lead", map[string]any{"Title": "Intake lead", "Lead": out, "Context": v.Token, "CallURL": Prefix + "/phone-intake?" + url.Values{"context": {v.Token}, "lead": {r.URL.Query().Get("lead")}}.Encode()})
+	s.renderScreen(w, r, v, http.StatusOK, "lead", layoutLead, r.URL.Path, map[string]any{"Title": "Intake lead", "Lead": out, "Context": v.Token, "CallURL": Prefix + "/phone-intake?" + url.Values{"context": {v.Token}, "lead": {r.URL.Query().Get("lead")}}.Encode()}, false)
 }

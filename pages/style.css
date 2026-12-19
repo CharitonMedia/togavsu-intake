@@ -28,3 +28,9 @@ th, td { padding: .6rem; border-bottom: 1px solid #d6d3d1; vertical-align: top; 
 
 .practice-areas label { padding: .8rem; border: 1px solid #d6d3d1; border-radius: .3rem; cursor: pointer; }
 .practice-areas label:has(input:checked) { border-color: #1c1917; background: #faf7f2; }
+
+/* Screen layouts: panels in the viewer's order, with the core's setup bar. */
+main:has(.matter-grid), main:has(.page-setups) { max-width: 72rem; }
+.matter-grid .panel > fieldset { margin-top: 0; }
+.layout-held { margin: 1rem 0; }
+.layout-held > summary { cursor: pointer; font-weight: bold; }

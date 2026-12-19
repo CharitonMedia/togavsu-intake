@@ -94,5 +94,5 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, v viewer) 
 		}
 		data["Settings"] = settings
 	}
-	s.render(w, http.StatusOK, "settings", data)
+	s.renderScreen(w, r, v, http.StatusOK, "settings", layoutSettings, r.URL.Path, data, false)
 }
