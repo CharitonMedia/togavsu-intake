@@ -1,7 +1,7 @@
 # Intake: staff phone intake, public intake flow, and questionnaires with uploads.
 id: intake
 name: Intake
-version: "1.0.1"
+version: "1.0.2"
 author: Chariton Media
 homepage: https://github.com/CharitonMedia/togavsu-intake
 license: Same as Togavsu
@@ -195,6 +195,99 @@ quick_create:
   - id: phone-intake
     title: New intake call
     path: /phone-intake
+layout_pages:
+  - id: home
+    title: Intake home
+    panels:
+      - id: start
+        title: Start a call
+      - id: leads
+        title: Calls and leads
+      - id: submitted
+        title: Submitted questionnaires
+      - id: flagged
+        title: Flagged answers
+  - id: lead
+    title: Intake lead
+    panels:
+      - id: caller
+        title: Caller
+      - id: details
+        title: Lead details
+      - id: portal
+        title: Portal and confirmation
+      - id: next
+        title: Next steps
+  - id: phone
+    title: New intake call
+    panels:
+      - id: caller
+        title: Caller
+      - id: matter
+        title: Matter
+      - id: appointment
+        title: Appointment
+      - id: payment
+        title: Payment
+      - id: notes
+        title: Call notes
+        side: true
+  - id: call
+    title: Intake call saved
+    panels:
+      - id: summary
+        title: Call summary
+      - id: portal
+        title: Portal and confirmation
+      - id: conflicts
+        title: Advisory conflict hits
+      - id: next
+        title: Next steps
+  - id: questionnaires
+    title: Matter questionnaires
+    panels:
+      - id: matter
+        title: Matter
+      - id: sends
+        title: Questionnaires sent
+      - id: request
+        title: Request details from the client
+  - id: forms
+    title: Intake forms
+    panels:
+      - id: list
+        title: Forms
+      - id: seed
+        title: General intake questionnaire
+      - id: module
+        title: Module settings
+  - id: form
+    title: Edit intake form
+    panels:
+      - id: version
+        title: Version and preview
+      - id: editor
+        title: Form editor
+      - id: manage
+        title: Copy or archive
+  - id: answers
+    title: Questionnaire answers
+    panels:
+      - id: summary
+        title: Summary
+      - id: answers
+        title: Answers
+      - id: history
+        title: Edit history
+  - id: settings
+    title: Intake settings
+    panels:
+      - id: online
+        title: Online intake
+      - id: fees
+        title: Consultation fees
+      - id: module
+        title: Module settings
 help:
   heading: Intake
   pages:
@@ -206,6 +299,8 @@ help:
         Take new matters by phone, on the public intake flow, or with a questionnaire.
 
         **Where it is:** sidebar **Intake**, quick create **New intake call**, and on a matter the **Questionnaires** tab.
+
+        Each Intake screen can be arranged with Customize: move or hide panels and save setups. Agents read and change a screen's layout with GET and PUT `/api/v1/me/layout?page=m.intake.<page>`.
 
         Every screen action is also a JSON endpoint under `/m/intake/api/`, described at `/m/intake/api/openapi.json`.
     - id: phone

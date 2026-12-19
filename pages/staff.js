@@ -2,6 +2,8 @@
   const form = document.getElementById('phone-intake');
   if (!form) return;
   const field = name => form.elements.namedItem(name);
+  // A section the viewer hid stays in the form under Hidden sections; open it when one of its fields needs an answer.
+  form.addEventListener('invalid', event => { const held = event.target.closest('details.layout-held'); if (held) held.open = true; }, true);
   const feeData = JSON.parse(document.getElementById('intake-fees').textContent);
   const feeText = document.getElementById('consult-fee');
   const slotMessage = document.getElementById('slot-message');

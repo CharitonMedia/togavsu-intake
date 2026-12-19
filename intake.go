@@ -25,7 +25,7 @@ import (
 const ID = "intake"
 
 // Version is the module version from the manifest.
-const Version = "1.0.1"
+const Version = "1.0.2"
 
 // Prefix is where the core serves the module's pages.
 const Prefix = "/m/" + ID
@@ -91,6 +91,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /contracts/intake.handoff.v1/start_from_call", s.startFromCall)
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 	m.HandleFunc("GET /static/{name}", s.static)
+	m.Handle("/layout/", modulekit.LayoutFormHandler(s.layoutClient()))
 	return m
 }
 

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
+{{if .Layout}}<link rel="stylesheet" href="{{coreCSS}}">{{end}}
 <link rel="stylesheet" href="{{if .Public}}/p/intake{{else}}{{prefix}}{{end}}/static/style.css">
 <script src="{{if .Public}}/p/intake{{else}}{{prefix}}{{end}}/static/app.js" defer></script>
 </head>
@@ -122,3 +123,12 @@
 {{template "foot" .}}{{end}}
 
 {{define "public_off"}}{{template "head" .}}{{template "foot" .}}{{end}}
+
+{{/* Screen layouts: the setup bar, the panels in the viewer's order, and in Customize the
+hidden panels. A form screen draws layout_bar and layout_hidden outside its form. */}}
+{{define "layout"}}{{template "layout_bar" .}}{{template "layout_grid" .}}{{template "layout_hidden" .}}{{end}}
+{{define "layout_bar"}}{{.Bar}}{{end}}
+{{define "layout_hidden"}}{{.HiddenList}}{{end}}
+{{define "layout_grid"}}<div class="matter-grid{{if not .Side}} one{{end}}" data-layout="{{.Page}}"><div class="matter-main">{{range .Main}}{{template "layout_panel" .}}{{end}}</div>{{if .Side}}<div class="matter-side">{{range .Side}}{{template "layout_panel" .}}{{end}}</div>{{end}}</div>
+{{if .Held}}<details class="layout-held"><summary>Hidden sections. Open to fill them in.</summary>{{range .Held}}{{template "layout_panel" .}}{{end}}</details>{{end}}{{end}}
+{{define "layout_panel"}}<section class="card panel" id="panel-{{.ID}}" data-panel="{{.ID}}"><div class="panel-head"><h2>{{.Title}}</h2>{{.Buttons}}</div>{{.Body}}</section>{{end}}

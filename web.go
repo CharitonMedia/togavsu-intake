@@ -312,6 +312,7 @@ func pageTemplates() (*template.Template, error) {
 	}
 	return template.New("pages").Funcs(template.FuncMap{
 		"prefix":       func() string { return Prefix },
+		"coreCSS":      func() string { return modulekit.CoreStylesheet },
 		"paymentLabel": paymentLabel,
 		"statusLabel":  intakeStatusLabel,
 		"money":        money,
