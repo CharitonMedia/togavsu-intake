@@ -27,3 +27,29 @@
     });
   });
 })();
+
+// Context tokens last five minutes. When a page script asks the frame for a fresh one,
+// the setup bar, the Customize buttons and their links move to the new token too, so a
+// layout change after the refresh still goes through and comes back to this screen.
+(function () {
+  if (window.parent === window) return;
+  var coreOrigin = new URL(document.baseURI).origin;
+  function retoken(value, token) {
+    try {
+      var u = new URL(value, document.baseURI);
+      if (!u.searchParams.has("context")) return value;
+      u.searchParams.set("context", token);
+      return u.pathname + u.search + u.hash;
+    } catch (_) {
+      return value;
+    }
+  }
+  window.addEventListener("message", function (event) {
+    if (event.source !== window.parent || event.origin !== coreOrigin || !event.data) return;
+    if (event.data.type !== "togavsu:context.token" || typeof event.data.token !== "string" || !event.data.token) return;
+    var token = event.data.token;
+    document.querySelectorAll('#page-setups input[name="context"], form.panel-op input[name="context"]').forEach(function (input) { input.value = token; });
+    document.querySelectorAll('#page-setups input[name="back"], form.panel-op input[name="back"]').forEach(function (input) { input.value = retoken(input.value, token); });
+    document.querySelectorAll("a#edit-layout, a#edit-done").forEach(function (a) { a.setAttribute("href", retoken(a.getAttribute("href"), token)); });
+  });
+})();
