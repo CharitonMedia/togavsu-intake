@@ -91,7 +91,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /contracts/intake.handoff.v1/start_from_call", s.startFromCall)
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 	m.HandleFunc("GET /static/{name}", s.static)
-	m.Handle("/layout/", modulekit.LayoutFormHandler(s.layoutClient()))
+	m.Handle("/layout/", s.layoutForms())
 	return m
 }
 

@@ -75,7 +75,11 @@ func contextToken(r *http.Request) string {
 var errNoViewer = errors.New("Sign in through Togavsu and open Intake again.")
 
 func (s *Server) viewer(r *http.Request) (viewer, error) {
-	tok := contextToken(r)
+	return s.viewerFor(r, contextToken(r))
+}
+
+// viewerFor checks one context token with the core and answers the person it names.
+func (s *Server) viewerFor(r *http.Request, tok string) (viewer, error) {
 	if tok == "" {
 		return viewer{}, errNoViewer
 	}
@@ -85,7 +89,14 @@ func (s *Server) viewer(r *http.Request) (viewer, error) {
 		MatterID *string  `json:"matter_id"`
 	}
 	if err := s.call(r.Context(), http.MethodPost, "/api/v1/modules/"+ID+"/context-tokens/verify", tok, nil, &out); err != nil {
-		return viewer{}, errNoViewer
+		// Only the core's refusal of the token means the person must sign in again. A
+		// core that can't be reached, or fails, answers core_unavailable so the caller
+		// retries instead of being told to sign in.
+		var ce *coreError
+		if errors.As(err, &ce) && ce.Status >= http.StatusBadRequest && ce.Status < http.StatusInternalServerError && ce.Status != http.StatusTooManyRequests {
+			return viewer{}, errNoViewer
+		}
+		return viewer{}, fmt.Errorf("intake: check the context token: %w", err)
 	}
 	v := viewer{UserID: out.UserID, Roles: out.Roles, Token: tok}
 	if out.MatterID != nil {

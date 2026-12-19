@@ -2,6 +2,7 @@ package intake
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -36,6 +37,12 @@ const (
 	layoutSettings       = "settings"
 )
 
+// layoutLookupWait bounds the read of the viewer's arrangement. The module's HTTP client
+// has no overall deadline, so a core that takes the call and never answers would hold the
+// screen open forever; past this wait the screen draws its panels in the declared order
+// with no setup bar. Only the layout read uses it, never the screen's data reads.
+var layoutLookupWait = durationSeconds(three)
+
 var (
 	layoutOnce  sync.Once
 	layoutPages map[string]modulekit.LayoutPage
@@ -65,6 +72,50 @@ func declaredLayouts() (map[string]modulekit.LayoutPage, error) {
 
 func (s *Server) layoutClient() modulekit.LayoutClient {
 	return modulekit.LayoutClient{Core: s.c.Core, Token: s.c.Token, Module: ID, HTTP: s.c.HTTP}
+}
+
+// layoutForms is the kit's handler for the setup bar and Customize forms, behind the
+// same viewer check as every Intake screen: the form's context token must be one the
+// core accepts, and a token the request also carries on its address or in the
+// X-Togavsu-Context-Token header must name the same person, so a change always lands
+// on the account of the person the screen was drawn for.
+func (s *Server) layoutForms() http.Handler {
+	kit := modulekit.LayoutFormHandler(s.layoutClient())
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			kit.ServeHTTP(w, r)
+			return
+		}
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "the form could not be read", http.StatusBadRequest)
+			return
+		}
+		posted := r.PostFormValue(modulekit.ContextParam)
+		if posted == "" {
+			s.fail(w, r, errNoViewer)
+			return
+		}
+		v, err := s.viewerFor(r, posted)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		for _, other := range []string{r.URL.Query().Get(modulekit.ContextParam), r.Header.Get(contextHeader)} {
+			if other == "" || other == posted {
+				continue
+			}
+			ov, err := s.viewerFor(r, other)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			if ov.UserID != v.UserID {
+				s.fail(w, r, forbidden())
+				return
+			}
+		}
+		kit.ServeHTTP(w, r)
+	})
 }
 
 // layoutPanel is one drawn panel: its title, Customize buttons and body.
@@ -107,7 +158,9 @@ func (s *Server) layoutView(r *http.Request, v viewer, page, back string) (modul
 		view.Back += "?" + enc
 	}
 	if s.c.Core != "" && s.c.Token != "" && v.Token != "" {
-		a, err := s.layoutClient().Arrangement(r.Context(), v.Token, page)
+		ctx, cancel := context.WithTimeout(r.Context(), layoutLookupWait)
+		a, err := s.layoutClient().Arrangement(ctx, v.Token, page)
+		cancel()
 		if err == nil {
 			view.Arrangement = a
 			return view, true, nil
@@ -146,12 +199,7 @@ func (s *Server) renderScreen(w http.ResponseWriter, r *http.Request, v viewer, 
 		http.Error(w, "page unavailable", http.StatusInternalServerError)
 		return
 	}
-	lay := &screenLayout{Page: page, Editing: live && view.Editing}
-	if live {
-		lay.Bar = view.Bar()
-		lay.HiddenList = view.HiddenPanels("")
-	}
-	data["Layout"] = lay
+	data["Layout"] = &screenLayout{Page: page}
 	body := func(id string) (template.HTML, bool) {
 		var b bytes.Buffer
 		if err := t.ExecuteTemplate(&b, name+"."+id, data); err != nil {
@@ -163,13 +211,27 @@ func (s *Server) renderScreen(w http.ResponseWriter, r *http.Request, v viewer, 
 		}
 		return template.HTML(b.String()), true
 	}
+	// Draw every panel body first and keep only the panels this viewer gets, such as
+	// no admin-only panel for staff. The Customize buttons and the hidden list are then
+	// worked out from those panels alone, so Move up and Move down always pass a panel
+	// the person sees, and Show never offers a panel that can't be drawn.
+	bodies := map[string]template.HTML{}
+	drawn := view.Arrangement.Panels[:0:0]
+	for _, p := range view.Arrangement.Panels {
+		if html, ok := body(p.ID); ok {
+			bodies[p.ID] = html
+			drawn = append(drawn, p)
+		}
+	}
+	view.Arrangement.Panels = drawn
+	lay := &screenLayout{Page: page, Editing: live && view.Editing}
+	if live {
+		lay.Bar = view.Bar()
+		lay.HiddenList = view.HiddenPanels("")
+	}
 	for _, side := range []bool{false, true} {
 		for _, p := range view.Column("", side) {
-			html, ok := body(p.ID)
-			if !ok {
-				continue
-			}
-			lp := layoutPanel{ID: p.ID, Title: p.Title, Body: html}
+			lp := layoutPanel{ID: p.ID, Title: p.Title, Body: bodies[p.ID]}
 			if live {
 				lp.Buttons = view.Buttons(p.ID)
 			}
@@ -185,11 +247,10 @@ func (s *Server) renderScreen(w http.ResponseWriter, r *http.Request, v viewer, 
 			if !p.Hidden || p.Tab != "" {
 				continue
 			}
-			if html, ok := body(p.ID); ok {
-				lay.Held = append(lay.Held, layoutPanel{ID: p.ID, Title: p.Title, Body: html})
-			}
+			lay.Held = append(lay.Held, layoutPanel{ID: p.ID, Title: p.Title, Body: bodies[p.ID]})
 		}
 	}
+	data["Layout"] = lay
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	if err := t.ExecuteTemplate(w, name, data); err != nil {
