@@ -16,10 +16,10 @@ func TestFixPass1InPersonRecheckAllActiveUsers(t *testing.T) {
 	k.enablePublic()
 	k.setSetting("booking_attorney_user_id", k.Attorney.ID)
 	pick := k.slots(false)[0]
-	// The non-default active attendee's walled interval is absent from firm
-	// occupancy. It is visible only through that attendee's times-only busy view.
+	// An event assigned to a non-default active attendee blocks the slot for
+	// every format but video, and public answers show none of its details.
 	k.Attorney.Must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{
-		"matter_id": k.Walled, "title": "Private assigned sample", "kind": "block",
+		"matter_id": k.Open, "title": "Private assigned sample", "kind": "block",
 		"starts_at": pick.Start, "ends_at": mustTime(pick.Start).Add(time.Hour).Format(time.RFC3339),
 		"attendee_user_ids": []string{k.Staff.ID},
 	})
@@ -37,25 +37,35 @@ func TestFixPass1InPersonRecheckAllActiveUsers(t *testing.T) {
 	k.want(p.lead(k.email("all-active-public"), k.phone(), "Avery", "Sample"), http.StatusCreated)
 	for _, id := range []string{"", k.Attorney.ID, "unknown-synthetic-user"} {
 		r := k.want(p.do("POST", "/p/intake/api/public/book", map[string]any{"step_token": p.tok, "date": pick.Date, "time": pick.Time, "format": "in_person", "attorney_user_id": id}), http.StatusConflict)
-		if k.code(r) != "slot_unavailable" || strings.Contains(r.Body, k.Walled) || strings.Contains(r.Body, "Private assigned") {
+		if k.code(r) != "slot_unavailable" || strings.Contains(r.Body, k.Open) || strings.Contains(r.Body, "Private assigned") {
 			t.Fatalf("public recheck: %s", r.Body)
 		}
 	}
 	for _, id := range []string{k.Staff.ID, "unknown-synthetic-user"} {
 		k.want(p.do("POST", "/p/intake/api/public/book", map[string]any{"step_token": p.tok, "date": pick.Date, "time": pick.Time, "format": "video", "attorney_user_id": id}), http.StatusUnprocessableEntity)
 	}
-	// Video narrows busy to its validated attorney, not the unrelated attendee.
-	r := k.want(p.do("POST", "/p/intake/api/public/book", map[string]any{"step_token": p.tok, "date": pick.Date, "time": pick.Time, "format": "video", "attorney_user_id": k.Attorney.ID}), http.StatusOK)
+	// A video booking with its validated attorney at a free time is accepted.
+	var late slot
+	for _, sl := range k.slots(false) {
+		if !mustTime(sl.Start).Before(mustTime(pick.Start).Add(time.Hour)) {
+			late = sl
+			break
+		}
+	}
+	if late.Start == "" {
+		t.Fatal("no free later slot")
+	}
+	r := k.want(p.do("POST", "/p/intake/api/public/book", map[string]any{"step_token": p.tok, "date": late.Date, "time": late.Time, "format": "video", "attorney_user_id": k.Attorney.ID}), http.StatusOK)
 	p.tok = k.str(r, "step_token")
 	// The selected attorney becoming busy must also block the payment recheck.
 	k.Attorney.Must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{
-		"matter_id": k.Walled, "title": "Private attorney sample", "kind": "block", "starts_at": pick.Start, "ends_at": mustTime(pick.Start).Add(time.Hour).Format(time.RFC3339), "attendee_user_ids": []string{k.Attorney.ID},
+		"matter_id": k.Open, "title": "Private attorney sample", "kind": "block", "starts_at": late.Start, "ends_at": mustTime(late.Start).Add(time.Hour).Format(time.RFC3339), "attendee_user_ids": []string{k.Attorney.ID},
 	})
 	r = k.want(p.do("POST", "/p/intake/api/public/pay", map[string]any{"step_token": p.tok, "amount_cents": feeCents}), http.StatusConflict)
 	if k.code(r) != "slot_unavailable" || k.matters() != before {
 		t.Fatalf("video recheck: %s", r.Body)
 	}
-	body := k.phoneBody(phoneIn{date: pick.Date, clock: pick.Time, email: k.email("busy-video"), phone: k.phone(), method: "pro_bono", key: "busy-video"})
+	body := k.phoneBody(phoneIn{date: late.Date, clock: late.Time, email: k.email("busy-video"), phone: k.phone(), method: "pro_bono", key: "busy-video"})
 	body["format"], body["attorney_user_id"] = "video", k.Attorney.ID
 	r = k.want(k.do(coretest.Staff, "POST", "/api/phone-intake", "", body), http.StatusConflict)
 	if k.code(r) != "slot_unavailable" {
@@ -75,7 +85,7 @@ func TestFixPass1PublicPaymentRechecksAllActiveUsers(t *testing.T) {
 	book := k.want(p.do("POST", "/p/intake/api/public/book", map[string]any{"step_token": p.tok, "date": pick.Date, "time": pick.Time, "format": "in_person", "attorney_user_id": k.Attorney.ID}), http.StatusOK)
 	p.tok = k.str(book, "step_token")
 	k.Attorney.Must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{
-		"matter_id": k.Walled, "title": "Private late sample", "kind": "block", "starts_at": pick.Start, "ends_at": mustTime(pick.Start).Add(time.Hour).Format(time.RFC3339), "attendee_user_ids": []string{k.Staff.ID},
+		"matter_id": k.Open, "title": "Private late sample", "kind": "block", "starts_at": pick.Start, "ends_at": mustTime(pick.Start).Add(time.Hour).Format(time.RFC3339), "attendee_user_ids": []string{k.Staff.ID},
 	})
 	before := k.matters()
 	r := k.want(p.do("POST", "/p/intake/api/public/pay", map[string]any{"step_token": p.tok, "amount_cents": feeCents}), http.StatusConflict)

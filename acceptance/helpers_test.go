@@ -703,7 +703,7 @@ func chicago() *time.Location {
 func (k *kit) reapprove() {
 	k.t.Helper()
 	f := shipped(k.t)
-	f[modulekit.ManifestFile] = []byte(strings.Replace(string(f[modulekit.ManifestFile]), `version: "1.0.1"`, `version: "1.0.2"`, 1))
+	f[modulekit.ManifestFile] = []byte(strings.Replace(string(f[modulekit.ManifestFile]), `version: "1.0.2"`, `version: "1.0.3"`, 1))
 	signed, _, err := modulekit.BuildInstallable(k.priv, f)
 	if err != nil {
 		k.t.Fatal(err)

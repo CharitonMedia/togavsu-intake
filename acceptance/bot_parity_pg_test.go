@@ -56,13 +56,11 @@ func TestBotParityPhoneOptions(t *testing.T) {
 }
 
 // GET /api/sends lists the open questionnaires a viewer can open: the list a client
-// sees on the questionnaire tab, and staff see on a matter, without walled matters.
+// sees on the questionnaire tab, and staff see on a matter. Staff see every matter.
 func TestBotParityOpenSends(t *testing.T) {
 	k := installed(t)
 	k.firm()
-	k.Attorney.Must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": k.Walled, "contact_id": k.ClientContact, "role": "client"})
 	open := k.sendForm("", k.Open, k.ClientContact)
-	walled := k.sendForm("", k.Walled, k.ClientContact)
 	other := k.person("Riley", "Placeholder", k.email("other"), k.phone())
 	k.Admin.Must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": k.Open, "contact_id": other, "role": "client"})
 	unowned := k.str(k.want(k.do(coretest.Attorney, "POST", "/api/matters/"+k.Open+"/questionnaires", k.Open, map[string]any{
@@ -85,12 +83,12 @@ func TestBotParityOpenSends(t *testing.T) {
 	}
 
 	staff := ids(k.want(k.do(coretest.Staff, "GET", "/api/sends", "", nil), http.StatusOK))
-	if !staff[open] || !staff[unowned] || staff[walled] {
-		t.Fatalf("staff list: %v (open %s, unowned %s, walled %s)", staff, open, unowned, walled)
+	if !staff[open] || !staff[unowned] {
+		t.Fatalf("staff list: %v (open %s, unowned %s)", staff, open, unowned)
 	}
-	attorney := ids(k.want(k.do(coretest.Attorney, "GET", "/api/sends?matter_id="+k.Walled, "", nil), http.StatusOK))
-	if !attorney[walled] || attorney[open] {
-		t.Fatalf("attorney list on the walled matter: %v", attorney)
+	attorney := ids(k.want(k.do(coretest.Attorney, "GET", "/api/sends?matter_id="+k.Open, "", nil), http.StatusOK))
+	if !attorney[open] || !attorney[unowned] {
+		t.Fatalf("attorney list on the matter: %v", attorney)
 	}
 	client := ids(k.want(k.do(coretest.ClientRole, "GET", "/api/sends", k.Open, nil), http.StatusOK))
 	if !client[open] || client[unowned] {

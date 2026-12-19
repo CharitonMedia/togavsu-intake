@@ -175,18 +175,15 @@ func TestIntake2IPhoneHandoff(t *testing.T) {
 			t.Fatalf("viewer allowed: %s", r.Body)
 		}
 	}
-	k.Wall(k.Open, k.Attorney)
-	for _, matter := range []string{k.Open, "", "bad", "019b6968-4600-7001-8000-000000000009"} {
+	for _, matter := range []string{"", "bad", "019b6968-4600-7001-8000-000000000009"} {
 		query := url.Values{"page": {matterTarget + "?matter_id=" + matter}}
 		k.Staff.Must(http.StatusForbidden, "GET", "/modules/phone/navigate?"+query.Encode(), nil)
 	}
+	// Firm staff and attorneys both reach the matter's questionnaires tab.
 	matterQuery := url.Values{"page": {matterTarget + "?matter_id=" + k.Open}}
+	k.Staff.Must(http.StatusOK, "GET", "/modules/phone/navigate?"+matterQuery.Encode(), nil)
 	k.Attorney.Must(http.StatusOK, "GET", "/modules/phone/navigate?"+matterQuery.Encode(), nil)
-	refused := k.want(call("walled-replay", input, token), http.StatusOK)
-	if refused.JSON["ok"] != false || refused.JSON["error"].(map[string]any)["code"] != "not_allowed" {
-		t.Fatal("handoff replay disclosed walled lead")
-	}
-	k.want(k.do(coretest.Staff, "GET", "/lead?lead="+id, "", nil), http.StatusNotFound)
+	k.want(k.do(coretest.Staff, "GET", "/lead?lead="+id, "", nil), http.StatusOK)
 	k.Admin.Must(http.StatusNoContent, "DELETE", "/api/v1/modules/contract-links/"+link, nil)
 	k.Staff.Must(http.StatusForbidden, "GET", "/modules/phone/navigate?"+q.Encode(), nil)
 	if call("unlinked", input, token).Code < 400 {

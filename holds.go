@@ -11,7 +11,7 @@ import (
 )
 
 // All intake channels reserve overlapping intervals under one database lock. The
-// reservation is durable across the processor call and retries; no wall details
+// reservation is durable across the processor call and retries; no event details
 // are stored here. Expired abandoned reservations are pruned on acquisition.
 func (s *Server) holdSlot(ctx context.Context, owner string, start time.Time, dur int) error {
 	ttl, err := s.intSetting(ctx, "step_token_lifetime_minutes")
