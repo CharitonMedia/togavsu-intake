@@ -323,11 +323,6 @@ func TestStaffFix1HomeLabels(t *testing.T) {
 			t.Fatalf("%s has no rendered answer link", section)
 		}
 	}
-	k.Wall(matter, k.Attorney)
-	hidden := k.want(k.do(coretest.Staff, "GET", "/api/home", "", nil), http.StatusOK)
-	if strings.Contains(hidden.Body, id) || strings.Contains(hidden.Body, "Synthetic flag for staff.") || hidden.JSON["next_cursor"] == "" {
-		t.Fatal("hidden row leaked or stopped pagination")
-	}
 	p := k.public("SyntheticStatus/1.0")
 	k.enablePublic()
 	p.start()

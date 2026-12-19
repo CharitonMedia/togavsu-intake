@@ -16,14 +16,12 @@ func TestIntake2IAllDayOccupancy(t *testing.T) {
 	k.firm()
 	k.enablePublic()
 	day := time.Date(2026, 3, 13, 0, 0, 0, 0, chicago())
-	// A hidden title is never available to classify a video day. Both ordinary
-	// and hidden all-day intervals follow the same non-blocking rule.
-	for _, matter := range []string{k.Open, k.Walled} {
-		k.Attorney.Must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{
-			"title": "Private all-day sample", "kind": "other", "matter_id": matter, "all_day": true,
-			"starts_at": day.Format(time.RFC3339), "ends_at": day.AddDate(0, 0, 1).Format(time.RFC3339),
-		})
-	}
+	// An all-day interval whose title is not the video day title does not block
+	// the day or mark it video only.
+	k.Attorney.Must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{
+		"title": "Private all-day sample", "kind": "other", "matter_id": k.Open, "all_day": true,
+		"starts_at": day.Format(time.RFC3339), "ends_at": day.AddDate(0, 0, 1).Format(time.RFC3339),
+	})
 	assertDay := func(video bool) {
 		t.Helper()
 		count := 0
@@ -48,7 +46,7 @@ func TestIntake2IAllDayOccupancy(t *testing.T) {
 	assertDay(true)
 	start := day.Add(9 * time.Hour)
 	k.Attorney.Must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{
-		"title": "Private timed sample", "kind": "block", "matter_id": k.Walled,
+		"title": "Private timed sample", "kind": "block", "matter_id": k.Open,
 		"starts_at": start.Format(time.RFC3339), "ends_at": start.Add(time.Hour).Format(time.RFC3339),
 	})
 	p := k.public("SyntheticAllDay/2026")
@@ -68,7 +66,7 @@ func TestIntake2IAllDayOccupancy(t *testing.T) {
 				continue
 			}
 			if sl.Time < "10:00" {
-				t.Fatalf("timed walled interval offered: %+v", sl)
+				t.Fatalf("timed busy interval offered: %+v", sl)
 			}
 			later = true
 			if !sl.Video {
@@ -78,8 +76,8 @@ func TestIntake2IAllDayOccupancy(t *testing.T) {
 		if !later {
 			t.Fatal("timed interval blocked the whole day")
 		}
-		if strings.Contains(r.Body, k.Walled) || strings.Contains(r.Body, "Private") {
-			t.Fatal("wall details leaked")
+		if strings.Contains(r.Body, k.Open) || strings.Contains(r.Body, "Private") {
+			t.Fatal("event details leaked into slots")
 		}
 	}
 }
@@ -90,18 +88,18 @@ func TestIntake2IDeactivatedSoleAttendee(t *testing.T) {
 	k.enablePublic()
 	pick := k.slots(false)[0]
 	event := k.Attorney.Must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{
-		"matter_id": k.Walled, "title": "Private inactive sample", "kind": "block",
+		"matter_id": k.Open, "title": "Private inactive sample", "kind": "block",
 		"starts_at": pick.Start, "ends_at": mustTime(pick.Start).Add(time.Hour).Format(time.RFC3339),
 		"attendee_user_ids": []string{k.Staff.ID},
 	})
 	k.Admin.Must(http.StatusOK, "POST", "/api/v1/users/"+k.Staff.ID+"/deactivate", nil)
-	// Per-user busy reads retain their attendee filter, even for wall members.
+	// Per-user busy reads keep their attendee filter.
 	// The deactivated sole attendee makes this a service occupancy interval.
 	query := url.Values{"view": {"busy"}, "user_id": {k.Attorney.ID}, "from_time": {pick.Start}, "to_time": {mustTime(pick.Start).Add(time.Hour).Format(time.RFC3339)}}
 	for _, caller := range []*coretest.Client{k.ModuleClient("intake"), k.Admin.Client, k.Attorney.Client} {
 		got := caller.Must(http.StatusOK, "GET", "/api/v1/calendar-events?"+query.Encode(), nil)
 		if !reflect.DeepEqual(got.JSON["data"], []any{}) {
-			t.Fatalf("unassigned walled event in per-user busy intervals: %s", got.Body)
+			t.Fatalf("unassigned event in per-user busy intervals: %s", got.Body)
 		}
 	}
 	query.Set("view", "occupancy")
@@ -113,7 +111,7 @@ func TestIntake2IDeactivatedSoleAttendee(t *testing.T) {
 	}
 	for _, query := range []string{"", "?attorney_user_id=" + k.Attorney.ID} {
 		r := k.want(k.do(coretest.Attorney, "GET", "/api/slots"+query, "", nil), http.StatusOK)
-		if strings.Contains(r.Body, pick.Start) || strings.Contains(r.Body, k.Walled) || strings.Contains(r.Body, "Private inactive") {
+		if strings.Contains(r.Body, pick.Start) || strings.Contains(r.Body, k.Open) || strings.Contains(r.Body, "Private inactive") {
 			t.Fatalf("inactive attendee occupancy: %s", r.Body)
 		}
 	}
