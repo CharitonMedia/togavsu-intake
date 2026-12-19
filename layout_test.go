@@ -1,6 +1,8 @@
 package intake
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -47,9 +49,33 @@ func TestLayoutPagesDeclaredAndDrawn(t *testing.T) {
 	}
 }
 
+// testToken builds a fake token at runtime, so no token sits in the test source.
+func testToken(t testing.TB) string {
+	t.Helper()
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return hex.EncodeToString(b)
+}
+
+// Fake module and context tokens for this test binary, made at start.
+var (
+	layoutModuleToken  = mustToken()
+	layoutContextToken = mustToken()
+)
+
+func mustToken() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}
+
 // callData is a synthetic saved call for the phone_detail screen.
-func callData() map[string]any {
-	return map[string]any{"Title": "Intake call saved", "Context": "ctx-synthetic", "CSRF": "csrf-synthetic", "Caller": "Avery Sample",
+func callData(t testing.TB) map[string]any {
+	return map[string]any{"Title": "Intake call saved", "Context": layoutContextToken, "CSRF": testToken(t), "Caller": "Avery Sample",
 		"Call": map[string]any{}, "ID": "call-1", "Portal": "Portal account not made yet.", "Retry": "/api/phone-intake/call-1/portal-retry",
 		"Payment": "Check", "Hits": []map[string]any{{"name": "Riley Placeholder"}}}
 }
@@ -66,9 +92,9 @@ func panelOrder(body string) []string {
 
 func drawCall(t *testing.T, s *Server, query string) string {
 	t.Helper()
-	r := httptest.NewRequest(http.MethodGet, "/phone-intake/call-1?context=ctx-synthetic"+query, nil)
+	r := httptest.NewRequest(http.MethodGet, "/phone-intake/call-1?context="+layoutContextToken+query, nil)
 	w := httptest.NewRecorder()
-	s.renderScreen(w, r, viewer{UserID: "u-staff", Roles: []string{"staff"}, Token: "ctx-synthetic"}, http.StatusOK, "phone_detail", layoutCall, r.URL.Path, callData(), false)
+	s.renderScreen(w, r, viewer{UserID: "u-staff", Roles: []string{"staff"}, Token: layoutContextToken}, http.StatusOK, "phone_detail", layoutCall, r.URL.Path, callData(t), false)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
 	}
@@ -93,7 +119,7 @@ func TestLayoutFallbackDrawsDeclaredOrder(t *testing.T) {
 		http.Error(w, `{"code":"internal","message":"down"}`, http.StatusInternalServerError)
 	}))
 	defer core.Close()
-	s = New(Config{Core: core.URL, Token: "tok-synthetic"})
+	s = New(Config{Core: core.URL, Token: layoutModuleToken})
 	if got := strings.Join(panelOrder(drawCall(t, s, "")), " "); got != "summary portal conflicts next" {
 		t.Fatalf("order with a failing core %q", got)
 	}
@@ -126,7 +152,7 @@ func (f *fakeLayoutCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	base := "/api/v1/modules/intake/layout-pages/" + layoutCall
-	if r.Header.Get("Authorization") != "Bearer tok-synthetic" || r.Header.Get("X-Togavsu-Context-Token") != "ctx-synthetic" || !strings.HasPrefix(r.URL.Path, base) {
+	if r.Header.Get("Authorization") != "Bearer "+layoutModuleToken || r.Header.Get("X-Togavsu-Context-Token") != layoutContextToken || !strings.HasPrefix(r.URL.Path, base) {
 		http.Error(w, `{"code":"forbidden","message":"no"}`, http.StatusForbidden)
 		return
 	}
@@ -163,7 +189,7 @@ func TestLayoutFollowsCoreAndCustomizeRoundTrip(t *testing.T) {
 	fake := &fakeLayoutCore{order: []string{"summary", "portal", "conflicts", "next"}, hidden: map[string]bool{}}
 	core := httptest.NewServer(fake)
 	defer core.Close()
-	s := New(Config{Core: core.URL, Token: "tok-synthetic"})
+	s := New(Config{Core: core.URL, Token: layoutModuleToken})
 
 	body := drawCall(t, s, "")
 	if got := strings.Join(panelOrder(body), " "); got != "summary portal conflicts next" {
@@ -182,7 +208,7 @@ func TestLayoutFollowsCoreAndCustomizeRoundTrip(t *testing.T) {
 	h := s.Handler()
 	post := func(panel, op, past string) {
 		t.Helper()
-		form := url.Values{"context": {"ctx-synthetic"}, "page": {layoutCall}, "back": {"/m/intake/phone-intake/call-1?context=ctx-synthetic"},
+		form := url.Values{"context": {layoutContextToken}, "page": {layoutCall}, "back": {"/m/intake/phone-intake/call-1?context=" + layoutContextToken},
 			"edit": {"1"}, "panel": {panel}, "op": {op}, "past": {past}}
 		r := httptest.NewRequest(http.MethodPost, "/layout/panel", strings.NewReader(form.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -221,13 +247,13 @@ func TestLayoutPhoneFormKeepsHiddenSections(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(a)
 	}))
 	defer phone.Close()
-	s := New(Config{Core: phone.URL, Token: "tok-synthetic"})
-	data := map[string]any{"Title": "New intake call", "Context": "ctx-synthetic", "CSRF": "c", "Input": phoneRequest{IdempotencyKey: "k", Method: "check", Format: "in_person", Others: []string{""}},
+	s := New(Config{Core: phone.URL, Token: layoutModuleToken})
+	data := map[string]any{"Title": "New intake call", "Context": layoutContextToken, "CSRF": testToken(t), "Input": phoneRequest{IdempotencyKey: "k", Method: "check", Format: "in_person", Others: []string{""}},
 		"Methods": []string{"check", "cash"}, "Fees": consultFees{}, "Limit": 500}
 	draw := func(query string) string {
-		r := httptest.NewRequest(http.MethodGet, "/phone-intake?context=ctx-synthetic"+query, nil)
+		r := httptest.NewRequest(http.MethodGet, "/phone-intake?context="+layoutContextToken+query, nil)
 		w := httptest.NewRecorder()
-		s.renderScreen(w, r, viewer{Roles: []string{"staff"}, Token: "ctx-synthetic"}, http.StatusOK, "phone", layoutPhone, "/phone-intake", data, true)
+		s.renderScreen(w, r, viewer{Roles: []string{"staff"}, Token: layoutContextToken}, http.StatusOK, "phone", layoutPhone, "/phone-intake", data, true)
 		return w.Body.String()
 	}
 	body := draw("")
