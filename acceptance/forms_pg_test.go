@@ -118,7 +118,8 @@ func (k *kit) submitQuestionnaire(who, send, matter string) {
 }
 
 // MOD-ITK-10: a masked SSN with a leading zero saves, reads back exactly, and is absent
-// from the table, the log, events and every response except that authorized read.
+// from the table, the log, events and every client response. Attorneys, staff and
+// admins read it as the core contact shows an SSN (see TestStaffReadSSNAndContactCopy).
 func TestMODITK10MaskedSSN(t *testing.T) {
 	k := installed(t)
 	k.firm()
@@ -149,6 +150,69 @@ func TestMODITK10MaskedSSN(t *testing.T) {
 	ev := k.Admin.Must(http.StatusOK, "GET", "/api/v1/events?limit=100", nil).Body
 	if strings.Contains(home, ssn) || strings.Contains(ev, ssn) || strings.Contains(k.logs.String(), ssn) {
 		t.Fatal("the SSN appeared in a list, an event or the log")
+	}
+}
+
+// Attorneys, staff and admins read the SSN answer in full, the send view shows them the
+// last four digits, and the client still sees it masked. A client's save does not reach
+// the contact; the next firm person who opens the answers copies it to the contact's
+// core identifier, once.
+func TestStaffReadSSNAndContactCopy(t *testing.T) {
+	k := installed(t)
+	k.firm()
+	const ssn = "012345678"
+	send := k.sendForm("", k.Open, k.ClientContact)
+	k.want(k.saveAnswer(coretest.ClientRole, send, k.Open, "ssn", ssn), http.StatusNoContent)
+	contactIdentifier := func() string {
+		r := k.Attorney.Must(http.StatusOK, "GET", "/api/v1/contacts/"+k.ClientContact, nil)
+		v, _ := r.JSON["identifier"].(string)
+		return v
+	}
+	if got := contactIdentifier(); got != "" {
+		t.Fatalf("a client's save wrote the contact identifier: %q", got)
+	}
+	client := k.want(k.do(coretest.ClientRole, "GET", "/api/sends/"+send+"/answers/ssn", k.Open, nil), http.StatusOK)
+	if k.answerValue(client) != "***-**-****" || strings.Contains(client.Body, ssn) || strings.Contains(client.Body, "5678") {
+		t.Fatalf("the client read was not masked: %s", client.Body)
+	}
+	clientView := k.want(k.do(coretest.ClientRole, "GET", "/api/sends/"+send, k.Open, nil), http.StatusOK).Body
+	if strings.Contains(clientView, ssn) || strings.Contains(clientView, "***-**-5678") {
+		t.Fatalf("the client view showed SSN digits: %s", clientView)
+	}
+	for _, who := range []string{coretest.Staff, coretest.Attorney, coretest.Admin} {
+		read := k.want(k.do(who, "GET", "/api/sends/"+send+"/answers/ssn", k.Open, nil), http.StatusOK)
+		if k.answerValue(read) != ssn || read.JSON["masked"] != "***-**-5678" {
+			t.Fatalf("%s could not read the SSN: %s", who, read.Body)
+		}
+		view := k.want(k.do(who, "GET", "/api/sends/"+send, k.Open, nil), http.StatusOK).Body
+		if !strings.Contains(view, "***-**-5678") || strings.Contains(view, ssn) {
+			t.Fatalf("%s send view: %s", who, view)
+		}
+		page := k.do(who, "GET", "/matter/answers/"+send, k.Open, nil)
+		if page.Code != http.StatusOK || !strings.Contains(page.Body, "***-**-5678") || !strings.Contains(page.Body, ssn) || !strings.Contains(page.Body, "<summary>Show</summary>") {
+			t.Fatalf("%s answers page: %d %s", who, page.Code, page.Body)
+		}
+	}
+	if got := contactIdentifier(); got != ssn {
+		t.Fatalf("opening the answers did not copy the SSN to the contact: %q", got)
+	}
+	copied := k.moduleString(`SELECT sealed_answer FROM identifier_copies WHERE send_id = $1`, send)
+	if copied == "" || strings.Contains(copied, ssn) {
+		t.Fatalf("copy mark: %q", copied)
+	}
+	// A firm edit copies the new number at once.
+	const changed = "987654321"
+	k.want(k.do(coretest.Attorney, "POST", "/api/sends/"+send+"/answers/ssn", k.Open, map[string]any{"value": changed}), http.StatusOK)
+	if got := contactIdentifier(); got != changed {
+		t.Fatalf("a firm edit did not copy the new SSN: %q", got)
+	}
+	ev := k.Admin.Must(http.StatusOK, "GET", "/api/v1/events?limit=100", nil).Body
+	if strings.Contains(ev, ssn) || strings.Contains(ev, changed) || strings.Contains(k.logs.String(), ssn) || strings.Contains(k.logs.String(), changed) {
+		t.Fatal("the SSN appeared in an event or the log")
+	}
+	stored := k.moduleString(`SELECT coalesce((SELECT string_agg(value_json, '') FROM answers WHERE send_id = $1), '') || coalesce((SELECT sealed_answer FROM identifier_copies WHERE send_id = $1), '')`, send)
+	if strings.Contains(stored, ssn) || strings.Contains(stored, changed) {
+		t.Fatal("the SSN is stored in plain text")
 	}
 }
 

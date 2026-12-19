@@ -218,6 +218,7 @@ func (s *Server) answersPage(w http.ResponseWriter, r *http.Request, v viewer) {
 	}
 	d := s.formPageData(r, v, def.Title)
 	d["Send"] = view
+	shown := s.openMasked(r.Context(), def, ans)
 	var sections []map[string]any
 	seenScreens := map[string]bool{}
 	for _, t := range def.Tracks {
@@ -233,10 +234,14 @@ func (s *Server) answersPage(w http.ResponseWriter, r *http.Request, v viewer) {
 				}
 				a := ans.Get(f.ID)
 				text := answerText(f, a)
+				full := ""
+				if plain, ok := shown[f.ID]; ok && f.Type == forms.TypeMasked {
+					text, full = maskedSSN(plain), plain
+				}
 				// Reuse the forms kit for a typed edit control, including repeating groups.
 				var b bytes.Buffer
 				_ = forms.RenderScreen(&b, forms.Screen{Fields: []forms.Field{f}}, ans, forms.AudienceStaff, forms.RenderOptions{})
-				fields = append(fields, map[string]any{"ID": f.ID, "Label": f.Label, "Value": text, "Control": template.HTML(strings.ReplaceAll(b.String(), `<p class="tv-file-name">`+html.EscapeString(a.StringValue())+`</p>`, `<p class="tv-file-name">Uploaded document</p>`))})
+				fields = append(fields, map[string]any{"ID": f.ID, "Label": f.Label, "Value": text, "Full": full, "Control": template.HTML(strings.ReplaceAll(b.String(), `<p class="tv-file-name">`+html.EscapeString(a.StringValue())+`</p>`, `<p class="tv-file-name">Uploaded document</p>`))})
 			}
 			sections = append(sections, map[string]any{"Title": sc.Title, "Fields": fields})
 		}

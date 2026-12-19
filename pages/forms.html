@@ -77,7 +77,7 @@
 <p>Sent {{.Send.sent_at}}. {{.Send.state_label}}.</p>
 {{range .Send.flags}}<p class="problem">{{.message}}</p>{{end}}
 {{range .Sections}}<section><h2>{{.Title}}</h2>
-{{range .Fields}}<h3>{{.Label}}</h3><p class="answer">{{.Value}}</p>
+{{range .Fields}}<h3>{{.Label}}</h3><p class="answer">{{.Value}}</p>{{if .Full}}<details class="answer-show"><summary>Show</summary><p class="answer">{{.Full}}</p></details>{{end}}
 {{if $.Send.editable}}<details><summary>Edit answer</summary>
 <form method="post" action="{{prefix}}/api/sends/{{$.Send.id}}/answers/{{.ID}}" data-upload="{{prefix}}/api/sends/{{$.Send.id}}/uploads">
 <input type="hidden" name="context" value="{{$.Context}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="_return" value="/matter/answers/{{$.Send.id}}">
