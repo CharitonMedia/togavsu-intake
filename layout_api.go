@@ -117,7 +117,7 @@ func (s *Server) layoutAPI(hasBody bool, call layoutCoreCall) func(http.Response
 			s.fail(w, r, errLayoutCore)
 			return
 		}
-		capture := &layoutCapture{}
+		capture := &layoutCapture{idem: strings.TrimSpace(r.Header.Get("Idempotency-Key"))}
 		lc := s.layoutClient()
 		lc.HTTP = capture.client(s.c.HTTP)
 		if err := call(lc, r, v.Token, page, b); err != nil {
@@ -157,9 +157,11 @@ func readLayoutBody(r *http.Request) (layoutBody, error) {
 
 // layoutCapture keeps the core's answer as it came back, so the endpoint can answer it
 // unchanged (a token with only layouts:write gets {"acknowledged": true}) and show the
-// core's message when it refuses.
+// core's message when it refuses. It also passes the caller's Idempotency-Key on to the
+// core, which replays a repeated layout write instead of making it twice.
 type layoutCapture struct {
 	base   http.RoundTripper
+	idem   string
 	status int
 	body   []byte
 }
@@ -178,6 +180,10 @@ func (c *layoutCapture) client(hc *http.Client) *http.Client {
 }
 
 func (c *layoutCapture) RoundTrip(req *http.Request) (*http.Response, error) {
+	if c.idem != "" && req.Method != http.MethodGet && req.Method != http.MethodHead {
+		req = req.Clone(req.Context())
+		req.Header.Set("Idempotency-Key", c.idem)
+	}
 	res, err := c.base.RoundTrip(req)
 	if err != nil {
 		return nil, err
@@ -216,12 +222,16 @@ func layoutProblem(err error, c *layoutCapture) error {
 	switch code := modulekit.Code(err); code {
 	case "validation", "validation_failed":
 		return unprocessable(pick("Check the layout change and try again."), nil)
-	case "forbidden":
-		return &inputError{Status: http.StatusForbidden, Code: "forbidden", Msg: pick("You do not have permission for this action. Ask an admin for access.")}
+	case "forbidden", "scope_denied":
+		return &inputError{Status: http.StatusForbidden, Code: code, Msg: pick("You do not have permission for this action. Ask an admin for access.")}
 	case "not_found":
 		return &inputError{Status: http.StatusNotFound, Code: "not_found", Msg: pick("That screen, panel or setup is not there. Reload the screen and try again.")}
 	case "layout_limit":
 		return conflictErr("layout_limit", pick("You have saved as many setups of this screen as you can. Delete one first."), nil)
+	case "conflict":
+		return conflictErr("conflict", pick("You already have a saved setup with that name. Pick another name."), nil)
+	case "idempotency_conflict":
+		return conflictErr("idempotency_conflict", pick("That Idempotency-Key was used for a different change. Send a new key."), nil)
 	case "unauthenticated":
 		return errNoViewer
 	default:
@@ -258,11 +268,16 @@ func layoutOperation(rt route, op map[string]any) {
 	case strings.HasSuffix(rt.Path, "/role-layout"):
 		request = staffObject(staffSchema{"role": staffSchema{"type": "string", "enum": []string{"admin", "attorney", "staff"}}}, "role")
 	}
+	if rt.Method != http.MethodGet {
+		params, _ := op["parameters"].([]map[string]any)
+		op["parameters"] = append(params, map[string]any{"name": "Idempotency-Key", "in": "header", "required": false, "schema": text,
+			"description": "Optional. Send the same key to retry a change after a lost answer; the core replays the first answer instead of making the change twice."})
+	}
 	if request != nil {
 		op["requestBody"] = staffSchema{"required": false, "content": staffSchema{"application/json": staffSchema{"schema": request}}}
 	}
 	op["responses"] = map[string]any{"200": staffResponse("Arrangement", arrangement), "401": staffResponse("Sign in through Togavsu", errorSchema),
 		"403": staffResponse("Permission refused", errorSchema), "404": staffResponse("Screen, panel or setup not found", errorSchema),
-		"409": staffResponse("Saved setups are full (layout_limit)", errorSchema), "422": staffResponse("Correct the request", errorSchema),
+		"409": staffResponse("Saved setups are full (layout_limit), the setup name is taken (conflict), or the Idempotency-Key was used for another change (idempotency_conflict)", errorSchema), "422": staffResponse("Correct the request", errorSchema),
 		"502": staffResponse("Core unavailable; retry the same call", errorSchema)}
 }

@@ -20,6 +20,9 @@ type layoutAPICore struct {
 	answer string
 	calls  []string
 	bodies []string
+	keys   []string
+	// verify, when set, is the status the context check answers instead of a staff viewer.
+	verify int
 }
 
 func (f *layoutAPICore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -31,7 +34,17 @@ func (f *layoutAPICore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/api/v1/modules/intake/context-tokens/verify" {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"viewer_user_id":"u-staff","roles":["staff"]}`)
+		if f.verify != 0 {
+			w.WriteHeader(f.verify)
+			_, _ = io.WriteString(w, `{"code":"refused","message":"no"}`)
+			return
+		}
+		// The test's token is staff member u-staff; any other token is someone else.
+		user := "u-staff"
+		if tok := r.Header.Get("X-Togavsu-Context-Token"); tok != f.ctx {
+			user = "u-other-" + tok
+		}
+		_, _ = io.WriteString(w, `{"viewer_user_id":"`+user+`","roles":["staff"]}`)
 		return
 	}
 	if r.Header.Get("X-Togavsu-Context-Token") != f.ctx {
@@ -41,6 +54,7 @@ func (f *layoutAPICore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
 	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
 	f.bodies = append(f.bodies, string(raw))
+	f.keys = append(f.keys, r.Header.Get("Idempotency-Key"))
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(f.status)
 	_, _ = io.WriteString(w, f.answer)
