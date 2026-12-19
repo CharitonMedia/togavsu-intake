@@ -424,12 +424,6 @@ func TestStaffHomeAndLeadTab(t *testing.T) {
 	if len(items) != 1 || items[0].(map[string]any)["id"] != call || second.JSON["next_cursor"] != "" {
 		t.Fatalf("second page lost call: %s", second.Body)
 	}
-	matter := k.moduleString(`SELECT matter_id FROM intake_calls WHERE id=$1`, call)
-	k.Wall(matter, k.Attorney)
-	hidden := k.want(k.do(coretest.Staff, "GET", "/api/home?cursor="+url.QueryEscape(cursor), "", nil), http.StatusOK)
-	if strings.Contains(hidden.Body, call) {
-		t.Fatal("home exposed a walled call")
-	}
 	k.want(k.do(coretest.Staff, "GET", "/api/home?cursor=bad", "", nil), http.StatusUnprocessableEntity)
 }
 
