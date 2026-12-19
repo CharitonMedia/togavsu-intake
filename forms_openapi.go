@@ -16,7 +16,7 @@ func questionnaireSchemas(rt route, op map[string]any) {
 	content := func(schema any) map[string]any {
 		return map[string]any{"application/json": map[string]any{"schema": schema}}
 	}
-	answer := obj(map[string]any{"value": map[string]any{}, "unknown": boolean})
+	answer := obj(map[string]any{"value": map[string]any{}, "unknown": boolean, "sealed": boolean, "present": boolean, "masked": map[string]any{"type": "string", "description": "An SSN answer with only its last four digits shown. Attorneys, staff and admins only."}})
 	answers := map[string]any{"type": "object", "additionalProperties": answer}
 	send := obj(map[string]any{"id": str, "matter_id": str, "contact_id": str, "form_name": str, "client_name": str, "matter_name": str, "matter_number": str, "sent_at": str, "state_label": str, "state": map[string]any{"type": "string", "enum": []string{"sent", "submitted", "closed"}}, "version": integer, "form_version_id": str, "answers": answers, "history": map[string]any{"type": "array", "items": obj(map[string]any{"question_id": str, "old": str, "new": str, "editor_user_id": str, "editor_name": str, "editor_role": str, "created_at": str})}, "flags": map[string]any{"type": "array", "items": obj(map[string]any{"question_id": str, "message": str})}, "screens": map[string]any{"type": "array", "items": obj(map[string]any{"title": str, "answered": integer, "total": integer})}, "progress": obj(map[string]any{"answered": integer, "total": integer}), "editable": boolean, "submitted_at": str})
 	response := any(send)
@@ -25,7 +25,7 @@ func questionnaireSchemas(rt route, op map[string]any) {
 		response = obj(map[string]any{"leads": map[string]any{"type": "array", "items": obj(map[string]any{})}, "submitted": map[string]any{"type": "array", "items": item}, "flags": map[string]any{"type": "array", "items": item}})
 	}
 	if rt.Method == "GET" && strings.Contains(rt.Path, "/answers/{question_id}") {
-		response = obj(map[string]any{"value": map[string]any{}, "unknown": boolean, "sealed": boolean})
+		response = obj(map[string]any{"value": map[string]any{"description": "The answer. For an SSN, the full number for attorneys, staff and admins, and ***-**-**** for a client."}, "unknown": boolean, "sealed": boolean, "masked": map[string]any{"type": "string", "description": "An SSN with only its last four digits shown. Attorneys, staff and admins only."}})
 	}
 	if rt.Method == "DELETE" {
 		response = obj(map[string]any{"deleted": boolean})

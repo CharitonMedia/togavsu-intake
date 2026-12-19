@@ -216,7 +216,9 @@ CREATE TRIGGER synthetic_pass7_calendar_failure BEFORE INSERT ON retry_requests 
 	}
 }
 
-func TestFixPass6AdminAdoption(t *testing.T) {
+// Any attorney, staff member or admin adopts a coworker's approved phone intake with the
+// original details. Changed details are refused and alert the admins.
+func TestFixPass6FirmAdoption(t *testing.T) {
 	for _, phase := range []string{"before records", "lost matter", "completed replay"} {
 		t.Run(phase, func(t *testing.T) {
 			k := newKit(t)
@@ -252,14 +254,14 @@ func TestFixPass6AdminAdoption(t *testing.T) {
 				k.want(paid, http.StatusCreated)
 			}
 			notices := k.Count(`SELECT count(*) FROM core.notifications`)
+			body["email"] = k.email("changed")
 			conflict := k.want(k.do(coretest.Attorney, "POST", "/api/phone-intake", "", body), http.StatusConflict)
 			if k.code(conflict) != "idempotency_conflict" || k.Count(`SELECT count(*) FROM core.notifications`) <= notices {
-				t.Fatalf("staff conflict did not alert: %s", conflict.Body)
+				t.Fatalf("changed details conflict did not alert: %s", conflict.Body)
 			}
-			body["email"] = k.email("changed")
 			k.want(k.do(coretest.Admin, "POST", "/api/phone-intake", "", body), http.StatusConflict)
 			if k.moduleCount(`SELECT count(*) FROM workflow_adoptions WHERE workflow_key=$1`, key) != 0 {
-				t.Fatal("admin adopted changed identity")
+				t.Fatal("a changed identity was adopted")
 			}
 			body["email"] = originalEmail
 			if phase == "lost matter" {
@@ -284,19 +286,28 @@ func TestFixPass6AdminAdoption(t *testing.T) {
 			}
 			k.setCoreFee(25000)
 			var adopted coretest.Resp
-			k.whileRunning(func() { adopted = k.do(coretest.Admin, "POST", "/api/phone-intake", "", body) })
+			k.whileRunning(func() { adopted = k.do(coretest.Attorney, "POST", "/api/phone-intake", "", body) })
 			k.wantOne(adopted, http.StatusCreated, http.StatusOK)
-			if k.moduleCount(`SELECT count(*) FROM workflow_adoptions WHERE workflow_key=$1 AND from_principal=$2 AND to_principal=$3 AND adopted_at IS NOT NULL`, key, "user:"+k.Staff.ID, "user:"+k.Admin.ID) != 1 {
+			if k.moduleCount(`SELECT count(*) FROM workflow_adoptions WHERE workflow_key=$1 AND from_principal=$2 AND to_principal=$3 AND adopted_at IS NOT NULL`, key, "user:"+k.Staff.ID, "user:"+k.Attorney.ID) != 1 {
 				t.Fatal("missing adoption audit")
 			}
 			if k.matters() != beforeM+1 || k.Count(`SELECT count(*) FROM core.contacts`) != beforeC+1 || ctl.processor.Charges() != 1 || k.cardPayments(k.str(adopted, "matter_id")) != 1 {
 				t.Fatalf("adoption duplicated records: %s", adopted.Body)
 			}
-			k.want(k.do(coretest.Admin, "POST", "/api/phone-intake", "", body), http.StatusOK)
+			k.want(k.do(coretest.Attorney, "POST", "/api/phone-intake", "", body), http.StatusOK)
 			if k.moduleCount(`SELECT count(*) FROM workflow_adoptions WHERE workflow_key=$1`, key) != 1 {
 				t.Fatal("replay repeated adoption")
 			}
-			k.want(k.do(coretest.Staff, "POST", "/api/phone-intake", "", body), http.StatusConflict)
+			// The original staff member can pick the finished intake back up the same way,
+			// with its own audit row, and nothing is charged or written again.
+			back := k.want(k.do(coretest.Staff, "POST", "/api/phone-intake", "", body), http.StatusOK)
+			if k.str(back, "matter_id") != k.str(adopted, "matter_id") || ctl.processor.Charges() != 1 || k.matters() != beforeM+1 {
+				t.Fatalf("taking the intake back duplicated records: %s", back.Body)
+			}
+			if k.moduleString(`SELECT principal FROM retry_workflows WHERE workflow_key=$1`, key) != "user:"+k.Staff.ID ||
+				k.moduleCount(`SELECT count(*) FROM workflow_adoptions WHERE workflow_key=$1 AND from_principal=$2 AND to_principal=$3`, key, "user:"+k.Attorney.ID, "user:"+k.Staff.ID) != 1 {
+				t.Fatal("taking the intake back was not audited")
+			}
 		})
 	}
 }
