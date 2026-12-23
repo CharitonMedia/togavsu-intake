@@ -214,6 +214,53 @@ func TestStaffReadSSNAndContactCopy(t *testing.T) {
 	}
 }
 
+// Listing or opening an older questionnaire send must never overwrite the contact's
+// identifier with an older SSN when a newer send has an SSN answer.
+func TestOlderSendDoesNotOverwriteNewerContactIdentifier(t *testing.T) {
+	k := installed(t)
+	k.firm()
+	const olderSSN = "011111111"
+	const newerSSN = "022222222"
+	const editedSSN = "033333333"
+	contactIdentifier := func() string {
+		r := k.Attorney.Must(http.StatusOK, "GET", "/api/v1/contacts/"+k.ClientContact, nil)
+		v, _ := r.JSON["identifier"].(string)
+		return v
+	}
+
+	older := k.sendForm("", k.Open, k.ClientContact)
+	k.want(k.saveAnswer(coretest.ClientRole, older, k.Open, "ssn", olderSSN), http.StatusNoContent)
+	newerResp := k.want(k.do(coretest.Staff, "POST", "/api/matters/"+k.Open+"/questionnaires", k.Open, map[string]any{
+		"contact_id": k.ClientContact,
+		"send_again": true,
+	}), http.StatusCreated)
+	newer := k.str(newerResp, "id")
+	k.want(k.saveAnswer(coretest.ClientRole, newer, k.Open, "ssn", newerSSN), http.StatusNoContent)
+
+	if got := contactIdentifier(); got != "" {
+		t.Fatalf("client saves wrote the contact identifier: %q", got)
+	}
+	// Opening the matter's questionnaires list processes sends in created_at DESC order
+	// (newer, then older). Only the newer SSN should land on the contact.
+	k.want(k.do(coretest.Attorney, "GET", "/api/matters/"+k.Open+"/questionnaires", k.Open, nil), http.StatusOK)
+	if got := contactIdentifier(); got != newerSSN {
+		t.Fatalf("listSends overwrote newer SSN with older send: got %q, want %q", got, newerSSN)
+	}
+	// Opening the older send directly must still leave the newer SSN intact.
+	k.want(k.do(coretest.Attorney, "GET", "/api/sends/"+older, k.Open, nil), http.StatusOK)
+	if page := k.do(coretest.Attorney, "GET", "/matter/answers/"+older, k.Open, nil); page.Code != http.StatusOK {
+		t.Fatalf("older answers page: %d %s", page.Code, page.Body)
+	}
+	if got := contactIdentifier(); got != newerSSN {
+		t.Fatalf("opening older send overwrote newer SSN: got %q, want %q", got, newerSSN)
+	}
+	// Editing the older send makes its SSN the newest answer, so it now updates the contact.
+	k.want(k.do(coretest.Attorney, "POST", "/api/sends/"+older+"/answers/ssn", k.Open, map[string]any{"value": editedSSN}), http.StatusOK)
+	if got := contactIdentifier(); got != editedSSN {
+		t.Fatalf("editing older send did not copy newer SSN: got %q, want %q", got, editedSSN)
+	}
+}
+
 // MOD-ITK-11: a renamed EXE is refused by magic bytes. A PDF lands as a core file on the
 // matter, visible to the client, and the client can delete their own.
 func TestMODITK11Upload(t *testing.T) {
