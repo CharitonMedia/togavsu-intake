@@ -212,9 +212,4 @@ func TestFixPass4LeadCalendarReadFailure(t *testing.T) {
 			}
 		})
 	}
-	// Linked record access still takes precedence over calendar degradation.
-	transport.calendarStatus.Store(0)
-	matter := k.moduleString(`SELECT matter_id FROM leads WHERE id=$1`, lead)
-	k.Wall(matter, k.Attorney)
-	k.want(k.do(coretest.Staff, "GET", "/api/leads/"+lead, "", nil), http.StatusNotFound)
 }

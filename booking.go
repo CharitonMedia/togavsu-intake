@@ -88,7 +88,7 @@ func (s *Server) slotsAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 
 func (s *Server) offerSlots(ctx context.Context, tok string, emergency bool, attorneyID, format string, ignoreHolds ...bool) ([]slot, error) {
 	// Only video availability belongs to one attorney. Client-supplied ids on
-	// other formats must not hide another active user's walled appointments.
+	// other formats must not hide another active user's appointments.
 	if format != "video" {
 		attorneyID = ""
 	} else if attorneyID != "" {
@@ -117,7 +117,7 @@ func (s *Server) offerSlots(ctx context.Context, tok string, emergency bool, att
 		return nil, err
 	}
 	// Only the continuation's own timed event needs an occupancy marker.
-	// Core 2i identifies all-day intervals directly, including behind walls.
+	// Core 2i identifies all-day intervals directly, titles or not.
 	markers := map[string]int{}
 	ownID, _ := ctx.Value(bookingEventKey).(string)
 	visible := make([]coreEvent, zero, len(events))

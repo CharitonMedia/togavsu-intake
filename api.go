@@ -428,8 +428,8 @@ func (s *Server) listCalendarEvents(ctx context.Context, tok, from, to string) (
 	return listAll[coreEvent](ctx, s, "/api/v1/calendar-events", q, tok)
 }
 
-// Firm occupancy includes unassigned walled events as bare intervals. Retain
-// user busy reads for assigned walled events, which occupancy omits.
+// Firm occupancy gives events as bare intervals. Per-user busy reads add each
+// active user's assigned events, so an occupied slot is never offered.
 func (s *Server) calendarBusy(ctx context.Context, attorneyID, from, to string) ([]coreEvent, error) {
 	ctx = withoutPublicStep(ctx)
 	busy, err := listAll[coreEvent](ctx, s, "/api/v1/calendar-events", url.Values{"view": {"occupancy"}, "from_time": {from}, "to_time": {to}}, "")

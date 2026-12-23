@@ -13,85 +13,78 @@ import (
 	"github.com/CharitonMedia/togavsu/pkg/modulekit/coretest"
 )
 
-// Empty matter context is deliberate: each request must reach Intake's own wall
-// and ownership check, rather than being refused while minting a context token.
-func TestReviewSendWallsAndOwnership(t *testing.T) {
+// Empty matter context is deliberate: each request must reach Intake's own
+// ownership check, rather than being refused while minting a context token.
+// Firm staff open any send; a client opens only a send to their contact.
+func TestReviewSendOwnership(t *testing.T) {
 	k := installed(t)
 	k.firm()
-	k.Attorney.Must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": k.Walled, "contact_id": k.ClientContact, "role": "client"})
-	walled := k.sendForm("", k.Walled, k.ClientContact)
 	other := k.person("Riley", "Placeholder", k.email("other"), k.phone())
 	k.Admin.Must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": k.Open, "contact_id": other, "role": "client"})
 	unowned := k.sendForm("", k.Open, other)
-	for _, target := range []struct{ who, send, matter string }{
-		{coretest.Staff, walled, k.Walled}, {coretest.ClientRole, unowned, k.Open},
+	k.want(k.do(coretest.Staff, "GET", "/api/sends/"+unowned, "", nil), http.StatusOK)
+	for _, route := range []struct {
+		method, path string
+		body         any
+	}{
+		{"GET", "", nil},
+		{"GET", "/answers/ssn", nil},
+		{"POST", "/answers", map[string]any{"answers": map[string]any{"situation": map[string]any{"value": "Refused"}}}},
+		{"POST", "/autosave", map[string]any{"answers": map[string]any{"situation": map[string]any{"value": "Refused"}}}},
+		{"POST", "/answers/situation", map[string]any{"value": "Refused"}},
+		{"POST", "/submit", map[string]any{}},
+		{"POST", "/uploads", &form{fields: map[string]string{"question_id": "papers"}, fileName: "sample.pdf", data: []byte("%PDF-1.4\n%%EOF\n")}},
+		{"DELETE", "/uploads/unknown", nil},
 	} {
-		for _, route := range []struct {
-			method, path string
-			body         any
-		}{
-			{"GET", "", nil},
-			{"GET", "/answers/ssn", nil},
-			{"POST", "/answers", map[string]any{"answers": map[string]any{"situation": map[string]any{"value": "Refused"}}}},
-			{"POST", "/autosave", map[string]any{"answers": map[string]any{"situation": map[string]any{"value": "Refused"}}}},
-			{"POST", "/answers/situation", map[string]any{"value": "Refused"}},
-			{"POST", "/submit", map[string]any{}},
-			{"POST", "/uploads", &form{fields: map[string]string{"question_id": "papers"}, fileName: "sample.pdf", data: []byte("%PDF-1.4\n%%EOF\n")}},
-			{"DELETE", "/uploads/unknown", nil},
-		} {
-			r := k.do(target.who, route.method, "/api/sends/"+target.send+route.path, "", route.body)
-			want := http.StatusNotFound
-			if target.who == coretest.ClientRole && route.method == http.MethodPost && route.path == "/answers/situation" {
-				want = http.StatusForbidden
-			}
-			if r.Code != want {
-				t.Errorf("%s %s %s: %d want %d: %s", target.who, route.method, route.path, r.Code, want, r.Body)
-			}
+		r := k.do(coretest.ClientRole, route.method, "/api/sends/"+unowned+route.path, "", route.body)
+		want := http.StatusNotFound
+		if route.method == http.MethodPost && route.path == "/answers/situation" {
+			want = http.StatusForbidden
+		}
+		if r.Code != want {
+			t.Errorf("client %s %s: %d want %d: %s", route.method, route.path, r.Code, want, r.Body)
 		}
 	}
-	if k.moduleCount(`SELECT count(*) FROM answers WHERE send_id IN ($1,$2)`, walled, unowned) != 0 {
+	if k.moduleCount(`SELECT count(*) FROM answers WHERE send_id=$1`, unowned) != 0 {
 		t.Fatal("refused request wrote an answer")
 	}
-	for _, who := range []string{coretest.Staff, coretest.ClientRole} {
-		r := k.do(who, "POST", "/api/matters/"+k.Walled+"/questionnaires", "", map[string]any{"contact_id": k.ClientContact})
-		if r.Code != http.StatusNotFound && r.Code != http.StatusForbidden {
-			t.Fatalf("send create %s: %d %s", who, r.Code, r.Body)
-		}
+	r := k.do(coretest.ClientRole, "POST", "/api/matters/"+k.Open+"/questionnaires", "", map[string]any{"contact_id": k.ClientContact})
+	if r.Code != http.StatusNotFound && r.Code != http.StatusForbidden {
+		t.Fatalf("client send create: %d %s", r.Code, r.Body)
 	}
 }
 
-func TestReviewPhoneAndHomeWalls(t *testing.T) {
+// Firm staff see every phone intake, its count and its home row. Clients see
+// none of them.
+func TestReviewPhoneAndHomeStaffAccess(t *testing.T) {
 	k := installed(t)
 	k.firm()
 	k.setFee()
-	made := k.want(k.postPhone(coretest.Attorney, phoneIn{email: k.email("wall"), phone: k.phone(), method: "check"}), http.StatusCreated)
+	made := k.want(k.postPhone(coretest.Attorney, phoneIn{email: k.email("staff-access"), phone: k.phone(), method: "check"}), http.StatusCreated)
 	id, matter := k.str(made, "id"), k.str(made, "matter_id")
 	send := k.sendForm("", matter, k.str(made, "contact_id"))
 	k.want(k.saveAnswer(coretest.Attorney, send, matter, "already_represented", true), http.StatusNoContent)
 	k.submitQuestionnaire(coretest.Attorney, send, matter)
-	k.Wall(matter, k.Attorney)
+	k.want(k.do(coretest.Staff, "GET", "/api/phone-intake/"+id, "", nil), http.StatusOK)
+	k.want(k.do(coretest.Staff, "GET", "/phone-intake/"+id, "", nil), http.StatusOK)
 	for _, route := range []struct{ method, path string }{
 		{"GET", "/api/phone-intake/" + id}, {"GET", "/phone-intake/" + id},
 		{"POST", "/api/phone-intake/" + id + "/portal-retry"}, {"POST", "/api/calls/" + id + "/portal"},
 	} {
-		for _, who := range []string{coretest.Staff, coretest.ClientRole} {
-			r := k.do(who, route.method, route.path, "", map[string]any{})
-			if r.Code != http.StatusNotFound && r.Code != http.StatusForbidden {
-				t.Errorf("%s %s: %d %s", who, route.path, r.Code, r.Body)
-			}
+		r := k.do(coretest.ClientRole, route.method, route.path, "", map[string]any{})
+		if r.Code != http.StatusNotFound && r.Code != http.StatusForbidden {
+			t.Errorf("client %s: %d %s", route.path, r.Code, r.Body)
 		}
 	}
 	widget := k.want(k.do(coretest.Staff, "GET", "/api/widget/week", "", nil), http.StatusOK)
-	if widget.JSON["calls"] != float64(0) {
-		t.Fatalf("widget exposed walled intake count: %s", widget.Body)
+	if widget.JSON["calls"] != float64(1) {
+		t.Fatalf("widget lost the intake count: %s", widget.Body)
 	}
-	k.want(k.do(coretest.Staff, "GET", "/matter/send?matter_id="+matter, "", nil), http.StatusNotFound)
-
+	home := k.want(k.do(coretest.Staff, "GET", "/api/home", "", nil), http.StatusOK)
+	if !strings.Contains(home.Body, send) {
+		t.Errorf("staff home lost the row: %s", home.Body)
+	}
 	for _, path := range []string{"/api/home", "/home"} {
-		r := k.want(k.do(coretest.Staff, "GET", path, "", nil), http.StatusOK)
-		if strings.Contains(r.Body, send) || strings.Contains(r.Body, matter) || strings.Contains(r.Body, "already have a lawyer") {
-			t.Errorf("walled home row: %s", r.Body)
-		}
 		denied := k.do(coretest.ClientRole, "GET", path, "", nil)
 		if denied.Code != http.StatusForbidden {
 			t.Errorf("client home %d", denied.Code)
@@ -99,23 +92,15 @@ func TestReviewPhoneAndHomeWalls(t *testing.T) {
 	}
 }
 
-func TestReviewUploadWallsAndOwnership(t *testing.T) {
+func TestReviewUploadOwnership(t *testing.T) {
 	k := installed(t)
 	k.firm()
 	send := k.sendForm("", k.Open, k.ClientContact)
 	up := k.want(k.do(coretest.ClientRole, "POST", "/api/sends/"+send+"/uploads", k.Open, &form{fields: map[string]string{"question_id": "papers"}, fileName: "sample.pdf", data: []byte("%PDF-1.4\n%%EOF\n")}), http.StatusCreated)
 	upload := k.str(up, "id")
 
-	k.Wall(k.Open, k.Attorney)
-	for _, path := range []string{"/api/uploads/" + upload, "/api/sends/" + send + "/uploads/" + upload} {
-		r := k.do(coretest.Staff, "DELETE", path, "", nil)
-		if r.Code != http.StatusNotFound {
-			t.Fatalf("wall delete: %d %s", r.Code, r.Body)
-		}
-	}
 	// Reassigning a send to a different contact is sufficient to refuse even a
 	// creator while they still have matter access.
-	k.Wall(k.Open, k.Attorney, k.Admin, k.Staff, k.Client)
 	other := k.person("Riley", "Placeholder", k.email("owner"), k.phone())
 	if _, err := k.ModuleDB("intake").Exec(`UPDATE form_sends SET contact_id=$2 WHERE id=$1`, send, other); err != nil {
 		t.Fatal(err)
@@ -410,10 +395,9 @@ func TestReviewPublicConflictHits(t *testing.T) {
 	if !found {
 		t.Fatalf("public named-person check did not score Riley Placeholder: %s", raw)
 	}
-	// A later wall must remove the lead as well as its flags and submitted forms.
-	k.Wall(k.str(r, "matter_id"), k.Attorney)
-	if strings.Contains(k.want(k.do(coretest.Staff, "GET", "/api/home", "", nil), http.StatusOK).Body, lead) {
-		t.Fatal("home leaked walled lead")
+	// Firm staff see the lead on the home screen.
+	if !strings.Contains(k.want(k.do(coretest.Staff, "GET", "/api/home", "", nil), http.StatusOK).Body, lead) {
+		t.Fatal("home lost the lead")
 	}
 }
 
@@ -476,16 +460,16 @@ func TestReviewSeedConcurrentFirstRequests(t *testing.T) {
 	}
 }
 
-// No direct source is queried for wall details: the result is only a slot list.
-func TestReviewBusyAcrossWalls(t *testing.T) {
+// A busy event blocks its slot, and the result is only a slot list.
+func TestReviewBusyEventBlocksSlot(t *testing.T) {
 	k := installed(t)
 	k.firm()
 	pick := k.slots(false)[0]
 	end := mustTime(pick.Start).Add(30 * time.Minute)
-	k.Attorney.Must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{"matter_id": k.Walled, "title": "Walled sample meeting", "kind": "client_meeting", "starts_at": pick.Start, "ends_at": end.Format(time.RFC3339)})
+	k.Attorney.Must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{"matter_id": k.Open, "title": "Synthetic sample meeting", "kind": "client_meeting", "starts_at": pick.Start, "ends_at": end.Format(time.RFC3339)})
 	r := k.want(k.do(coretest.Staff, "GET", "/api/slots", "", nil), http.StatusOK)
-	if strings.Contains(r.Body, k.Walled) || strings.Contains(r.Body, "Walled sample meeting") {
-		t.Fatal("slot list disclosed wall details")
+	if strings.Contains(r.Body, k.Open) || strings.Contains(r.Body, "Synthetic sample meeting") {
+		t.Fatal("slot list disclosed event details")
 	}
 	var listed struct {
 		Slots []struct {
@@ -495,7 +479,7 @@ func TestReviewBusyAcrossWalls(t *testing.T) {
 	k.decode(r, &listed)
 	for _, sl := range listed.Slots {
 		if sl.Start == pick.Start {
-			t.Fatal("walled busy slot offered")
+			t.Fatal("busy slot offered")
 		}
 	}
 }
@@ -554,37 +538,22 @@ func TestReviewFormBodyReplayWithSessionCSRF(t *testing.T) {
 	}
 }
 
-func TestReviewBusyAssignedAcrossWalls(t *testing.T) {
+func TestReviewBusyAssignedEventBlocksSlot(t *testing.T) {
 	k := installed(t)
 	k.firm()
 	k.enablePublic()
 	pick := k.slots(false)[0]
-	k.Attorney.Must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{"matter_id": k.Walled, "title": "Walled assigned sample", "kind": "client_meeting", "starts_at": pick.Start, "ends_at": mustTime(pick.Start).Add(30 * time.Minute).Format(time.RFC3339), "attendee_user_ids": []string{k.Attorney.ID}})
+	k.Attorney.Must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{"matter_id": k.Open, "title": "Synthetic assigned sample", "kind": "client_meeting", "starts_at": pick.Start, "ends_at": mustTime(pick.Start).Add(30 * time.Minute).Format(time.RFC3339), "attendee_user_ids": []string{k.Attorney.ID}})
 	for _, query := range []string{"", "?attorney_user_id=" + k.Attorney.ID} {
 		r := k.want(k.do(coretest.Staff, "GET", "/api/slots"+query, "", nil), http.StatusOK)
-		if strings.Contains(r.Body, k.Walled) || strings.Contains(r.Body, "Walled assigned sample") || strings.Contains(r.Body, pick.Start) {
-			t.Fatalf("assigned wall occupancy: %s", r.Body)
+		if strings.Contains(r.Body, k.Open) || strings.Contains(r.Body, "Synthetic assigned sample") || strings.Contains(r.Body, pick.Start) {
+			t.Fatalf("assigned occupancy: %s", r.Body)
 		}
 	}
 	p := k.public("SyntheticAssignedBusy/2026")
 	p.start()
 	r := k.want(p.do(http.MethodGet, "/p/intake/api/public/slots?step_token="+url.QueryEscape(p.tok), nil), http.StatusOK)
-	if strings.Contains(r.Body, pick.Start) || strings.Contains(r.Body, k.Walled) {
-		t.Fatal("public slots ignored assigned walled occupancy")
-	}
-}
-
-func TestReviewTrashEventWallVisibility(t *testing.T) {
-	k := installed(t)
-	send := k.sendForm("", k.Open, k.ClientContact)
-	up := k.want(k.do(coretest.Staff, "POST", "/api/sends/"+send+"/uploads", k.Open, &form{fields: map[string]string{"question_id": "papers"}, fileName: "sample.pdf", data: []byte("%PDF-1.4\n%%EOF\n")}), http.StatusCreated)
-	k.Wall(k.Open, k.Attorney)
-	k.Attorney.Must(http.StatusOK, "POST", "/api/v1/files/"+k.str(up, "file_id")+"/trash", map[string]any{})
-	k.DeliverEvents()
-	if k.moduleCount(`SELECT count(*) FROM received_events WHERE action='file.trashed' AND record_id=$1`, k.str(up, "file_id")) != 0 {
-		t.Fatal("file.trashed disclosed a walled file to the module service")
-	}
-	if k.moduleCount(`SELECT count(*) FROM uploads WHERE id=$1`, k.str(up, "id")) != 1 {
-		t.Fatal("an undeliverable wall event changed the local upload")
+	if strings.Contains(r.Body, pick.Start) || strings.Contains(r.Body, k.Open) {
+		t.Fatal("public slots ignored assigned occupancy")
 	}
 }

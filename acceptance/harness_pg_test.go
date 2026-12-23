@@ -207,7 +207,7 @@ func (k *kit) do(who, method, path, matter string, body any, hdr ...string) core
 	k.t.Helper()
 	tok := k.ctx(who, matter)
 	if matter != "" && tok == "" {
-		// The core refuses a context token on a walled matter the viewer cannot see.
+		// The core refuses a context token on a matter the viewer cannot see.
 		return coretest.Resp{Code: http.StatusNotFound, Body: `{"code":"not_found","message":"not found"}`, JSON: map[string]any{"code": "not_found"}}
 	}
 	return k.doTok(k.As(who), tok, method, path, body, hdr...)

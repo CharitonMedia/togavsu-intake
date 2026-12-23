@@ -23,7 +23,7 @@ func staffHomeURL(token, cursor string) string {
 }
 
 // Only records on the local page are read from core. The pinned API has no
-// id filter, so cache detail reads within this response and honor core walls.
+// id filter, so cache detail reads within this response and honor core access.
 type staffLabels struct {
 	s        *Server
 	v        viewer
