@@ -1,7 +1,7 @@
 pending:
   - runtime: retry.workflow_adoption_after_writes
     core: CORE-31
-    reason: "CORE-31 delegated-viewer idempotency: an identical committed create replayed with another verified admin context returns conflict (idempotency key was already used). The public API has no transfer/recovery operation. Admin adoption of incomplete workflows with saved record requests is held back; keep the original owner able to retry. Adoption before record writes and completed local replays is audited and supported."
+    reason: "CORE-31 delegated-viewer idempotency: an identical committed create replayed with another verified firm context returns conflict (idempotency key was already used). The public API has no transfer/recovery operation. Adoption of incomplete workflows with saved record requests is held back; keep the original owner able to retry. Adoption before record writes and completed local replays is audited and supported."
   - runtime: phone.matter_pro_bono_flag
     core: CORE-30
     reason: "The pinned MatterWrite schema advertises pro_bono, but both createMatter and updateMatter ignore true and return pro_bono=false. Staff intake sets the supported billing_type=pro_bono. The separate matter boolean waits for core to honor its public write schema."

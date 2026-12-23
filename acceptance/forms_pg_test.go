@@ -116,7 +116,8 @@ func (k *kit) submitQuestionnaire(who, send, matter string) {
 }
 
 // MOD-ITK-10: a masked SSN with a leading zero saves, reads back exactly, and is absent
-// from the table, the log, events and every response except that authorized read.
+// from the table, the log, events and every client response. Attorneys, staff and
+// admins read it as the core contact shows an SSN (see TestStaffReadSSNAndContactCopy).
 func TestMODITK10MaskedSSN(t *testing.T) {
 	k := installed(t)
 	k.firm()
@@ -147,6 +148,116 @@ func TestMODITK10MaskedSSN(t *testing.T) {
 	ev := k.Admin.Must(http.StatusOK, "GET", "/api/v1/events?limit=100", nil).Body
 	if strings.Contains(home, ssn) || strings.Contains(ev, ssn) || strings.Contains(k.logs.String(), ssn) {
 		t.Fatal("the SSN appeared in a list, an event or the log")
+	}
+}
+
+// Attorneys, staff and admins read the SSN answer in full, the send view shows them the
+// last four digits, and the client still sees it masked. A client's save does not reach
+// the contact; the next firm person who opens the answers copies it to the contact's
+// core identifier, once.
+func TestStaffReadSSNAndContactCopy(t *testing.T) {
+	k := installed(t)
+	k.firm()
+	const ssn = "012345678"
+	send := k.sendForm("", k.Open, k.ClientContact)
+	k.want(k.saveAnswer(coretest.ClientRole, send, k.Open, "ssn", ssn), http.StatusNoContent)
+	contactIdentifier := func() string {
+		r := k.Attorney.Must(http.StatusOK, "GET", "/api/v1/contacts/"+k.ClientContact, nil)
+		v, _ := r.JSON["identifier"].(string)
+		return v
+	}
+	if got := contactIdentifier(); got != "" {
+		t.Fatalf("a client's save wrote the contact identifier: %q", got)
+	}
+	client := k.want(k.do(coretest.ClientRole, "GET", "/api/sends/"+send+"/answers/ssn", k.Open, nil), http.StatusOK)
+	if k.answerValue(client) != "***-**-****" || strings.Contains(client.Body, ssn) || strings.Contains(client.Body, "5678") {
+		t.Fatalf("the client read was not masked: %s", client.Body)
+	}
+	clientView := k.want(k.do(coretest.ClientRole, "GET", "/api/sends/"+send, k.Open, nil), http.StatusOK).Body
+	if strings.Contains(clientView, ssn) || strings.Contains(clientView, "***-**-5678") {
+		t.Fatalf("the client view showed SSN digits: %s", clientView)
+	}
+	for _, who := range []string{coretest.Staff, coretest.Attorney, coretest.Admin} {
+		read := k.want(k.do(who, "GET", "/api/sends/"+send+"/answers/ssn", k.Open, nil), http.StatusOK)
+		if k.answerValue(read) != ssn || read.JSON["masked"] != "***-**-5678" {
+			t.Fatalf("%s could not read the SSN: %s", who, read.Body)
+		}
+		view := k.want(k.do(who, "GET", "/api/sends/"+send, k.Open, nil), http.StatusOK).Body
+		if !strings.Contains(view, "***-**-5678") || strings.Contains(view, ssn) {
+			t.Fatalf("%s send view: %s", who, view)
+		}
+		page := k.do(who, "GET", "/matter/answers/"+send, k.Open, nil)
+		if page.Code != http.StatusOK || !strings.Contains(page.Body, "***-**-5678") || !strings.Contains(page.Body, ssn) || !strings.Contains(page.Body, "<summary>Show</summary>") {
+			t.Fatalf("%s answers page: %d %s", who, page.Code, page.Body)
+		}
+	}
+	if got := contactIdentifier(); got != ssn {
+		t.Fatalf("opening the answers did not copy the SSN to the contact: %q", got)
+	}
+	copied := k.moduleString(`SELECT sealed_answer FROM identifier_copies WHERE send_id = $1`, send)
+	if copied == "" || strings.Contains(copied, ssn) {
+		t.Fatalf("copy mark: %q", copied)
+	}
+	// A firm edit copies the new number at once.
+	const changed = "987654321"
+	k.want(k.do(coretest.Attorney, "POST", "/api/sends/"+send+"/answers/ssn", k.Open, map[string]any{"value": changed}), http.StatusOK)
+	if got := contactIdentifier(); got != changed {
+		t.Fatalf("a firm edit did not copy the new SSN: %q", got)
+	}
+	ev := k.Admin.Must(http.StatusOK, "GET", "/api/v1/events?limit=100", nil).Body
+	if strings.Contains(ev, ssn) || strings.Contains(ev, changed) || strings.Contains(k.logs.String(), ssn) || strings.Contains(k.logs.String(), changed) {
+		t.Fatal("the SSN appeared in an event or the log")
+	}
+	stored := k.moduleString(`SELECT coalesce((SELECT string_agg(value_json, '') FROM answers WHERE send_id = $1), '') || coalesce((SELECT sealed_answer FROM identifier_copies WHERE send_id = $1), '')`, send)
+	if strings.Contains(stored, ssn) || strings.Contains(stored, changed) {
+		t.Fatal("the SSN is stored in plain text")
+	}
+}
+
+// Listing or opening an older questionnaire send must never overwrite the contact's
+// identifier with an older SSN when a newer send has an SSN answer.
+func TestOlderSendDoesNotOverwriteNewerContactIdentifier(t *testing.T) {
+	k := installed(t)
+	k.firm()
+	const olderSSN = "011111111"
+	const newerSSN = "022222222"
+	const editedSSN = "033333333"
+	contactIdentifier := func() string {
+		r := k.Attorney.Must(http.StatusOK, "GET", "/api/v1/contacts/"+k.ClientContact, nil)
+		v, _ := r.JSON["identifier"].(string)
+		return v
+	}
+
+	older := k.sendForm("", k.Open, k.ClientContact)
+	k.want(k.saveAnswer(coretest.ClientRole, older, k.Open, "ssn", olderSSN), http.StatusNoContent)
+	newerResp := k.want(k.do(coretest.Staff, "POST", "/api/matters/"+k.Open+"/questionnaires", k.Open, map[string]any{
+		"contact_id": k.ClientContact,
+		"send_again": true,
+	}), http.StatusCreated)
+	newer := k.str(newerResp, "id")
+	k.want(k.saveAnswer(coretest.ClientRole, newer, k.Open, "ssn", newerSSN), http.StatusNoContent)
+
+	if got := contactIdentifier(); got != "" {
+		t.Fatalf("client saves wrote the contact identifier: %q", got)
+	}
+	// Opening the matter's questionnaires list processes sends in created_at DESC order
+	// (newer, then older). Only the newer SSN should land on the contact.
+	k.want(k.do(coretest.Attorney, "GET", "/api/matters/"+k.Open+"/questionnaires", k.Open, nil), http.StatusOK)
+	if got := contactIdentifier(); got != newerSSN {
+		t.Fatalf("listSends overwrote newer SSN with older send: got %q, want %q", got, newerSSN)
+	}
+	// Opening the older send directly must still leave the newer SSN intact.
+	k.want(k.do(coretest.Attorney, "GET", "/api/sends/"+older, k.Open, nil), http.StatusOK)
+	if page := k.do(coretest.Attorney, "GET", "/matter/answers/"+older, k.Open, nil); page.Code != http.StatusOK {
+		t.Fatalf("older answers page: %d %s", page.Code, page.Body)
+	}
+	if got := contactIdentifier(); got != newerSSN {
+		t.Fatalf("opening older send overwrote newer SSN: got %q, want %q", got, newerSSN)
+	}
+	// Editing the older send makes its SSN the newest answer, so it now updates the contact.
+	k.want(k.do(coretest.Attorney, "POST", "/api/sends/"+older+"/answers/ssn", k.Open, map[string]any{"value": editedSSN}), http.StatusOK)
+	if got := contactIdentifier(); got != editedSSN {
+		t.Fatalf("editing older send did not copy newer SSN: got %q, want %q", got, editedSSN)
 	}
 }
 

@@ -275,7 +275,15 @@ func (s *Server) answerAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 		if !a.Empty() && !a.Unknown {
 			value = "***-**-****"
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"value": value, "sealed": true, "unknown": a.Unknown})
+		out := map[string]any{"value": value, "sealed": true, "unknown": a.Unknown}
+		// Attorneys, staff and admins read the number in full, as they do on the
+		// core contact. A client's view stays masked.
+		if v.firm() {
+			if plain, found := s.openMasked(r.Context(), def, ans)[qid]; found {
+				out["value"], out["masked"] = plain, maskedSSN(plain)
+			}
+		}
+		writeJSON(w, http.StatusOK, out)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"value": a.Value, "unknown": a.Unknown})
@@ -363,6 +371,7 @@ func (s *Server) editAnswerAPI(w http.ResponseWriter, r *http.Request, v viewer)
 		s.fail(w, r, err)
 		return
 	}
+	s.copyIdentifier(r.Context(), v, sendID)
 	if wantsPage(r) != "" {
 		s.render(w, http.StatusOK, "questionnaire_result", map[string]any{"Title": "Answer saved", "Context": v.Token, "Message": "The answer was saved. The change is in the edit history.", "SendID": sendID})
 		return
@@ -432,6 +441,7 @@ func (s *Server) applyAnswers(r *http.Request, v viewer, submit bool) error {
 			return err
 		}
 	}
+	s.copyIdentifier(r.Context(), v, sendID)
 	return nil
 }
 
@@ -625,11 +635,22 @@ func (s *Server) sendView(ctx context.Context, sendID string, v viewer, reveal b
 	if err != nil {
 		return nil, err
 	}
+	if v.firm() {
+		// A client's SSN answer reaches the contact once a firm person opens it.
+		s.copyIdentifier(ctx, v, sendID)
+	}
 	ans, err := s.loadAnswers(ctx, sendID)
 	if err != nil {
 		return nil, err
 	}
 	redacted := redactAnswers(def, ans, reveal)
+	if v.firm() {
+		for id, plain := range s.openMasked(ctx, def, ans) {
+			if item, ok := redacted[id].(map[string]any); ok {
+				item["masked"] = maskedSSN(plain)
+			}
+		}
+	}
 	flags := s.flags(ctx, sendID)
 	history := s.history(ctx, sendID)
 	total, answered := progress(def, ans)
@@ -657,10 +678,8 @@ func redactAnswers(def forms.Form, ans forms.Answers, reveal bool) map[string]an
 		field, ok := def.FieldByID(id)
 		if ok && field.Type == forms.TypeMasked {
 			out[id] = map[string]any{"sealed": true, "present": !a.Empty() && !a.Unknown, "unknown": a.Unknown}
-			if reveal {
-				// Plain text is never placed on an HTTP response. Callers that need the
-				// exact value use ReadMasked.
-			}
+			// The list keeps the number sealed. sendView adds the last four digits for
+			// firm callers, and the single-answer read returns it in full to them.
 			continue
 		}
 		out[id] = a
@@ -669,7 +688,7 @@ func redactAnswers(def forms.Form, ans forms.Answers, reveal bool) map[string]an
 }
 
 // ReadMasked decrypts one sealed answer. It is the exact read-back for a masked
-// value, including a leading zero. HTTP responses do not call it.
+// value, including a leading zero.
 func (s *Server) ReadMasked(ctx context.Context, sendID, questionID string) (string, error) {
 	def, _, err := s.sendForm(ctx, sendID)
 	if err != nil {
