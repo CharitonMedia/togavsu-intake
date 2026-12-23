@@ -48,7 +48,7 @@ permissions:
   - scope: layouts:write
     reason: Save each person's changes to how each Intake screen is arranged.
   - scope: users:directory
-    reason: Resolve calendar users for occupancy-only availability across matter walls.
+    reason: Resolve calendar users for occupancy-only availability.
   - scope: firm:read
     reason: Read the firm's time zone so consult slots stay on the firm's clock across daylight saving.
   - scope: payments:read

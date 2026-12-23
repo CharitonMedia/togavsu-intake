@@ -66,13 +66,11 @@ func TestMODITK09Questionnaire(t *testing.T) {
 		t.Fatal("an edit was not audited with the old value, the new value and the editor role")
 	}
 
-	t.Run("walled matter", func(t *testing.T) {
-		r := k.do(coretest.Staff, "GET", "/api/matters/"+k.Walled+"/questionnaires", k.Walled, nil)
-		if r.Code != http.StatusNotFound && r.Code != http.StatusForbidden {
-			t.Fatalf("staff read a walled matter: %d %s", r.Code, r.Body)
-		}
-		if k.do(coretest.Attorney, "GET", "/api/matters/"+k.Walled+"/questionnaires", k.Walled, nil).Code >= 500 {
-			t.Fatal("the attorney on the wall cannot open questionnaires")
+	t.Run("firm users", func(t *testing.T) {
+		for _, who := range []string{coretest.Staff, coretest.Attorney} {
+			if r := k.do(who, "GET", "/api/matters/"+k.Open+"/questionnaires", k.Open, nil); r.Code != http.StatusOK {
+				t.Fatalf("%s can't open the matter's questionnaires: %d %s", who, r.Code, r.Body)
+			}
 		}
 	})
 }

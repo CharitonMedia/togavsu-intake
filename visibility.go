@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// Counts inherit the same walls as record lists; a widget must not reveal the
-// existence of an otherwise hidden intake through its totals.
+// Counts follow the same core access checks as record lists; a widget must not
+// reveal an intake the viewer can't read through its totals.
 func (s *Server) visibleIntakeCounts(ctx context.Context, v viewer, since time.Time) (int, int, error) {
 	counts := []int{zero, zero}
 	for i, query := range []string{
