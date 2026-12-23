@@ -89,6 +89,7 @@ func (s *Server) routes() []route {
 		{Method: "POST", Path: "/api/public/pay", Op: "publicPay", Summary: "Pay the server-set consult amount", Public: true, public: s.publicPay},
 		{Method: "GET", Path: "/api/public/slots", Op: "publicListSlots", Summary: "Public consult slots", Public: true, public: s.publicSlots},
 	}
+	rs = append(rs, s.layoutRoutes()...)
 	for i := range rs {
 		if rs[i].Public {
 			rs[i].handler = rs[i].public
@@ -143,6 +144,7 @@ func (s *Server) openapiDoc() map[string]any {
 			}
 		}
 		staffOperation(rt, op, params)
+		layoutOperation(rt, op)
 		publicOperation(rt, op)
 		op["operationId"] = rt.Op
 		paths[p][strings.ToLower(rt.Method)] = op

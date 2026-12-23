@@ -36,6 +36,10 @@ func staffForms(body string) []staffBrowserForm {
 	out := []staffBrowserForm{}
 	for _, f := range regexp.MustCompile(`(?s)<form\b([^>]*)>(.*?)</form>`).FindAllStringSubmatch(body, -1) {
 		a := staffAttributes(f[1])
+		if strings.HasPrefix(a["action"], "/m/intake/layout/") {
+			// The setup bar and Customize forms arrange the screen; they are not intake forms.
+			continue
+		}
 		form := staffBrowserForm{action: a["action"], values: url.Values{}, controls: map[string]bool{}, buttons: map[string][]string{}}
 		for _, m := range regexp.MustCompile(`<input\b([^>]*)>`).FindAllStringSubmatch(f[2], -1) {
 			a := staffAttributes(m[1])

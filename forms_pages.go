@@ -52,7 +52,7 @@ func (s *Server) matterQuestionnairesPage(w http.ResponseWriter, r *http.Request
 		return
 	}
 	d["Matter"] = strings.TrimSpace(matter.Number + " " + matter.Name)
-	s.render(w, http.StatusOK, "matter_q", d)
+	s.renderScreen(w, r, v, http.StatusOK, "matter_q", layoutQuestionnaires, r.URL.Path, d, false)
 }
 
 func (s *Server) sendPage(w http.ResponseWriter, r *http.Request, v viewer) {
@@ -134,7 +134,7 @@ func (s *Server) formsPage(w http.ResponseWriter, r *http.Request, v viewer) {
 	}
 	// The fresh general questionnaire is also available for firms to inspect before copying.
 	d["Seed"] = template.HTML(renderDef(SeedForm(), forms.AudienceStaff))
-	s.render(w, http.StatusOK, "forms", d)
+	s.renderScreen(w, r, v, http.StatusOK, "forms", layoutForms, r.URL.Path, d, false)
 }
 
 func (s *Server) newFormPage(w http.ResponseWriter, r *http.Request, v viewer) {
@@ -249,7 +249,7 @@ func (s *Server) answersPage(w http.ResponseWriter, r *http.Request, v viewer) {
 	d["Sections"] = sections
 	d["Repeat"] = template.JS(forms.RepeatingJS)
 	d["Unknown"] = template.JS(forms.UnknownToggleJS)
-	s.render(w, http.StatusOK, "answers", d)
+	s.renderScreen(w, r, v, http.StatusOK, "answers", layoutAnswers, r.URL.Path, d, false)
 }
 
 func answerText(f forms.Field, a forms.Answer) string {
