@@ -39,14 +39,15 @@ func withoutBooking(in phoneRequest) phoneRequest {
 	return in
 }
 
-// The live call claim serializes adoption with every continuation. An admin
-// retry may adopt an approved workflow only with exactly the original identity.
+// The live call claim serializes adoption with every continuation. A retry by
+// another attorney, staff member or admin may adopt an approved workflow only with
+// exactly the original identity.
 // The audit and owner change commit together. Cross-viewer replay of partial
 // core writes is held back until the core supports transferring their identity.
 func (s *Server) staffWorkflow(ctx context.Context, v viewer, key string, input phoneRequest, legacy ...any) error {
 	err := s.checkWorkflow(ctx, key, "user:"+v.UserID, input, legacy...)
 	if err != nil {
-		if !isInputCode(err, "idempotency_conflict") || !v.admin() {
+		if !isInputCode(err, "idempotency_conflict") || !v.firm() {
 			return err
 		}
 		approved, lookupErr := s.cardApproved(ctx, key)

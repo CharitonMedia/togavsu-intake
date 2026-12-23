@@ -14,7 +14,7 @@ import (
 // moduleTables is every table and view the spec's data section names.
 var moduleTables = []string{
 	"forms", "form_versions", "triage_maps", "disqualifier_rules", "form_sends", "answers", "answer_edits",
-	"leads", "intake_calls", "bookings", "uploads", "received_events", "public_rate_hits", "intake_summary",
+	"leads", "intake_calls", "bookings", "uploads", "received_events", "public_rate_hits", "intake_summary", "identifier_copies",
 }
 
 type permission struct {

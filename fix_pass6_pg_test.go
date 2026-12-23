@@ -187,3 +187,44 @@ func walkPlan(t *testing.T, v any, public bool) {
 		}
 	}
 }
+
+// Any attorney, staff member or admin can pick up a coworker's approved phone intake by
+// retrying it with the original details. A client context cannot.
+func TestFirmPersonAdoptsApprovedWorkflow(t *testing.T) {
+	s, c := reviewServer(t)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name   string
+		v      viewer
+		adopts bool
+	}{
+		{"attorney", viewer{UserID: c.Attorney.ID, Roles: []string{"attorney"}}, true},
+		{"admin", viewer{UserID: c.Admin.ID, Roles: []string{"admin"}}, true},
+		{"client", viewer{UserID: c.Client.ID, Roles: []string{"client"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key := newID()
+			in := phoneRequest{IdempotencyKey: key, First: "Avery", Last: "Sample", Email: "avery@example.test", Phone: "+15555550123", PracticeAreaID: c.PracticeArea, Method: "card", Date: "2026-12-01", Time: "09:00", Format: "in_person"}
+			if err := s.bindWorkflow(ctx, key, "user:"+c.Staff.ID, workflowInput(in)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.c.DB.Exec(`INSERT INTO card_intents(workflow_key,intent_id,provider_module_id,request_sha256,amount_cents,result_json,created_at,updated_at) VALUES ($1,$2,'synthetic','synthetic',15000,'{"status":"approved"}',$3,$3)`, key, newID(), s.now()); err != nil {
+				t.Fatal(err)
+			}
+			err := s.staffWorkflow(ctx, tc.v, key, workflowInput(in))
+			var owner string
+			if qerr := s.c.DB.QueryRow(`SELECT principal FROM retry_workflows WHERE workflow_key=$1`, key).Scan(&owner); qerr != nil {
+				t.Fatal(qerr)
+			}
+			if tc.adopts {
+				if err != nil || owner != "user:"+tc.v.UserID {
+					t.Fatalf("adoption: owner %s, %v", owner, err)
+				}
+				return
+			}
+			if !isInputCode(err, "idempotency_conflict") || owner != "user:"+c.Staff.ID {
+				t.Fatalf("client adopted: owner %s, %v", owner, err)
+			}
+		})
+	}
+}
