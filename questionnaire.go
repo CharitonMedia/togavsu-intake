@@ -248,7 +248,7 @@ func (s *Server) sendAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 }
 
 func (s *Server) autosaveAPI(w http.ResponseWriter, r *http.Request, v viewer) {
-	if err := s.applyAnswers(r, v, false); err != nil {
+	if err := s.applyAnswers(r, v, false, false); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -299,7 +299,7 @@ func (s *Server) sendCreateAPI(w http.ResponseWriter, r *http.Request, v viewer)
 }
 
 func (s *Server) submitAPI(w http.ResponseWriter, r *http.Request, v viewer) {
-	if err := s.applyAnswers(r, v, true); err != nil {
+	if err := s.applyAnswers(r, v, true, false); err != nil {
 		if wantsPage(r) != "" {
 			if ie, ok := err.(*inputError); ok {
 				if issues, ok := ie.Extra["issues"].(forms.Issues); ok {
@@ -384,11 +384,20 @@ func (s *Server) editAnswerAPI(w http.ResponseWriter, r *http.Request, v viewer)
 	writeJSON(w, http.StatusOK, view)
 }
 
-func (s *Server) applyAnswers(r *http.Request, v viewer, submit bool) error {
+// applyAnswers saves the posted answers of one send and, on submit, validates and
+// submits it. public is true only for the website visitor's questionnaire
+// (publicQuestionnaireSubmit): the form is then the visitor's copy, with no document
+// questions, so a required one can't block the visitor and a posted value for one is
+// never saved. The caller says so; the role can't, because the public viewer carries
+// the client role.
+func (s *Server) applyAnswers(r *http.Request, v viewer, submit, public bool) error {
 	sendID := r.PathValue("id")
 	def, ver, err := s.sendForm(r.Context(), sendID)
 	if err != nil {
 		return err
+	}
+	if public {
+		def, _ = publicForm(def)
 	}
 	existing, err := s.loadAnswers(r.Context(), sendID)
 	if err != nil {
@@ -558,6 +567,11 @@ func (s *Server) flagDisqualifiers(ctx context.Context, v viewer, sendID, verID 
 		var field, op, val, msg string
 		if err := rows.Scan(&field, &op, &val, &msg); err != nil {
 			return err
+		}
+		// A rule on a question that isn't in the form given (a document question on
+		// the public questionnaire) has no answer to flag.
+		if _, ok := def.FieldByID(field); !ok {
+			continue
 		}
 		if !ruleMatches(op, val, ans.Get(field)) {
 			continue

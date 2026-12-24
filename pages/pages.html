@@ -113,12 +113,14 @@
 <form method="post" action="/p/intake/api/public/questionnaire">
 {{template "public_fields" .}}
 {{.Questions}}
+{{if .DocumentsNote}}<p class="note" id="documents-note">{{.DocumentsNote}}</p>{{end}}
 <button type="submit">Submit questionnaire</button>
 </form>{{end}}
 {{template "foot" .}}{{end}}
 
 {{define "public_submitted"}}{{template "head" .}}
 <p>Thank you. Your answers have been submitted.</p>
+{{if .DocumentsNote}}<p class="note" id="documents-note">{{.DocumentsNote}}</p>{{end}}
 <p><a href="/p/intake/questionnaire?lead={{.Lead}}&amp;step_token={{.Token}}">Review your answers</a></p>
 {{template "foot" .}}{{end}}
 
