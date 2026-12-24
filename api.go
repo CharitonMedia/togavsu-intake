@@ -48,10 +48,12 @@ func publicStepOf(ctx context.Context) string {
 // coreError is a non-success answer from the core, with its Problem code.
 type coreError struct {
 	Details map[string]any
-	Status  int
-	Code    string
-	Detail  string
-	Path    string
+	// Field is the request field a validation error names.
+	Field  string
+	Status int
+	Code   string
+	Detail string
+	Path   string
 }
 
 func (e *coreError) Error() string {
@@ -74,6 +76,7 @@ func readProblem(resp *http.Response, path string) error {
 		Details map[string]any `json:"details"`
 		Code    string         `json:"code"`
 		Detail  string         `json:"detail"`
+		Field   string         `json:"field"`
 		Message string         `json:"message"`
 		Error   string         `json:"error"` // the core's payment routes
 	}
@@ -85,7 +88,14 @@ func readProblem(resp *http.Response, path string) error {
 	if detail == "" {
 		detail = p.Error
 	}
-	return &coreError{Status: resp.StatusCode, Code: p.Code, Detail: detail, Path: path, Details: p.Details}
+	return &coreError{Status: resp.StatusCode, Code: p.Code, Detail: detail, Path: path, Details: p.Details, Field: p.Field}
+}
+
+// proBonoMarkerOff reports whether the core refused a matter's pro_bono field because
+// the firm turned the Pro bono marker off: a validation error that names the field.
+func proBonoMarkerOff(err error) bool {
+	var ce *coreError
+	return errors.As(err, &ce) && ce.Status == http.StatusBadRequest && ce.Code == "validation" && ce.Field == "pro_bono"
 }
 
 func success(code int) bool { return code >= http.StatusOK && code < http.StatusMultipleChoices }

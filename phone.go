@@ -660,6 +660,18 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 			return nil, err
 		}
 	}
+	// The matter's own pro bono field, apart from its billing type. It is a request of
+	// its own under its own key: the update above is saved under its key, so a new
+	// field there would break a call retried across the upgrade.
+	if createdMatter && method == "pro_bono" {
+		err := s.callIdem(ctx, http.MethodPatch, "/api/v1/matters/"+matterID, v.Token, in.IdempotencyKey+":pro-bono", map[string]any{"pro_bono": true}, nil)
+		if proBonoMarkerOff(err) {
+			// The firm turned its Pro bono marker off. The billing type already says pro bono.
+			s.c.Log.Print("intake: the Pro bono marker is turned off, so the new matter has billing type pro bono without it")
+		} else if err != nil {
+			return nil, err
+		}
+	}
 
 	if note := callNote(in); note != "" {
 		if err := s.createNote(ctx, v.Token, in.IdempotencyKey+":note", matterID, "Intake call", note); err != nil {

@@ -72,6 +72,37 @@ func confirmationMailsP4(k *kit) []string {
 	}
 	return out
 }
+
+// When the core can't save the address, the booking still finishes: the address stays on
+// the lead, the outcome is not_made, and staff are alerted.
+func TestPass4PublicAddressFailureKeepsTheBooking(t *testing.T) {
+	k, _ := switchKitP2(t)
+	allow := k.RefuseInserts("practice_records", "NEW.kind = 'address'")
+	defer allow()
+	p, lead, f := startPublicP4(k, "in_person")
+	page := k.want(p.browser("POST", "", &f), 200)
+	p.tok = stepToken(page.Body)
+	f = publicFormP2(t, page.Body, "/p/intake/api/public/pay")
+	f.set(t, "payment_token", fakeCardToken(t))
+	k.want(p.browser("POST", "", &f), 200)
+	if status := k.moduleString(`SELECT address_status FROM lead_contact_details WHERE lead_id=$1`, lead); status != "not_made" {
+		t.Fatalf("address_status = %s, want not_made", status)
+	}
+	if !strings.Contains(k.moduleString(`SELECT payload_json FROM leads WHERE id=$1`, lead), "100 Sample Street") {
+		t.Fatal("the lead lost the street address")
+	}
+	contact := k.moduleString(`SELECT contact_id FROM leads WHERE id=$1`, lead)
+	if address := k.Admin.Must(200, "GET", "/api/v1/contact-addresses?contact_id="+contact, nil); strings.Contains(address.Body, "100 Sample Street") {
+		t.Fatal("the refused address is on the contact", address.Body)
+	}
+	if k.Count(`SELECT count(*) FROM core.notifications WHERE title LIKE 'Street address saved%'`) != 1 {
+		t.Fatal("staff were not alerted once about the address")
+	}
+	if k.moduleString(`SELECT matter_id FROM leads WHERE id=$1`, lead) == "" || k.Count(`SELECT count(*) FROM core.calendar_events`) != 1 {
+		t.Fatal("the booking did not finish")
+	}
+}
+
 func TestPass4PublicDetailsPortalAndConfirmation(t *testing.T) {
 	k, _ := switchKitP2(t)
 	p, lead, f := startPublicP4(k, "in_person")
@@ -89,11 +120,27 @@ func TestPass4PublicDetailsPortalAndConfirmation(t *testing.T) {
 	}
 	contact := k.moduleString(`SELECT contact_id FROM leads WHERE id=$1`, lead)
 	address := k.Admin.Must(200, "GET", "/api/v1/contact-addresses?contact_id="+contact, nil)
-	if k.moduleString(`SELECT address_status FROM lead_contact_details WHERE lead_id=$1`, lead) != "not_made" || strings.Contains(address.Body, "100 Sample Street") {
-		t.Fatal("core public address gap changed; review pending hold", address.Body)
+	// The core saves the visitor's address on the contact. The payment step was sent
+	// twice above, and there is still one address.
+	var saved struct {
+		Data []struct {
+			Line1      string `json:"line1"`
+			City       string `json:"city"`
+			Region     string `json:"region"`
+			PostalCode string `json:"postal_code"`
+		} `json:"data"`
 	}
-	if !strings.Contains(k.logs.String(), "/api/v1/contact-addresses: 403") {
-		t.Fatal("unexpected address failure", k.logs.String())
+	if err := json.Unmarshal([]byte(address.Body), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if status := k.moduleString(`SELECT address_status FROM lead_contact_details WHERE lead_id=$1`, lead); status != "made" {
+		t.Fatalf("address_status = %s, want made: %s", status, k.logs.String())
+	}
+	if len(saved.Data) != 1 || saved.Data[0].Line1 != "100 Sample Street" || saved.Data[0].City != "Testville" || saved.Data[0].Region != "MO" || saved.Data[0].PostalCode != "65000" {
+		t.Fatalf("the contact's addresses: %s", address.Body)
+	}
+	if k.Count(`SELECT count(*) FROM core.notifications WHERE title LIKE 'Street address saved%'`) != 0 || strings.Contains(k.logs.String(), "public contact address not saved") {
+		t.Fatal("a saved address raised an alert", k.logs.String())
 	}
 	matter := k.moduleString(`SELECT matter_id FROM leads WHERE id=$1`, lead)
 	notes := k.Admin.Must(200, "GET", "/api/v1/notes?matter_id="+matter, nil)
