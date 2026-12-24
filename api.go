@@ -49,11 +49,11 @@ func publicStepOf(ctx context.Context) string {
 type coreError struct {
 	Details map[string]any
 	// Field is the request field a validation error names.
-	Field string
-	Status  int
-	Code    string
-	Detail  string
-	Path    string
+	Field  string
+	Status int
+	Code   string
+	Detail string
+	Path   string
 }
 
 func (e *coreError) Error() string {

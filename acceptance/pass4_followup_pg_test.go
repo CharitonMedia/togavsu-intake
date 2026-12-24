@@ -72,6 +72,7 @@ func confirmationMailsP4(k *kit) []string {
 	}
 	return out
 }
+
 // When the core can't save the address, the booking still finishes: the address stays on
 // the lead, the outcome is not_made, and staff are alerted.
 func TestPass4PublicAddressFailureKeepsTheBooking(t *testing.T) {
