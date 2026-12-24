@@ -77,7 +77,7 @@ func confirmationMailsP4(k *kit) []string {
 // the lead, the outcome is not_made, and staff are alerted.
 func TestPass4PublicAddressFailureKeepsTheBooking(t *testing.T) {
 	k, _ := switchKitP2(t)
-	allow := k.RefuseInserts("contact_addresses", "true")
+	allow := k.RefuseInserts("practice_records", "NEW.kind = 'address'")
 	defer allow()
 	p, lead, f := startPublicP4(k, "in_person")
 	page := k.want(p.browser("POST", "", &f), 200)

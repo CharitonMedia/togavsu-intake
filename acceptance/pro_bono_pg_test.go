@@ -9,14 +9,37 @@ import (
 	"github.com/CharitonMedia/togavsu/pkg/modulekit/coretest"
 )
 
+// proBonoMarker is the ID of the firm's Pro bono marker.
+func (k *kit) proBonoMarker() string {
+	k.t.Helper()
+	r := k.Admin.Must(http.StatusOK, "GET", "/api/v1/marker-definitions", nil)
+	var page struct {
+		Data []struct {
+			ID    string `json:"id"`
+			Label string `json:"label"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(r.Body), &page); err != nil {
+		k.t.Fatal(err)
+	}
+	for _, def := range page.Data {
+		if def.Label == "Pro bono" {
+			return def.ID
+		}
+	}
+	k.t.Fatalf("the core has no Pro bono marker: %s", r.Body)
+	return ""
+}
+
 // proBonoPins counts the Pro bono markers pinned to a matter. The core keeps the
 // matter's pro_bono field as that marker.
 func (k *kit) proBonoPins(matter string) int {
 	k.t.Helper()
+	marker := k.proBonoMarker()
 	r := k.Admin.Must(http.StatusOK, "GET", "/api/v1/matter-markers?matter_id="+matter, nil)
 	var page struct {
 		Data []struct {
-			Label string `json:"label"`
+			MarkerID string `json:"marker_id"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal([]byte(r.Body), &page); err != nil {
@@ -24,7 +47,7 @@ func (k *kit) proBonoPins(matter string) int {
 	}
 	n := 0
 	for _, pin := range page.Data {
-		if pin.Label == "Pro bono" {
+		if pin.MarkerID == marker {
 			n++
 		}
 	}
@@ -71,26 +94,7 @@ func TestPhoneProBonoWithTheMarkerTurnedOff(t *testing.T) {
 	k := installed(t)
 	k.firm()
 	k.setFee()
-	defs := k.Admin.Must(http.StatusOK, "GET", "/api/v1/marker-definitions", nil)
-	var page struct {
-		Data []struct {
-			ID    string `json:"id"`
-			Label string `json:"label"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal([]byte(defs.Body), &page); err != nil {
-		t.Fatal(err)
-	}
-	off := false
-	for _, def := range page.Data {
-		if def.Label == "Pro bono" {
-			k.Admin.Must(http.StatusOK, "PATCH", "/api/v1/marker-definitions/"+def.ID, map[string]any{"active": false})
-			off = true
-		}
-	}
-	if !off {
-		t.Fatalf("the core has no Pro bono marker: %s", defs.Body)
-	}
+	k.Admin.Must(http.StatusOK, "PATCH", "/api/v1/marker-definitions/"+k.proBonoMarker(), map[string]any{"active": false})
 	r := k.want(k.postPhone(coretest.Staff, phoneIn{email: k.email("marker-off"), phone: k.phone(), method: "pro_bono"}), http.StatusCreated)
 	matter := k.str(r, "matter_id")
 	if m := k.coreMatter(matter); m["billing_type"] != "pro_bono" || m["pro_bono"] != false {
