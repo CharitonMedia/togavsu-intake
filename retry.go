@@ -85,14 +85,19 @@ func (s *Server) staffWorkflow(ctx context.Context, v viewer, key string, input 
 		}
 	}
 	// The details match, so this is a hand-over. A card attempt with no final answer
-	// stays with the person who sent it: only their retry recovers it, and nobody
+	// stays with the person who sent it until it is settled: their retry recovers it,
+	// or an admin records what built-in LawPay shows (card_outcome.go), and nobody
 	// else can send a second card for the same intake.
 	unsettled, lookupErr := s.cardUnsettled(ctx, key)
 	if lookupErr != nil {
 		return lookupErr
 	}
 	if unsettled {
-		return adoptionCardPending()
+		card, _, cardErr := s.currentCard(ctx, key)
+		if cardErr != nil {
+			return cardErr
+		}
+		return adoptionCardPending(card.unanswered())
 	}
 	// A finished intake needs no more writes, so its saved requests stay where they
 	// are. An unfinished one with requests already sent needs core to move them.

@@ -255,6 +255,7 @@ type corePayment struct {
 	Status      string `json:"status"`
 	Method      string `json:"method"`
 	AmountCents int    `json:"amount_cents"`
+	Reference   string `json:"reference_number"`
 }
 
 type firmProfile struct {

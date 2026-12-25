@@ -321,6 +321,9 @@ func (s *Server) cardUnsettled(ctx context.Context, key string) (bool, error) {
 	return unsettled, err
 }
 
-func adoptionCardPending() error {
+func adoptionCardPending(lawPay bool) error {
+	if lawPay {
+		return conflictErr("workflow_adoption_card_pending", "A card attempt on this intake has no final answer yet. Ask an admin to check LawPay and record what it shows from the Unfinished list; the intake can then be finished. Do not pay again.", nil)
+	}
 	return conflictErr("workflow_adoption_card_pending", "A card attempt on this intake has no final answer yet, so it stays with the staff member who started it. Ask them to retry it with the same details, or wait for the processor to answer. Do not pay again.", nil)
 }

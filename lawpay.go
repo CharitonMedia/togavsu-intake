@@ -147,6 +147,16 @@ func (s *Server) recordLawPayCard(ctx context.Context, tok, key, contactID, matt
 		PaymentID string `json:"payment_id"`
 	}
 	var receipt modulekit.ProcessorPaymentResult
+	if recording == "" {
+		// No core receipt: an admin may have confirmed the charge in LawPay instead.
+		transaction, confirmed, err := s.confirmedCharge(ctx, key)
+		if err != nil {
+			return "", err
+		}
+		if confirmed {
+			return s.recordConfirmedCharge(ctx, tok, key, contactID, matterID, amount, transaction)
+		}
+	}
 	if recording == "" || stored == "" {
 		return "", conflictErr("payment_recording_pending", "The card was approved but has not been recorded. Retry with the same key; do not pay again.", nil)
 	}

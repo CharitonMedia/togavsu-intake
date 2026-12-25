@@ -244,6 +244,12 @@ func (s *Server) abandonedState(ctx context.Context, lead string) (abandonedStat
 	return st, err
 }
 
+func (s *Server) calendarSaved(ctx context.Context, lead string) (bool, error) {
+	var saved bool
+	err := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM lead_calendar_events WHERE lead_id=$1)`, lead).Scan(&saved)
+	return saved, err
+}
+
 func (st abandonedState) active() error {
 	return conflictErr("booking_active", "The client was active on this booking in the last "+strconvI(st.Wait)+" minutes. Wait until it has been idle that long, then try again.", nil)
 }
@@ -255,6 +261,11 @@ func (st abandonedState) active() error {
 func (s *Server) finishBookingAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 	ctx := withoutPublicStep(r.Context())
 	id := r.PathValue("id")
+	in, err := formOrJSON(r)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	lead, st, release, err := s.claimAbandoned(ctx, v, id)
 	if err != nil {
 		s.fail(w, r, err)
@@ -266,15 +277,31 @@ func (s *Server) finishBookingAPI(w http.ResponseWriter, r *http.Request, v view
 		s.done(w, r, http.StatusOK, map[string]any{"lead_id": id, "matter_id": st.Matter.String, "booked": true, "replayed": true, "message": "This booking is already finished."})
 		return
 	}
-	if !st.Saved {
+	// A charge an admin confirmed in LawPay can only be finished here: the client's
+	// own continuation cannot record its payment.
+	_, confirmed, err := s.confirmedCharge(ctx, "public:"+id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if !st.Saved && !confirmed {
 		s.fail(w, r, conflictErr("booking_not_saved", "This lead has no saved calendar request to finish. If it was removed from the calendar, the client can book again or staff can take the call.", nil))
 		return
 	}
-	if !st.Idle {
+	if !st.Idle && !confirmed {
 		s.fail(w, r, st.active())
 		return
 	}
-	out, err := s.finishAbandoned(ctx, v, lead)
+	date, clock := str(in, "date"), str(in, "time")
+	if (date == "") != (clock == "") {
+		s.fail(w, r, unprocessable("Send both a date and a time for a new appointment, or neither.", nil))
+		return
+	}
+	if date != "" && st.Saved {
+		s.fail(w, r, unprocessable("This booking is already on the calendar. Finish it at its time, or remove it from the calendar.", nil))
+		return
+	}
+	out, err := s.finishAbandoned(ctx, v, lead, date, clock)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -283,11 +310,17 @@ func (s *Server) finishBookingAPI(w http.ResponseWriter, r *http.Request, v view
 	s.done(w, r, http.StatusOK, out)
 }
 
-func (s *Server) finishAbandoned(ctx context.Context, v viewer, lead leadRow) (map[string]any, error) {
+func (s *Server) finishAbandoned(ctx context.Context, v viewer, lead leadRow, date, clock string) (map[string]any, error) {
 	key := "public:" + lead.ID
+	// A charge an admin confirmed is recorded as the person finishing the booking.
+	ctx = withStaffToken(ctx, v.Token)
 	var p leadPayload
 	if err := json.Unmarshal([]byte(lead.Payload), &p); err != nil {
 		return nil, err
+	}
+	if date != "" {
+		// A new time the client agreed to, when the one they chose has gone.
+		p.Date, p.Time = date, clock
 	}
 	terms, found, err := s.loadTerms(ctx, key)
 	if err != nil {
@@ -302,7 +335,7 @@ func (s *Server) finishAbandoned(ctx context.Context, v viewer, lead leadRow) (m
 			return nil, err
 		}
 		if !approved {
-			return nil, conflictErr("payment_pending", "The card on this booking has no approved payment, so it can't be finished here. Do not take another card until the processor answers.", nil)
+			return nil, conflictErr("payment_pending", "The card on this booking has no approved payment, so it can't be finished here. If the card has no final answer, an admin checks LawPay and records what it shows on the lead.", nil)
 		}
 	}
 	// The client's time is checked again while this lead holds it. Its own calendar
@@ -311,7 +344,16 @@ func (s *Server) finishAbandoned(ctx context.Context, v viewer, lead leadRow) (m
 		return nil, err
 	}
 	if err := s.holdCheckedSlot(ctx, lead.ID, "", p.Date, p.Time, p.Format, p.Emergency, p.Attorney, lead.ID); err != nil {
-		if isInputCode(err, "slot_unavailable") || isInputCode(err, "validation_failed") || isStatus(err, http.StatusUnprocessableEntity) {
+		gone := isInputCode(err, "slot_unavailable") || isInputCode(err, "validation_failed") || isStatus(err, http.StatusUnprocessableEntity)
+		if gone && date != "" {
+			return nil, conflictErr("slot_unavailable", "That time is not available. Choose another date and time with the client.", nil)
+		}
+		if saved, lookupErr := s.calendarSaved(ctx, lead.ID); lookupErr != nil {
+			return nil, lookupErr
+		} else if gone && !saved {
+			return nil, conflictErr("slot_unavailable", "The client's time is no longer available. Open the lead and finish the booking with a new date and time the client agrees to.", nil)
+		}
+		if gone {
 			return nil, conflictErr("slot_unavailable", "The client's time is no longer available. Remove this booking from the calendar and contact the client to choose a new time.", nil)
 		}
 		return nil, err

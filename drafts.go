@@ -57,7 +57,10 @@ const draftColumns = `d.id,d.workflow_key,d.started_by,d.input_json,d.created_at
  EXISTS(SELECT 1 FROM card_intents i WHERE i.workflow_key=d.workflow_key
  AND COALESCE(NULLIF(i.result_json,'')::jsonb->>'status','') NOT IN ('approved','declined')
  AND NOT EXISTS(SELECT 1 FROM card_rejections r WHERE r.intent_id=i.intent_id)
- AND EXISTS(SELECT 1 FROM card_tokens t WHERE t.workflow_key=i.workflow_key))
+ AND EXISTS(SELECT 1 FROM card_tokens t WHERE t.workflow_key=i.workflow_key)),
+ COALESCE((SELECT i.provider_module_id FROM card_intents i WHERE i.workflow_key=d.workflow_key),''),
+ COALESCE((SELECT c.transaction_id FROM card_confirmed_charges c JOIN card_intents i ON i.workflow_key=c.workflow_key AND i.intent_id=c.intent_id WHERE c.workflow_key=d.workflow_key),''),
+ EXISTS(SELECT 1 FROM card_intents i JOIN card_rejections r ON r.intent_id=i.intent_id WHERE i.workflow_key=d.workflow_key AND r.code='admin_no_charge')
  FROM call_drafts d LEFT JOIN retry_workflows w ON w.workflow_key=d.workflow_key LEFT JOIN call_progress p ON p.idempotency_key=d.workflow_key
  WHERE NOT EXISTS(SELECT 1 FROM intake_calls c WHERE c.idempotency_key=d.workflow_key AND c.payment_decline_json='')`
 
@@ -68,6 +71,26 @@ type draftRow struct {
 	Matter   string
 	Approved bool
 	Pending  bool
+	// Provider is the card processor of the intake's card attempt, if it has one.
+	Provider string
+	// Confirmed is the LawPay transaction an admin confirmed as this intake's charge.
+	Confirmed string
+	// Closed is set when an admin closed the last card attempt with no charge.
+	Closed bool
+}
+
+// unanswered reports a built-in LawPay attempt with no final answer: only an admin
+// who checks LawPay can settle it.
+func (d draftRow) unanswered() bool { return d.Pending && d.Provider == coreLawPay }
+
+func (d draftRow) cardOutcome() string {
+	switch {
+	case d.Confirmed != "":
+		return outcomeCharged
+	case d.Closed:
+		return outcomeNoCharge
+	}
+	return ""
 }
 
 type rowScanner interface{ Scan(dest ...any) error }
@@ -75,7 +98,7 @@ type rowScanner interface{ Scan(dest ...any) error }
 func scanDraft(row rowScanner) (draftRow, error) {
 	var d draftRow
 	var raw string
-	if err := row.Scan(&d.ID, &d.Key, &d.StartedBy, &raw, &d.Created, &d.Updated, &d.Holder, &d.Contact, &d.Matter, &d.Approved, &d.Pending); err != nil {
+	if err := row.Scan(&d.ID, &d.Key, &d.StartedBy, &raw, &d.Created, &d.Updated, &d.Holder, &d.Contact, &d.Matter, &d.Approved, &d.Pending, &d.Provider, &d.Confirmed, &d.Closed); err != nil {
 		return d, err
 	}
 	return d, json.Unmarshal([]byte(raw), &d.Input)
@@ -136,7 +159,9 @@ func (s *Server) draftView(ctx context.Context, v viewer, d draftRow, areas, peo
 		"payment_method": d.Input.Method, "payment_label": paymentLabel(d.Input.Method), "started_by_user_id": strings.TrimPrefix(d.StartedBy, "user:"),
 		"held_by_user_id": holder, "held_by_name": people[holder], "mine": holder == v.UserID,
 		"created_at": d.Created, "updated_at": d.Updated, "date": d.Updated.In(loc).Format("Jan 2, 2006 3:04 PM MST"),
-		"card": d.card(), "can_dismiss": v.admin() && !d.Approved && !d.Pending, "contact_id": firstNonEmpty(d.Contact, d.Input.ContactID), "matter_id": firstNonEmpty(d.Matter, d.Input.AttachMatterID),
+		"card": d.card(), "can_dismiss": v.admin() && !d.Approved && !d.Pending,
+		"card_processor": d.Provider, "can_record_card_outcome": v.admin() && d.unanswered(), "card_needs_admin": d.unanswered(), "card_outcome": d.cardOutcome(), "lawpay_transaction_id": d.Confirmed,
+		"contact_id": firstNonEmpty(d.Contact, d.Input.ContactID), "matter_id": firstNonEmpty(d.Matter, d.Input.AttachMatterID),
 		"url":     Prefix + "/phone-intake?" + url.Values{"context": {v.Token}, "unfinished": {d.ID}}.Encode(),
 		"details": draftDetails(d.Input),
 	}
@@ -290,7 +315,11 @@ func (s *Server) dismissUnfinishedAPI(w http.ResponseWriter, r *http.Request, v 
 		return
 	}
 	if d.Pending {
-		s.fail(w, r, conflictErr("unfinished_card_pending", "A card attempt on this intake has no final answer yet, so it can't be dismissed. Ask the staff member who started it to retry it with the same details.", nil))
+		msg := "A card attempt on this intake has no final answer yet, so it can't be dismissed. Ask the staff member who started it to retry it with the same details."
+		if d.unanswered() {
+			msg = "A card attempt on this intake has no final answer yet, so it can't be dismissed. Check LawPay and record what it shows first."
+		}
+		s.fail(w, r, conflictErr("unfinished_card_pending", msg, nil))
 		return
 	}
 	tx, err := s.c.DB.BeginTx(ctx, nil)

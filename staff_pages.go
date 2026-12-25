@@ -41,10 +41,15 @@ func (s *Server) homePage(w http.ResponseWriter, r *http.Request, v viewer) {
 		s.fail(w, r, err)
 		return
 	}
+	leadCards, err := s.leadCards(r.Context(), v)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 
 	s.renderScreen(w, r, v, http.StatusOK, "home", layoutHome, r.URL.Path, map[string]any{
 		"Title": "Intake", "Context": contextToken(r), "CSRF": r.Header.Get(modulekit.FrameSessionCSRFHeader), "Message": r.URL.Query().Get("message"),
-		"Leads": leads, "Next": staffHomeURL(v.Token, next), "Submitted": submitted, "Flags": flags, "Unfinished": unfinished, "Abandoned": abandoned, "Admin": v.admin(),
+		"Leads": leads, "Next": staffHomeURL(v.Token, next), "Submitted": submitted, "Flags": flags, "Unfinished": unfinished, "Abandoned": abandoned, "LeadCards": leadCards, "Admin": v.admin(),
 	}, false)
 }
 
@@ -195,9 +200,26 @@ func (s *Server) renderPhone(w http.ResponseWriter, r *http.Request, v viewer, i
 		s.fail(w, r, err)
 		return
 	}
-	data["Started"] = holder.Valid
+	// An admin may have settled a card attempt that never answered.
+	var needsAdmin, closed bool
+	if s.c.DB != nil {
+		card, found, err := s.currentCard(r.Context(), in.IdempotencyKey)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		needsAdmin = found && card.unanswered()
+		if found && card.Rejected {
+			if err := s.c.DB.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM card_rejections WHERE intent_id=$1 AND code=$2)`, card.Intent, adminNoCharge).Scan(&closed); err != nil {
+				s.fail(w, r, err)
+				return
+			}
+		}
+	}
+	data["Started"] = holder.Valid || closed
 	data["Others"] = holder.Valid && holder.String != "user:"+v.UserID
 	data["CardApproved"], data["CardPending"] = approved, unsettled
+	data["CardNeedsAdmin"], data["CardClosed"] = needsAdmin, closed
 	status := http.StatusOK
 	if problem != nil {
 		var body map[string]any

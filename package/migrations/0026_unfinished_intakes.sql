@@ -38,3 +38,28 @@ CREATE TABLE lead_calendar_removals (
  removed_at TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX lead_calendar_removals_lead ON lead_calendar_removals(lead_id);
+
+-- What an admin recorded, after checking LawPay, for a built-in LawPay card attempt
+-- that never got a final answer: no_charge or charged, by whom and when. One row per
+-- attempt. No card details are stored.
+CREATE TABLE card_resolutions (
+ id TEXT PRIMARY KEY,
+ intent_id TEXT NOT NULL,
+ workflow_key TEXT NOT NULL,
+ outcome TEXT NOT NULL,
+ transaction_id TEXT NOT NULL,
+ amount_cents INTEGER NOT NULL,
+ resolved_by TEXT NOT NULL,
+ resolved_at TIMESTAMPTZ NOT NULL
+);
+CREATE UNIQUE INDEX card_resolutions_intent ON card_resolutions(intent_id);
+CREATE INDEX card_resolutions_key ON card_resolutions(workflow_key);
+
+-- A LawPay transaction an admin confirmed as the charge of one intake. A transaction
+-- belongs to one intake only, and an intake has one confirmed charge.
+CREATE TABLE card_confirmed_charges (
+ transaction_id TEXT PRIMARY KEY,
+ workflow_key TEXT NOT NULL,
+ intent_id TEXT NOT NULL
+);
+CREATE UNIQUE INDEX card_confirmed_charges_key ON card_confirmed_charges(workflow_key);
