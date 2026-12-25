@@ -215,35 +215,96 @@ func moveRequests(ctx context.Context, tx *sql.Tx, owner, to string, requests []
 	return nil
 }
 
+// requestAttempts lists the people a hand-over of one saved request was started for
+// and not yet saved, oldest first.
+func (s *Server) requestAttempts(ctx context.Context, r savedRequest) ([]string, error) {
+	rows, err := s.c.DB.QueryContext(ctx, `SELECT to_principal FROM request_adoption_attempts WHERE method=$1 AND path=$2 AND idempotency_key=$3 ORDER BY started_at,to_principal`, r.Method, r.Path, r.Key)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var to string
+		if err := rows.Scan(&to); err != nil {
+			return nil, err
+		}
+		out = append(out, to)
+	}
+	return out, rows.Err()
+}
+
 // adoptSavedRequest hands one saved request to the signed-in person when it is still
 // saved under the staff member who first sent it. The video link update is keyed by
 // its calendar event, not by the intake, so it cannot be listed until the event is
-// known: it is handed over here, just before it is sent again. Asking core again for
-// a move it already made changes nothing, so a stop before the row moves is finished
-// by the next try.
+// known: it is handed over here, just before it is sent again.
+//
+// The attempt is saved before core is asked. If Intake stops after core's answer and
+// before the row moves, core's request belongs to that attempt's person while Intake
+// still names the earlier one. The next try finishes the job, whoever makes it: the
+// same person repeats the call, which changes nothing in core; the person Intake still
+// names takes the request back; a third person takes it from whoever core gave it to.
 func (s *Server) adoptSavedRequest(ctx context.Context, tok string, r savedRequest) error {
 	me, err := s.retryPrincipal(ctx, tok)
 	if err != nil || !strings.HasPrefix(me, "user:") {
 		return err
 	}
+	// The signed-in person's own row comes first: it is the one they will send again.
 	var holder string
-	err = s.c.DB.QueryRowContext(ctx, `SELECT o.principal FROM retry_requests o WHERE o.method=$1 AND o.path=$2 AND o.idempotency_key=$3 AND o.principal<>$4 AND left(o.principal,5)='user:'
- AND NOT EXISTS(SELECT 1 FROM retry_requests m WHERE m.principal=$4 AND m.method=$1 AND m.path=$2 AND m.idempotency_key=$3) ORDER BY o.principal LIMIT 1`, r.Method, r.Path, r.Key, me).Scan(&holder)
+	err = s.c.DB.QueryRowContext(ctx, `SELECT principal FROM retry_requests WHERE method=$1 AND path=$2 AND idempotency_key=$3 AND left(principal,5)='user:'
+ ORDER BY principal=$4 DESC, principal LIMIT 1`, r.Method, r.Path, r.Key, me).Scan(&holder)
 	if err == sql.ErrNoRows {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if err := s.coreAdopt(ctx, tok, holder, []savedRequest{r}); err != nil {
-		return adoptionRefusal(err)
+	var holders []string
+	if holder != me {
+		// Saved before core is asked, so a stop after core's answer is finished next time.
+		if _, err := s.c.DB.ExecContext(ctx, `INSERT INTO request_adoption_attempts(method,path,idempotency_key,from_principal,to_principal,started_at) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, r.Method, r.Path, r.Key, holder, me, s.now()); err != nil {
+			return err
+		}
+		holders = append(holders, holder)
+	}
+	attempts, err := s.requestAttempts(ctx, r)
+	if err != nil {
+		return err
+	}
+	for _, to := range attempts {
+		if to != me && to != holder {
+			holders = append(holders, to)
+		}
+	}
+	// The person's own row with no hand-over left unfinished: nothing to ask core.
+	if len(holders) == zero && len(attempts) == zero {
+		return nil
+	}
+	// Core refuses a move from someone who does not hold the request and moves nothing,
+	// so each possible holder is tried in turn. When the signed-in person already holds
+	// it in core, core agrees and changes nothing.
+	only := []savedRequest{r}
+	for _, from := range holders {
+		refusal := s.coreAdopt(ctx, tok, from, only)
+		if refusal == nil {
+			break
+		}
+		if !adoptionRefused(refusal) || from == holders[len(holders)-one] {
+			// The attempt row stays, so the next try can still finish the job.
+			return adoptionRefusal(refusal)
+		}
 	}
 	tx, err := s.c.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := moveRequests(ctx, tx, holder, me, []savedRequest{r}); err != nil {
+	if holder != me {
+		if err := moveRequests(ctx, tx, holder, me, only); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM request_adoption_attempts WHERE method=$1 AND path=$2 AND idempotency_key=$3`, r.Method, r.Path, r.Key); err != nil {
 		return err
 	}
 	return tx.Commit()
