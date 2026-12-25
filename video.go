@@ -209,7 +209,12 @@ func (s *Server) directVideoLink(ctx context.Context, key, tok, event string, st
 		return location, message, nil
 	}
 	if join != "" {
-		err = s.callIdem(ctx, http.MethodPatch, "/api/v1/calendar-events/"+url.PathEscape(event), tok, event+":video-link", map[string]any{"location": join}, nil)
+		path := "/api/v1/calendar-events/" + url.PathEscape(event)
+		// A coworker who started this intake may have sent this update already.
+		if err := s.adoptSavedRequest(ctx, tok, savedRequest{Method: http.MethodPatch, Path: path, Key: event + ":video-link"}); err != nil {
+			return "", "", err
+		}
+		err = s.callIdem(ctx, http.MethodPatch, path, tok, event+":video-link", map[string]any{"location": join}, nil)
 	}
 	return join, message, err
 }

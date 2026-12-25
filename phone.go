@@ -257,7 +257,9 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 				s.c.Log.Print("intake: approval lookup failed")
 			}
 			if approvedCard || approved {
-				if isInputCode(resultErr, "idempotency_conflict") || isInputCode(resultErr, "workflow_adoption_pending") {
+				if isInputCode(resultErr, "workflow_adoption_busy") {
+					// A step is still being saved. The same person retries in a moment.
+				} else if isInputCode(resultErr, "idempotency_conflict") || isInputCode(resultErr, "workflow_adoption_refused") {
 					if err := s.alertWorkflowConflict(context.WithoutCancel(ctx), in.IdempotencyKey); err != nil {
 						s.c.Log.Print("intake: workflow conflict notification failed; retry will try again")
 					}

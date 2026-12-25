@@ -42,107 +42,125 @@ func withoutBooking(in phoneRequest) phoneRequest {
 // The live call claim serializes adoption with every continuation. A retry by
 // another attorney, staff member or admin may adopt an approved workflow only with
 // exactly the original identity.
-// The audit and owner change commit together. Cross-viewer replay of partial
-// core writes is held back until the core supports transferring their identity.
+// When requests were already sent, core moves them to the new person first
+// (adoptIntakeWorkflow). Intake's owner, its saved request rows and the audit then
+// change in one transaction.
 func (s *Server) staffWorkflow(ctx context.Context, v viewer, key string, input phoneRequest, legacy ...any) error {
-	err := s.checkWorkflow(ctx, key, "user:"+v.UserID, input, legacy...)
-	if err != nil {
-		if !isInputCode(err, "idempotency_conflict") || !v.firm() {
+	me := "user:" + v.UserID
+	err := s.checkWorkflow(ctx, key, me, input, legacy...)
+	if err == nil {
+		if !v.firm() {
+			return nil
+		}
+		// Finish a hand-over that reached core and stopped before Intake saved it.
+		return s.settleAdoption(ctx, v, key)
+	}
+	if !isInputCode(err, "idempotency_conflict") || !v.firm() {
+		return err
+	}
+	approved, lookupErr := s.cardApproved(ctx, key)
+	if lookupErr != nil {
+		return lookupErr
+	}
+	if !approved {
+		return err
+	}
+	digest, digestErr := inputDigest(input)
+	if digestErr != nil {
+		return digestErr
+	}
+	var owner, saved string
+	if lookupErr := s.c.DB.QueryRowContext(ctx, `SELECT principal,input_sha256 FROM retry_workflows WHERE workflow_key=$1`, key).Scan(&owner, &saved); lookupErr != nil {
+		return lookupErr
+	}
+	if saved != digest {
+		matched := false
+		for _, old := range legacy {
+			oldDigest, digestErr := inputDigest(old)
+			if digestErr != nil {
+				return digestErr
+			}
+			if saved == oldDigest {
+				matched = true
+				break
+			}
+		}
+		if !matched {
 			return err
-		}
-		approved, lookupErr := s.cardApproved(ctx, key)
-		if lookupErr != nil {
-			return lookupErr
-		}
-		if !approved {
-			return err
-		}
-		digest, digestErr := inputDigest(input)
-		if digestErr != nil {
-			return digestErr
-		}
-		var owner, saved string
-		if lookupErr := s.c.DB.QueryRowContext(ctx, `SELECT principal,input_sha256 FROM retry_workflows WHERE workflow_key=$1`, key).Scan(&owner, &saved); lookupErr != nil {
-			return lookupErr
-		}
-		if saved != digest {
-			matched := false
-			for _, old := range legacy {
-				oldDigest, digestErr := inputDigest(old)
-				if digestErr != nil {
-					return digestErr
-				}
-				if saved == oldDigest {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				return err
-			}
-		}
-		// Core binds write replay to the original delegated viewer, even when
-		// the module sends an identical body. Without a core adoption/recovery
-		// operation we must not strand the original owner by transferring a
-		// partially written workflow. Completed local results need no writes.
-		var complete, sent bool
-		if lookupErr := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM intake_calls WHERE idempotency_key=$1 AND payment_decline_json=''), EXISTS(SELECT 1 FROM retry_requests WHERE principal=$2 AND idempotency_key=ANY(ARRAY[$1 || ':contact',$1 || ':phone',$1 || ':email',$1 || ':matter',$1 || ':party',$1 || ':event',$1 || ':note',$1 || ':timeline',$1 || ':portal',$1 || ':pay',$1 || ':processor-recording']) UNION ALL SELECT 1 FROM fixed_requests WHERE idempotency_key=ANY(ARRAY[$1 || ':contact',$1 || ':phone',$1 || ':email',$1 || ':matter',$1 || ':party',$1 || ':event',$1 || ':note',$1 || ':timeline',$1 || ':portal',$1 || ':pay',$1 || ':processor-recording']))`, key, owner).Scan(&complete, &sent); lookupErr != nil {
-			return lookupErr
-		}
-		if sent && !complete {
-			return conflictErr("workflow_adoption_pending", "The card was approved. Ask the original staff member to retry this incomplete intake; core cannot transfer its existing record requests to another user. Do not pay again.", nil)
-		}
-		// Apply normal record visibility checks before changing ownership.
-		var contact, matter sql.NullString
-		if lookupErr := s.c.DB.QueryRowContext(ctx, `SELECT contact_id,matter_id FROM call_progress WHERE idempotency_key=$1`, key).Scan(&contact, &matter); lookupErr != nil && lookupErr != sql.ErrNoRows {
-			return lookupErr
-		}
-		if existing, ok, lookupErr := s.callByKey(ctx, key); lookupErr != nil {
-			return lookupErr
-		} else if ok {
-			contact, matter = sql.NullString{String: existing.ContactID, Valid: true}, existing.MatterID
-		}
-		if !contact.Valid && input.ContactID != "" {
-			contact = sql.NullString{String: input.ContactID, Valid: true}
-		}
-		if !matter.Valid && input.AttachMatterID != "" {
-			matter = sql.NullString{String: input.AttachMatterID, Valid: true}
-		}
-		if contact.Valid && contact.String != "" {
-			var record coreContact
-			if accessErr := s.call(ctx, http.MethodGet, "/api/v1/contacts/"+contact.String, v.Token, nil, &record); accessErr != nil {
-				return accessErr
-			}
-		}
-		if matter.Valid {
-			if accessErr := s.matterVisible(ctx, v.Token, matter.String); accessErr != nil {
-				return accessErr
-			}
-		}
-		tx, txErr := s.c.DB.BeginTx(ctx, nil)
-		if txErr != nil {
-			return txErr
-		}
-		defer tx.Rollback()
-		result, txErr := tx.ExecContext(ctx, `UPDATE retry_workflows SET principal=$2,input_sha256=$3 WHERE workflow_key=$1 AND principal=$4 AND input_sha256=$5`, key, "user:"+v.UserID, digest, owner, saved)
-		if txErr != nil {
-			return txErr
-		}
-		changed, txErr := result.RowsAffected()
-		if txErr != nil {
-			return txErr
-		}
-		if changed == int64(zero) {
-			return retryConflict()
-		}
-		if _, txErr = tx.ExecContext(ctx, `INSERT INTO workflow_adoptions(id,workflow_key,from_principal,to_principal,adopted_at) VALUES ($1,$2,$3,$4,$5)`, newID(), key, owner, "user:"+v.UserID, s.now()); txErr != nil {
-			return txErr
-		}
-		if txErr = tx.Commit(); txErr != nil {
-			return txErr
 		}
 	}
-	return nil
+	// A finished intake needs no more writes, so its saved requests stay where they
+	// are. An unfinished one with requests already sent needs core to move them.
+	var complete bool
+	if lookupErr := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM intake_calls WHERE idempotency_key=$1 AND payment_decline_json='')`, key).Scan(&complete); lookupErr != nil {
+		return lookupErr
+	}
+	var requests []savedRequest
+	if !complete && strings.HasPrefix(owner, "user:") {
+		if requests, lookupErr = s.workflowRequests(ctx, key, owner); lookupErr != nil {
+			return lookupErr
+		}
+	}
+	// Apply normal record visibility checks before changing ownership.
+	var contact, matter sql.NullString
+	if lookupErr := s.c.DB.QueryRowContext(ctx, `SELECT contact_id,matter_id FROM call_progress WHERE idempotency_key=$1`, key).Scan(&contact, &matter); lookupErr != nil && lookupErr != sql.ErrNoRows {
+		return lookupErr
+	}
+	if existing, ok, lookupErr := s.callByKey(ctx, key); lookupErr != nil {
+		return lookupErr
+	} else if ok {
+		contact, matter = sql.NullString{String: existing.ContactID, Valid: true}, existing.MatterID
+	}
+	if !contact.Valid && input.ContactID != "" {
+		contact = sql.NullString{String: input.ContactID, Valid: true}
+	}
+	if !matter.Valid && input.AttachMatterID != "" {
+		matter = sql.NullString{String: input.AttachMatterID, Valid: true}
+	}
+	if contact.Valid && contact.String != "" {
+		var record coreContact
+		if accessErr := s.call(ctx, http.MethodGet, "/api/v1/contacts/"+contact.String, v.Token, nil, &record); accessErr != nil {
+			return accessErr
+		}
+	}
+	if matter.Valid {
+		if accessErr := s.matterVisible(ctx, v.Token, matter.String); accessErr != nil {
+			return accessErr
+		}
+	}
+	// Core first. If it refuses, nothing here changes and the owner can still retry.
+	if len(requests) > zero {
+		if adoptErr := s.adoptInCore(ctx, v, key, owner, requests); adoptErr != nil {
+			return adoptErr
+		}
+	}
+	tx, txErr := s.c.DB.BeginTx(ctx, nil)
+	if txErr != nil {
+		return txErr
+	}
+	defer tx.Rollback()
+	result, txErr := tx.ExecContext(ctx, `UPDATE retry_workflows SET principal=$2,input_sha256=$3 WHERE workflow_key=$1 AND principal=$4 AND input_sha256=$5`, key, me, digest, owner, saved)
+	if txErr != nil {
+		return txErr
+	}
+	changed, txErr := result.RowsAffected()
+	if txErr != nil {
+		return txErr
+	}
+	if changed == int64(zero) {
+		// The attempt row stays, so the next try settles what core already moved.
+		return retryConflict()
+	}
+	if txErr = moveRequests(ctx, tx, owner, me, requests); txErr != nil {
+		return txErr
+	}
+	if txErr = auditAdoption(ctx, tx, key, owner, me, s.now()); txErr != nil {
+		return txErr
+	}
+	if _, txErr = tx.ExecContext(ctx, `DELETE FROM adoption_attempts WHERE workflow_key=$1`, key); txErr != nil {
+		return txErr
+	}
+	return tx.Commit()
 }
 
 // Resolve the verified identity, never the context token itself: tokens rotate.

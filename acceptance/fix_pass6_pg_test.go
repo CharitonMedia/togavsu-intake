@@ -264,25 +264,34 @@ func TestFixPass6FirmAdoption(t *testing.T) {
 				t.Fatal("a changed identity was adopted")
 			}
 			body["email"] = originalEmail
+			// Hand-overs already audited before the attorney's below.
+			earlier := 0
 			if phase == "lost matter" {
-				// Exercise the actual public-core gap as well as Intake's hold.
-				// This is the byte-identical, already committed staff request.
+				// Core still refuses another person's repeat of a committed request
+				// until the intake is handed over. This is the byte-identical staff request.
 				fault.mu.Lock()
 				raw := append([]byte(nil), fault.bodies[key+":matter"][0]...)
 				fault.mu.Unlock()
 				denied := k.ModuleClient("intake").Do("POST", "/api/v1/matters", json.RawMessage(raw), "Idempotency-Key", key+":matter", "X-Togavsu-Context-Token", k.ContextFor(coretest.Admin, "intake", ""))
 				k.want(denied, http.StatusConflict)
 				if k.code(denied) != "conflict" || !strings.Contains(denied.Body, "idempotency key was already used") {
-					t.Fatalf("core adoption contract changed; re-evaluate pending hold: %s", denied.Body)
+					t.Fatalf("core let another person repeat a request without a hand-over: %s", denied.Body)
 				}
-				pending := k.want(k.do(coretest.Admin, "POST", "/api/phone-intake", "", body), http.StatusConflict)
-				if k.code(pending) != "workflow_adoption_pending" || k.moduleString(`SELECT principal FROM retry_workflows WHERE workflow_key=$1`, key) != "user:"+k.Staff.ID || k.moduleCount(`SELECT count(*) FROM workflow_adoptions WHERE workflow_key=$1`, key) != 0 {
-					t.Fatalf("partial adoption stranded original owner: %s", pending.Body)
+				// The admin's retry hands the unfinished intake over through core and
+				// finishes it: the matter request replays under the admin.
+				var handed coretest.Resp
+				k.whileRunning(func() { handed = k.do(coretest.Admin, "POST", "/api/phone-intake", "", body) })
+				k.want(handed, http.StatusCreated)
+				if k.moduleString(`SELECT principal FROM retry_workflows WHERE workflow_key=$1`, key) != "user:"+k.Admin.ID || k.moduleCount(`SELECT count(*) FROM workflow_adoptions WHERE workflow_key=$1 AND from_principal=$2 AND to_principal=$3`, key, "user:"+k.Staff.ID, "user:"+k.Admin.ID) != 1 {
+					t.Fatalf("the unfinished intake was not handed over: %s", handed.Body)
 				}
-				var resumed coretest.Resp
-				k.whileRunning(func() { resumed = k.do(coretest.Staff, "POST", "/api/phone-intake", "", body) })
-				k.want(resumed, http.StatusCreated)
 				fault.sameBody(t, key+":matter")
+				// The staff member who started it takes the finished intake back.
+				resumed := k.want(k.do(coretest.Staff, "POST", "/api/phone-intake", "", body), http.StatusOK)
+				if k.str(resumed, "matter_id") != k.str(handed, "matter_id") {
+					t.Fatalf("taking the intake back returned another matter: %s", resumed.Body)
+				}
+				earlier = 2
 			}
 			k.setCoreFee(25000)
 			var adopted coretest.Resp
@@ -295,7 +304,7 @@ func TestFixPass6FirmAdoption(t *testing.T) {
 				t.Fatalf("adoption duplicated records: %s", adopted.Body)
 			}
 			k.want(k.do(coretest.Attorney, "POST", "/api/phone-intake", "", body), http.StatusOK)
-			if k.moduleCount(`SELECT count(*) FROM workflow_adoptions WHERE workflow_key=$1`, key) != 1 {
+			if k.moduleCount(`SELECT count(*) FROM workflow_adoptions WHERE workflow_key=$1`, key) != earlier+1 {
 				t.Fatal("replay repeated adoption")
 			}
 			// The original staff member can pick the finished intake back up the same way,
