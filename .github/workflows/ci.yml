@@ -1,6 +1,8 @@
 name: ci
 on:
+  # One run per commit: a pull request runs on pull_request, and push runs only on main.
   push:
+    branches: [main]
   pull_request:
 permissions:
   contents: read
