@@ -136,12 +136,26 @@ func (s *Server) recoverPublicCalendarEvent(ctx context.Context, lead string) (s
 	if id.Valid {
 		return id.String, nil
 	}
+	event, err := s.replayCalendarCreate(ctx, lead, matter, start, end)
+	if err != nil {
+		return "", err
+	}
+	if _, err := s.c.DB.ExecContext(ctx, `UPDATE lead_calendar_events SET calendar_event_id=$2 WHERE lead_id=$1`, lead, event); err != nil {
+		return "", err
+	}
+	return event, nil
+}
+
+// replayCalendarCreate sends the lead's saved create request again under its key and
+// answers the event's id. Core answers a request it already committed with the event
+// it made then; it makes the event only when the request never arrived.
+func (s *Server) replayCalendarCreate(ctx context.Context, lead, matter string, start, end time.Time) (string, error) {
 	if err := s.matterVisible(ctx, "", matter); err != nil {
 		return "", err
 	}
 	body := consultEventBody(matter, start.UTC(), end.UTC(), "", "")
 	var snapshot string
-	err = s.c.DB.QueryRowContext(ctx, `SELECT create_json FROM lead_calendar_requests WHERE lead_id=$1`, lead).Scan(&snapshot)
+	err := s.c.DB.QueryRowContext(ctx, `SELECT create_json FROM lead_calendar_requests WHERE lead_id=$1`, lead).Scan(&snapshot)
 	if err != nil && err != sql.ErrNoRows {
 		return "", err
 	}
@@ -150,14 +164,14 @@ func (s *Server) recoverPublicCalendarEvent(ctx context.Context, lead string) (s
 			return "", err
 		}
 	}
-	event, err := s.createCalendarEvent(ctx, "", lead+":event", body)
+	// A lead whose abandoned booking was removed from the calendar has a new key, so
+	// this makes a new event instead of answering with the deleted one.
+	key, err := s.calendarEventKey(ctx, lead)
 	if err != nil {
 		return "", err
 	}
-	if _, err := s.c.DB.ExecContext(ctx, `UPDATE lead_calendar_events SET calendar_event_id=$2 WHERE lead_id=$1`, lead, event.ID); err != nil {
-		return "", err
-	}
-	return event.ID, nil
+	event, err := s.createCalendarEvent(ctx, "", key, body)
+	return event.ID, err
 }
 
 // Compare each field with intake's last request, never with the new intent alone.

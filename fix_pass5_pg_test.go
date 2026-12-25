@@ -29,6 +29,8 @@ func TestFixPass5CallerConflicts(t *testing.T) {
 	}
 	beforeMatters := c.Count(`SELECT count(*) FROM core.matters`)
 	beforeNotes := c.Count(`SELECT count(*) FROM core.notes`)
+	// Changed details conflict, whoever sends them. Another person with the original
+	// details takes the intake over instead (1.0.3); that is checked after this loop.
 	for _, field := range []string{"email", "notes", "staff"} {
 		t.Run(field, func(t *testing.T) {
 			changed, who := in, v
@@ -40,6 +42,7 @@ func TestFixPass5CallerConflicts(t *testing.T) {
 			case "staff":
 				who.UserID = c.Attorney.ID
 				who.Token = c.ContextFor(coretest.Attorney, ID, "")
+				changed.Notes = "Corrected call note"
 			}
 			restarted := New(s.c)
 			if _, err := restarted.takeCall(context.Background(), who, changed); !isInputCode(err, "idempotency_conflict") {
@@ -53,9 +56,26 @@ func TestFixPass5CallerConflicts(t *testing.T) {
 			}
 		})
 	}
+	// Another person with the original details takes the unfinished intake over. It is
+	// audited, and the records already made are returned, not made again.
+	other := viewer{Token: c.ContextFor(coretest.Attorney, ID, ""), UserID: c.Attorney.ID, Roles: []string{"attorney"}}
+	taken, err := New(s.c).takeCall(context.Background(), other, in)
+	if err != nil {
+		t.Fatalf("takeover with the original details: %v", err)
+	}
+	if c.Count(`SELECT count(*) FROM core.matters`) != beforeMatters || c.Count(`SELECT count(*) FROM core.notes`) != beforeNotes {
+		t.Fatal("the takeover made a second matter or note")
+	}
+	if c.Count(`SELECT count(*) FROM mod_intake.workflow_adoptions WHERE workflow_key=$1 AND from_principal=$2 AND to_principal=$3`, in.IdempotencyKey, "user:"+c.Staff.ID, "user:"+c.Attorney.ID) != 1 ||
+		c.Count(`SELECT count(*) FROM mod_intake.intake_calls WHERE idempotency_key=$1`, in.IdempotencyKey) != 1 {
+		t.Fatal("the takeover was not audited or did not save the call")
+	}
 	out, err := s.takeCall(context.Background(), v, in)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if out["id"] != taken["id"] {
+		t.Fatalf("a replay of the finished intake saved another call: %v %v", out["id"], taken["id"])
 	}
 	// Completed replay must still check caller input and identity.
 	in.Email = "corrected@example.test"

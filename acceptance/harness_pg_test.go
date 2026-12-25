@@ -42,6 +42,7 @@ type kit struct {
 	coreHTTP          *http.Client // optional loopback core transport fault injection
 	publicRequestStep func(string) // observe the current core-signed public request in tests
 	frameCSRF         sync.Map     // real frame GET headers, in memory only
+	srv               *intake.Server
 }
 
 type syncBuffer struct {
@@ -89,7 +90,8 @@ func newKitAt(t *testing.T, now time.Time) *kit {
 		if k.clock != nil {
 			cfg.Now = func() time.Time { return *k.clock }
 		}
-		handler := intake.New(cfg).Handler()
+		k.srv = intake.New(cfg)
+		handler := k.srv.Handler()
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if k.publicRequestStep != nil && r.Header.Get(modulekit.PublicStepHeader) != "" {
 				k.publicRequestStep(r.Header.Get(modulekit.PublicStepHeader))

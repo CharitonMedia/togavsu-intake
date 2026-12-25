@@ -284,6 +284,15 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 			resultErr = errors.Join(resultErr, err)
 		}
 	}()
+	defer func() {
+		// A confirmed decline, a refused card or a refused fee ends this attempt: nothing
+		// was charged and the form continues under a new key, so nothing is left to finish.
+		if isInputCode(resultErr, "card_declined") || isInputCode(resultErr, "card_rejected") || feeRefusal(resultErr) {
+			if err := s.deleteDraft(context.WithoutCancel(ctx), in.IdempotencyKey); err != nil {
+				s.c.Log.Print("intake: unfinished intake clean-up failed; an admin can dismiss it")
+			}
+		}
+	}()
 	legacyInput := in
 	legacyInput.PaymentToken = ""
 	legacyInput.AmountCents, legacyInput.AmountSet = zero, false
@@ -295,6 +304,7 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 		return nil, err
 	}
 	in.Phone = phone
+	entered := in
 	callerInput := workflowInput(in)
 	if err := s.staffWorkflow(ctx, v, in.IdempotencyKey, callerInput, legacyInput); err != nil {
 		return nil, err
@@ -309,6 +319,10 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 			return nil, err
 		}
 		if existing.Decline == "" {
+			// Saved already. A stop between the save and its clean-up ends here.
+			if err := s.deleteDraft(ctx, in.IdempotencyKey); err != nil {
+				return nil, err
+			}
 			if existing.EventID.Valid {
 				t, _, err := s.loadTerms(ctx, in.IdempotencyKey)
 				if err == nil {
@@ -473,6 +487,11 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 		return nil, unprocessable("Set the consultation fee in Admin > Payments.", nil)
 	}
 	if err := s.bindWorkflow(ctx, in.IdempotencyKey, "user:"+v.UserID, callerInput); err != nil {
+		return nil, err
+	}
+	// The intake starts here. Save what was entered before any hold, charge or core
+	// write, so it can be found and finished if this request stops part way.
+	if err := s.saveDraft(ctx, v, draftInput(entered, in.Date, in.Time)); err != nil {
 		return nil, err
 	}
 	savedCalendar, err := s.staffCalendarSnapshot(ctx, v.Token, in.IdempotencyKey)
@@ -716,7 +735,7 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	if err != nil {
 		return nil, err
 	}
-	err = s.insertCall(ctx, operatingPaymentID, `INSERT INTO intake_calls
+	err = s.insertCall(ctx, in.IdempotencyKey, operatingPaymentID, `INSERT INTO intake_calls
 		(id, contact_id, matter_id, practice_area_id, referral_source, situation, emergency, payment_method, payment_id, calendar_event_id, call_notes, portal_status, force_matter, conflict_hits_json, idempotency_key, created_at, portal_email)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''),NULLIF($10,''),$11,$12,$13,$14,$15,$16,$17)`,
 		id, contactID, matterID, in.PracticeAreaID, in.Referral, in.Situation, in.Emergency, method, paymentID, eventID, in.Notes, portalStatus, in.Force, string(hitsJSON), in.IdempotencyKey, s.now(), in.Email)

@@ -147,6 +147,16 @@ func (s *Server) recordLawPayCard(ctx context.Context, tok, key, contactID, matt
 		PaymentID string `json:"payment_id"`
 	}
 	var receipt modulekit.ProcessorPaymentResult
+	if recording == "" {
+		// No core receipt: an admin may have confirmed the charge in LawPay instead.
+		transaction, confirmed, err := s.confirmedCharge(ctx, key)
+		if err != nil {
+			return "", err
+		}
+		if confirmed {
+			return s.recordConfirmedCharge(ctx, tok, key, contactID, matterID, amount, transaction)
+		}
+	}
 	if recording == "" || stored == "" {
 		return "", conflictErr("payment_recording_pending", "The card was approved but has not been recorded. Retry with the same key; do not pay again.", nil)
 	}
@@ -178,8 +188,9 @@ func tokenFingerprint(token string) string {
 }
 
 // insertCall writes the call row and, for a built-in LawPay card, its core
-// receipt link in one transaction.
-func (s *Server) insertCall(ctx context.Context, operatingPaymentID, query string, args ...any) error {
+// receipt link in one transaction. The intake is no longer unfinished, so its saved
+// details are deleted in the same transaction.
+func (s *Server) insertCall(ctx context.Context, key, operatingPaymentID, query string, args ...any) error {
 	tx, err := s.c.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -192,6 +203,9 @@ func (s *Server) insertCall(ctx context.Context, operatingPaymentID, query strin
 		if _, err := tx.ExecContext(ctx, `INSERT INTO operating_receipts(intake_call_id,operating_payment_id) VALUES ($1,$2)`, args[zero], operatingPaymentID); err != nil {
 			return err
 		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM call_drafts WHERE workflow_key=$1`, key); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

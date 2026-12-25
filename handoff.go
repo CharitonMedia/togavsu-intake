@@ -275,6 +275,20 @@ func (s *Server) leadAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 		s.fail(w, r, err)
 		return
 	}
+	abandoned, err := s.abandonedFor(r.Context(), v, r.PathValue("id"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	out["booking_abandoned"] = abandoned != nil
+	card, err := s.leadCardFor(r.Context(), v, r.PathValue("id"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if card != nil {
+		out["card"] = card
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -288,5 +302,15 @@ func (s *Server) leadPage(w http.ResponseWriter, r *http.Request, v viewer) {
 		s.fail(w, r, err)
 		return
 	}
-	s.renderScreen(w, r, v, http.StatusOK, "lead", layoutLead, r.URL.Path, map[string]any{"Title": "Intake lead", "Lead": out, "Context": v.Token, "CallURL": Prefix + "/phone-intake?" + url.Values{"context": {v.Token}, "lead": {r.URL.Query().Get("lead")}}.Encode()}, false)
+	abandoned, err := s.abandonedFor(r.Context(), v, r.URL.Query().Get("lead"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	card, err := s.leadCardFor(r.Context(), v, r.URL.Query().Get("lead"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.renderScreen(w, r, v, http.StatusOK, "lead", layoutLead, r.URL.Path, map[string]any{"Title": "Intake lead", "Lead": out, "Context": v.Token, "CSRF": r.Header.Get(modulekit.FrameSessionCSRFHeader), "Message": r.URL.Query().Get("message"), "Abandoned": abandoned, "Card": card, "CallURL": Prefix + "/phone-intake?" + url.Values{"context": {v.Token}, "lead": {r.URL.Query().Get("lead")}}.Encode()}, false)
 }
