@@ -149,10 +149,16 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			s.fail(w, r, err)
 			return
 		}
-		def, _, err := s.sendForm(ctx, lead.ID)
+		saved, _, err := s.sendForm(ctx, lead.ID)
 		if err != nil {
 			s.fail(w, r, err)
 			return
+		}
+		// The visitor's copy: no document questions, and a line that says what to do
+		// with documents instead.
+		def, left := publicForm(saved)
+		if left {
+			data["DocumentsNote"] = publicDocumentsNote
 		}
 		answers, err := s.loadAnswers(ctx, lead.ID)
 		if err != nil {
@@ -182,6 +188,56 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		data["Questions"] = template.HTML(b.String())
 	}
 	s.render(w, status, tmpl, data)
+}
+
+// publicDocumentsNote tells a website visitor what to do with documents, since the
+// public questionnaire leaves document questions out.
+const publicDocumentsNote = "Have documents for us? Bring them to your consultation, or call the firm to ask how to send them."
+
+// publicForm returns a copy of def as a website visitor answers it, and whether
+// anything was left out. Visitors aren't signed in, so they can't upload: every
+// document question (type file) is removed, those inside repeating groups too. A
+// repeating group or a screen left with no questions is dropped. def is not changed.
+func publicForm(def forms.Form) (forms.Form, bool) {
+	out, left := def, false
+	out.Tracks = make([]forms.Track, 0, len(def.Tracks))
+	for _, track := range def.Tracks {
+		screens := make([]forms.Screen, 0, len(track.Screens))
+		for _, screen := range track.Screens {
+			fields, cut := withoutFileFields(screen.Fields)
+			left = left || cut
+			if cut && len(fields) == zero {
+				continue
+			}
+			screen.Fields = fields
+			screens = append(screens, screen)
+		}
+		track.Screens = screens
+		out.Tracks = append(out.Tracks, track)
+	}
+	return out, left
+}
+
+// withoutFileFields copies fields without the document questions, and reports whether
+// it removed any.
+func withoutFileFields(fields []forms.Field) ([]forms.Field, bool) {
+	out, left := make([]forms.Field, 0, len(fields)), false
+	for _, f := range fields {
+		if f.Type == forms.TypeFile {
+			left = true
+			continue
+		}
+		if f.Type == forms.TypeRepeating {
+			rows, cut := withoutFileFields(f.Fields)
+			left = left || cut
+			if cut && len(rows) == zero {
+				continue
+			}
+			f.Fields = rows
+		}
+		out = append(out, f)
+	}
+	return out, left
 }
 
 // The lead's random id is also its send id. Concurrent page loads reuse one send.
@@ -253,12 +309,18 @@ func (s *Server) publicQuestionnaireSubmit(w http.ResponseWriter, r *http.Reques
 	r.SetPathValue("id", lead.ID)
 	// Lead binding is the public authorization boundary. Module-owned secrets stay
 	// server-side when the regular questionnaire parser seals masked answers.
-	if err := s.applyAnswers(r, viewer{UserID: "public:" + lead.ID, Roles: []string{"client"}}, true); err != nil {
+	if err := s.applyAnswers(r, viewer{UserID: "public:" + lead.ID, Roles: []string{"client"}}, true, true); err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	if wantsPage(r) != "" {
-		s.render(w, http.StatusOK, "public_submitted", map[string]any{"Title": "Questionnaire submitted", "Public": true, "Token": stepString(r), "Lead": lead.ID})
+		data := map[string]any{"Title": "Questionnaire submitted", "Public": true, "Token": stepString(r), "Lead": lead.ID}
+		if saved, _, err := s.sendForm(r.Context(), lead.ID); err == nil {
+			if _, left := publicForm(saved); left {
+				data["DocumentsNote"] = publicDocumentsNote
+			}
+		}
+		s.render(w, http.StatusOK, "public_submitted", data)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"lead_id": lead.ID, "state": "submitted"})

@@ -134,11 +134,6 @@ public_operations:
   - previewAvailableDates
   - createEvent
   - createNote
-  - createFileUpload
-  - getFileUpload
-  - putFileChunk
-  - completeFileUpload
-  - publishFile
   - getFirmProfile
 widgets:
   - id: new-intake-week
@@ -328,7 +323,7 @@ help:
       keywords: [public, website, booking]
       covers: [/modules/intake/tabs/home]
       body: |
-        The public flow at `/p/intake/start` walks orientation, triage, booking, payment and questionnaire. Card amounts are set on the server. The public and phone forms use core's secure card window for built-in LawPay. Turn the public flow on with the Public intake flow on checkbox in Admin > Modules. Core consultation fees in Admin > Payments apply to every method. When fees are off, public intake goes from booking to the questionnaire without payment.
+        The public flow at `/p/intake/start` walks orientation, triage, booking, payment and questionnaire. Card amounts are set on the server. The public and phone forms use core's secure card window for built-in LawPay. Turn the public flow on with the Public intake flow on checkbox in Admin > Modules. Core consultation fees in Admin > Payments apply to every method. When fees are off, public intake goes from booking to the questionnaire without payment. Website visitors aren't signed in, so the public questionnaire leaves out document questions. It tells the visitor to bring documents to the consultation or call the firm to ask how to send them. Clients who sign in to the portal can upload.
 
         Practice-area cards show active names from core. The chosen core id is checked before the lead is saved. With no active areas, online intake asks the client to call the firm. Open Intake settings to see why; an admin must activate a practice area in core. GET /m/intake/api/settings/status returns the same availability and explanation as the settings page.
         Intake settings also shows whether consultation charging is on and the current standard and emergency prices from core. Change them in Admin > Payments. If fees cannot be read, they show as unavailable while the other Intake settings stay available.
