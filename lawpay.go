@@ -178,8 +178,9 @@ func tokenFingerprint(token string) string {
 }
 
 // insertCall writes the call row and, for a built-in LawPay card, its core
-// receipt link in one transaction.
-func (s *Server) insertCall(ctx context.Context, operatingPaymentID, query string, args ...any) error {
+// receipt link in one transaction. The intake is no longer unfinished, so its saved
+// details are deleted in the same transaction.
+func (s *Server) insertCall(ctx context.Context, key, operatingPaymentID, query string, args ...any) error {
 	tx, err := s.c.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -192,6 +193,9 @@ func (s *Server) insertCall(ctx context.Context, operatingPaymentID, query strin
 		if _, err := tx.ExecContext(ctx, `INSERT INTO operating_receipts(intake_call_id,operating_payment_id) VALUES ($1,$2)`, args[zero], operatingPaymentID); err != nil {
 			return err
 		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM call_drafts WHERE workflow_key=$1`, key); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

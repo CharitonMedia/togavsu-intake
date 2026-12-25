@@ -1,7 +1,7 @@
 # Intake: staff phone intake, public intake flow, and questionnaires with uploads.
 id: intake
 name: Intake
-version: "1.0.2"
+version: "1.0.3"
 author: Chariton Media
 homepage: https://github.com/CharitonMedia/togavsu-intake
 license: Same as Togavsu
@@ -82,7 +82,7 @@ permissions:
     reason: Make the client portal account after the matter exists.
   - scope: notifications:write
     required: false
-    reason: Notify admins of a payment outage on the public flow.
+    reason: Notify admins of a payment outage on the public flow and of public bookings that were not finished.
 provides:
   - contract: intake.handoff.v1
     operations:
@@ -202,6 +202,8 @@ layout_pages:
     panels:
       - id: start
         title: Start a call
+      - id: unfinished
+        title: Unfinished
       - id: leads
         title: Calls and leads
       - id: submitted
@@ -315,6 +317,8 @@ help:
 
         After a confirmed card decline, the browser keeps the form details and gives the next attempt a new key. Correct any details or choose another payment method. Pending or approved card attempts keep their original key; do not pay again.
 
+        **Unfinished intakes:** a call that was started and not saved is kept under Unfinished on Intake home, with the details that were entered. The card number is never kept. Choose Finish to open the filled form and save the call. Any attorney, staff member or admin can finish a call someone else started, whatever the payment method; it then belongs to them. If a card was sent and has no final answer yet, only the person who started the call can retry it. An approved card is not charged again. An admin can choose Dismiss to remove an entry that has no approved or pending card; records already made stay.
+
         A booked or paid call makes portal access after the matter exists. Other calls show Make it now. Failed portal access shows Retry. The confirmation links to the matter and lists advisory conflict hits.
 
         Set consultation fees in Admin > Payments. The emergency choice uses the emergency amount for card, check and cash. When fees are off, save with No payment, waived or pro bono. After a charge, its receipt appears on the matter.
@@ -326,6 +330,8 @@ help:
       covers: [/modules/intake/tabs/home]
       body: |
         The public flow at `/p/intake/start` walks orientation, triage, booking, payment and questionnaire. Card amounts are set on the server. The public and phone forms use core's secure card window for built-in LawPay. Turn the public flow on with the Public intake flow on checkbox in Admin > Modules. Core consultation fees in Admin > Payments apply to every method. When fees are off, public intake goes from booking to the questionnaire without payment. Website visitors aren't signed in, so the public questionnaire leaves out document questions. It tells the visitor to bring documents to the consultation or call the firm to ask how to send them. Clients who sign in to the portal can upload.
+
+        **Bookings that were not finished:** when a client's consult is on the calendar and the booking was not finished, admins get one notice after 30 minutes with no activity. Change the wait in Intake settings. The booking is listed under Unfinished on Intake home and on the lead. Finish booking saves it for the client at the time they chose; the card is not charged again. Remove from calendar deletes the calendar event and keeps the matter and any payment; if the client comes back, they book a new time. Only one of these runs at a time on a lead.
 
         Practice-area cards show active names from core. The chosen core id is checked before the lead is saved. With no active areas, online intake asks the client to call the firm. Open Intake settings to see why; an admin must activate a practice area in core. GET /m/intake/api/settings/status returns the same availability and explanation as the settings page.
         Intake settings also shows whether consultation charging is on and the current standard and emergency prices from core. Change them in Admin > Payments. If fees cannot be read, they show as unavailable while the other Intake settings stay available.
@@ -353,7 +359,9 @@ help:
         Questionnaires: GET/POST /m/intake/api/matters/{matter_id}/questionnaires; GET /m/intake/api/sends lists the open questionnaires you can see (add matter_id for one matter; a client sees only their own); POST /m/intake/api/sends; GET /m/intake/api/sends/{id}; POST /m/intake/api/sends/{id}/autosave, /answers and /submit; GET/POST /m/intake/api/sends/{id}/answers/{question_id}; POST /m/intake/api/matters/{matter_id}/request-details. Editing one answer is staff only. Clients use autosave and submit. Send accepts an Idempotency-Key header or idempotency_key body field and send_again confirmation.
         Documents: POST /m/intake/api/sends/{id}/uploads (multipart file and question_id); DELETE /m/intake/api/sends/{id}/uploads/{upload_id} or /m/intake/api/uploads/{id}. GET /m/intake/api/home lists submitted sends and flagged answers with client and matter names.
         Screen layouts: GET /m/intake/api/layouts/{page} reads your arrangement of an Intake screen (page is home, lead, phone, call, questionnaires, forms, form, answers or settings). POST /m/intake/api/layouts/{page}/panels/{panel}/{op} moves, hides or shows a panel; op is hide, show, up, down, side or main, and the optional past field names the shown panel it moves past. POST /m/intake/api/layouts/{page}/setups saves a setup with name and default. POST /m/intake/api/layouts/{page}/setups/{setup_id}/apply, /default, /rename (with name) and /overwrite open, set as default, rename and replace a saved setup; DELETE /m/intake/api/layouts/{page}/setups/{setup_id} deletes one. POST /m/intake/api/layouts/{page}/reset resets to a setup_id, or to your default setup when it is empty. POST /m/intake/api/layouts/{page}/role-layout with role saves the starting layout for a role; only admins can do that. Each answer is the arrangement after the change. To retry a change after a lost answer, send the same Idempotency-Key header; the change is made once.
-        Retry a phone intake with its original caller and matter details and the same idempotency key. Booking choices may change before the keyed calendar write. When an approved intake belongs to another staff member, any attorney, staff member or admin can adopt it by submitting that retry to `/m/intake/api/phone-intake`; ownership changes are audited with the previous principal, the new principal and time. An intake that stopped after some records were made can be adopted too: core moves its saved requests to the new person, so the retry returns the records already made and makes no second contact, matter, event or payment. If the answer is `workflow_adoption_refused`, the intake stays with its owner: ask the staff member who started it, or an admin, to retry it with the same details. If it is `workflow_adoption_busy`, wait a minute and retry. Do not pay again.
+        Retry a phone intake with its original caller and matter details and the same idempotency key. Booking choices may change before the keyed calendar write. When an unfinished intake belongs to another staff member, any attorney, staff member or admin can take it over by submitting that retry to `/m/intake/api/phone-intake`, whatever its payment method; ownership changes are audited with the previous principal, the new principal and time. An intake that stopped after some records were made can be taken over too: core moves its saved requests to the new person, so the retry returns the records already made and makes no second contact, matter, event or payment. If the answer is `workflow_adoption_card_pending`, a card attempt has no final answer and the intake stays with the person who sent it. If it is `workflow_adoption_refused`, the intake stays with its owner: ask the staff member who started it, or an admin, to retry it with the same details. If it is `workflow_adoption_busy`, wait a minute and retry. Do not pay again.
+        Unfinished phone intakes: GET `/m/intake/api/phone-intake/unfinished` lists the ones you can see, and GET `/m/intake/api/phone-intake/unfinished/{id}` reads one. Each has `details` in the shape POST `/m/intake/api/phone-intake` takes; send them back with the same idempotency_key to finish. The card token is never saved: when `card` is `none` and the method is card, add a new payment_token and the quoted amount; when `card` is `approved`, send no token. Admins dismiss an entry with no approved or pending card with POST `/m/intake/api/phone-intake/unfinished/{id}/dismiss`. GET `/m/intake/api/home` includes the same list.
+        Abandoned public bookings: GET `/m/intake/api/abandoned-bookings` lists public leads with a saved calendar request, no booking and no recent activity. POST `/m/intake/api/leads/{id}/finish-booking` finishes the booking for the client; POST `/m/intake/api/leads/{id}/remove-booking` removes it from the calendar. Each answers 409 `call_processing` while the lead is being worked on, and 409 `booking_active` until the lead has been idle for the wait in Intake settings.
 events: [matter.closed, file.trashed]
 emits: [intake.call_taken, intake.lead_recorded, intake.questionnaire_sent, intake.questionnaire_submitted, intake.flagged]
 data:
@@ -464,6 +472,10 @@ settings:
     default: "17"
   - key: step_token_lifetime_minutes
     label: Public step token lifetime (minutes)
+    type: int
+    default: "30"
+  - key: abandoned_booking_minutes
+    label: Minutes with no activity before an unbooked public calendar request counts as abandoned
     type: int
     default: "30"
   - key: terms_version

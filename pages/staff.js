@@ -109,7 +109,8 @@
     const submitter=event.submitter;
     const buttons=form.querySelectorAll('button[type=submit]');buttons.forEach(b=>b.disabled=true);
     try {
-      if(field('method').value==='card') {
+      // A card already sent for this intake is recovered by the server; never collect another.
+      if(field('method').value==='card' && !form.dataset.cardSent) {
         if(config) {
           if (!field('payment_token').value) {
             const card = await TogavsuCard.collect({coreOrigin: new URL(document.baseURI).origin, module: 'intake', context: field('context').value, purpose: field('emergency').checked ? 'emergency_consultation' : 'standard_consultation'});

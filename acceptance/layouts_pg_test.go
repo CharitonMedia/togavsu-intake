@@ -37,7 +37,7 @@ func TestLayoutsStaffArrangeIntakeScreens(t *testing.T) {
 	}
 
 	home := k.want(k.do(coretest.Staff, "GET", "/home", "", nil), http.StatusOK).Body
-	if got := layoutOrder(home); got != "start leads submitted flagged" {
+	if got := layoutOrder(home); got != "start unfinished leads submitted flagged" {
 		t.Fatalf("home panels %q", got)
 	}
 	if !strings.Contains(home, `id="page-setups"`) || !strings.Contains(home, "Customize") {
@@ -57,10 +57,10 @@ func TestLayoutsStaffArrangeIntakeScreens(t *testing.T) {
 	if strings.Contains(moved.Body, "couldn") {
 		t.Fatalf("panel move refused: %s", moved.Body)
 	}
-	if got := layoutOrder(k.want(k.do(coretest.Staff, "GET", "/home", "", nil), http.StatusOK).Body); got != "leads start submitted flagged" {
+	if got := layoutOrder(k.want(k.do(coretest.Staff, "GET", "/home", "", nil), http.StatusOK).Body); got != "leads unfinished start submitted flagged" {
 		t.Fatalf("staff home after the move %q", got)
 	}
-	if got := layoutOrder(k.want(k.do(coretest.Attorney, "GET", "/home", "", nil), http.StatusOK).Body); got != "start leads submitted flagged" {
+	if got := layoutOrder(k.want(k.do(coretest.Attorney, "GET", "/home", "", nil), http.StatusOK).Body); got != "start unfinished leads submitted flagged" {
 		t.Fatalf("attorney home changed with the staff move %q", got)
 	}
 	var me struct {
@@ -74,7 +74,7 @@ func TestLayoutsStaffArrangeIntakeScreens(t *testing.T) {
 	for _, w := range me.Widgets {
 		rows[w.ID] = w.Y
 	}
-	if len(rows) != len(strings.Fields("start leads submitted flagged")) || rows["leads"] >= rows["start"] {
+	if len(rows) != len(strings.Fields("start unfinished leads submitted flagged")) || rows["leads"] >= rows["start"] {
 		t.Fatalf("agent layout read disagrees with the screen: %+v", me)
 	}
 
@@ -140,7 +140,7 @@ func TestLayoutsAgentEndpointsRoundTrip(t *testing.T) {
 		}
 		return a
 	}
-	standard := "start leads submitted flagged|"
+	standard := "start unfinished leads submitted flagged|"
 	if got := call(coretest.Staff, "GET", "", nil, http.StatusOK).shown(); got != standard {
 		t.Fatalf("staff home starts %q", got)
 	}
@@ -149,7 +149,7 @@ func TestLayoutsAgentEndpointsRoundTrip(t *testing.T) {
 	call(coretest.Staff, "POST", "/panels/start/down", map[string]any{"past": "leads"}, http.StatusOK)
 	call(coretest.Staff, "POST", "/panels/flagged/hide", nil, http.StatusOK)
 	saved := call(coretest.Staff, "POST", "/setups", map[string]any{"name": "Calls first", "default": true}, http.StatusOK)
-	want := "leads start submitted|flagged"
+	want := "leads unfinished start submitted|flagged"
 	if saved.shown() != want || saved.Current != "Calls first" || len(saved.Setups) != 1 || !saved.Setups[0].Default {
 		t.Fatalf("saved default %+v", saved)
 	}
@@ -181,7 +181,7 @@ func TestLayoutsAgentEndpointsRoundTrip(t *testing.T) {
 	key := k.str(k.want(k.Staff.Do(http.MethodGet, "/api/v1/me", nil), http.StatusOK), "id") + "-layout-retry"
 	first := call(coretest.Staff, "POST", "/panels/start/down", map[string]any{"past": "leads"}, http.StatusOK, "Idempotency-Key", key)
 	again := call(coretest.Staff, "POST", "/panels/start/down", map[string]any{"past": "leads"}, http.StatusOK, "Idempotency-Key", key)
-	if first.shown() != "leads start submitted flagged|" || again.shown() != first.shown() {
+	if first.shown() != "leads unfinished start submitted flagged|" || again.shown() != first.shown() {
 		t.Fatalf("retry with the same key moved again: %q then %q", first.shown(), again.shown())
 	}
 	call(coretest.Staff, "POST", "/panels/start/down", map[string]any{"past": "submitted"}, http.StatusConflict, "Idempotency-Key", key)
@@ -214,10 +214,10 @@ func TestLayoutsAgentEndpointsRoundTrip(t *testing.T) {
 	call(coretest.Staff, "POST", "/role-layout", map[string]any{"role": "attorney"}, http.StatusForbidden)
 	call(coretest.Admin, "POST", "/panels/submitted/hide", nil, http.StatusOK)
 	call(coretest.Admin, "POST", "/role-layout", map[string]any{"role": "attorney"}, http.StatusOK)
-	if got := call(coretest.Attorney, "GET", "", nil, http.StatusOK).shown(); got != "start leads flagged|submitted" {
+	if got := call(coretest.Attorney, "GET", "", nil, http.StatusOK).shown(); got != "start unfinished leads flagged|submitted" {
 		t.Fatalf("attorney starts from %q", got)
 	}
-	if got := layoutOrder(k.want(k.do(coretest.Attorney, "GET", "/home", "", nil), http.StatusOK).Body); got != "start leads flagged" {
+	if got := layoutOrder(k.want(k.do(coretest.Attorney, "GET", "/home", "", nil), http.StatusOK).Body); got != "start unfinished leads flagged" {
 		t.Fatalf("attorney home draws %q", got)
 	}
 

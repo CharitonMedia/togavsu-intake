@@ -31,8 +31,13 @@ func staffOperation(rt route, op map[string]any, params []map[string]any) {
 	errorSchema := staffObject(staffSchema{"code": text, "message": text, "contacts": staffArray(pick), "matters": staffArray(pick), "amount_cents": staffSchema{"type": []string{"integer", "null"}}, "enabled": boolean}, "code", "message")
 	conflict := staffObject(staffSchema{"name": text, "matched_record_type": text, "matched_id": text, "score": integer}, "name")
 	call := staffObject(staffSchema{"id": text, "contact_id": text, "matter_id": staffSchema{"type": []string{"string", "null"}}, "payment_method": text, "payment_id": text, "calendar_event_id": text, "confirmation_status": text, "confirmation_reason": text, "portal_status": staffSchema{"type": "string", "enum": []string{"made", "not_made", "not_yet", ""}}, "message": text, "retry": text, "idempotency_key": text, "forced": boolean, "replayed": boolean, "declined": boolean, "decline": staffObject(staffSchema{"method": text, "outcome": text, "amount_cents": integer}), "conflict_hits": staffObject(staffSchema{"names": staffArray(text), "hits": staffArray(conflict)}), "video_join_url": text, "video_message": text}, "id", "contact_id", "payment_method", "portal_status")
-	lead := staffObject(staffSchema{"lead_id": text, "name": text, "phone": text, "contact_id": text, "contact_name": text, "matter_id": text, "matter_name": text, "matter_number": text, "source": text, "step": text, "video_join_url": text, "video_message": text, "street_address": text, "city": text, "region": text, "postal_code": text, "referral_source": text, "other_party_date_of_birth": staffSchema{"type": "string", "format": "date"}, "portal_status": text, "portal_reason": text, "portal_mail_status": text, "address_status": text, "address_reason": text, "confirmation_status": text, "confirmation_reason": text}, "lead_id", "source", "step")
+	lead := staffObject(staffSchema{"lead_id": text, "name": text, "phone": text, "contact_id": text, "contact_name": text, "matter_id": text, "matter_name": text, "matter_number": text, "source": text, "step": text, "video_join_url": text, "video_message": text, "street_address": text, "city": text, "region": text, "postal_code": text, "referral_source": text, "other_party_date_of_birth": staffSchema{"type": "string", "format": "date"}, "portal_status": text, "portal_reason": text, "portal_mail_status": text, "address_status": text, "address_reason": text, "confirmation_status": text, "confirmation_reason": text, "booking_abandoned": boolean}, "lead_id", "source", "step")
 	item := staffObject(staffSchema{"id": text, "kind": staffSchema{"type": "string", "enum": []string{"call", "lead"}}, "name": text, "practice_area": text, "source": text, "date": text, "created_at": staffSchema{"type": "string", "format": "date-time"}, "status": text, "status_label": text, "step": text, "fee_status": text, "conflict_hits": staffSchema{"type": []string{"object", "array"}}, "url": text, "declined_attempts": integer, "rejected_attempts": integer, "approval_pending": boolean, "card_rejection_unresolved": boolean}, "id", "kind", "name", "status", "url")
+	stamp := staffSchema{"type": "string", "format": "date-time"}
+	saved := staffObject(staffSchema{"idempotency_key": text, "first_name": text, "last_name": text, "email": text, "phone": text, "practice_area_id": text, "referral_source": text, "situation": text, "emergency": boolean, "notes": text, "others": staffArray(text), "contact_id": text, "new_contact": boolean, "attach_matter_id": text, "force_matter": boolean, "format": text, "date": text, "time": text, "attorney_user_id": text, "method": text, "appointment_choice": staffSchema{"type": "string", "enum": []string{"none", "book"}}}, "idempotency_key", "first_name", "last_name", "email", "phone", "practice_area_id")
+	saved["description"] = "The details as entered, in the shape POST /api/phone-intake takes. Send them back with the same idempotency_key to finish the intake. For a card with no approval yet, add the quoted amount and a new payment_token: the token and amount are never saved."
+	unfinished := staffObject(staffSchema{"id": text, "idempotency_key": text, "name": text, "practice_area_id": text, "practice_area": text, "payment_method": text, "payment_label": text, "started_by_user_id": text, "held_by_user_id": text, "held_by_name": text, "mine": boolean, "created_at": stamp, "updated_at": stamp, "date": text, "card": staffSchema{"type": "string", "enum": []string{"none", "approved", "pending"}, "description": "approved: saving again never charges the card again. pending: the attempt has no final answer; only the person holding the intake can retry it."}, "can_dismiss": boolean, "contact_id": text, "matter_id": text, "url": text, "details": saved}, "id", "idempotency_key", "name", "card", "can_dismiss", "url", "details")
+	abandoned := staffObject(staffSchema{"lead_id": text, "name": text, "matter_id": text, "contact_id": text, "calendar_event_id": text, "starts_at": stamp, "ends_at": stamp, "appointment": text, "last_activity_at": stamp, "date": text, "url": text}, "lead_id", "name", "starts_at", "last_activity_at", "url")
 	var response, request staffSchema
 	switch rt.Path {
 	case "/api/settings/status":
@@ -46,6 +51,21 @@ func staffOperation(rt route, op map[string]any, params []map[string]any) {
 			"then": staffSchema{"if": staffObject(staffSchema{"emergency": staffSchema{"const": true}}, "emergency"), "then": staffSchema{"required": []string{"quoted_emergency_cents"}}, "else": staffSchema{"required": []string{"quoted_standard_cents"}}},
 		}}
 		params = append(params, staffParameter("Idempotency-Key", "header", "Required unless idempotency_key is supplied in the body.", text))
+	case "/api/phone-intake/unfinished":
+		response = staffObject(staffSchema{"unfinished": staffArray(unfinished)}, "unfinished")
+	case "/api/phone-intake/unfinished/{id}":
+		response = unfinished
+	case "/api/phone-intake/unfinished/{id}/dismiss":
+		request = staffObject(staffSchema{})
+		response = staffObject(staffSchema{"id": text, "dismissed": boolean, "message": text}, "id", "dismissed")
+	case "/api/abandoned-bookings":
+		response = staffObject(staffSchema{"abandoned_bookings": staffArray(abandoned)}, "abandoned_bookings")
+	case "/api/leads/{id}/finish-booking":
+		request = staffObject(staffSchema{})
+		response = staffObject(staffSchema{"lead_id": text, "matter_id": text, "contact_id": text, "booked": boolean, "replayed": boolean, "paid": boolean, "fee_status": text, "amount_cents": integer, "payment_method": text, "payment_id": text, "video_join_url": text, "video_message": text, "portal_status": text, "portal_reason": text, "portal_mail_status": text, "confirmation_status": text, "confirmation_reason": text, "message": text}, "lead_id", "booked")
+	case "/api/leads/{id}/remove-booking":
+		request = staffObject(staffSchema{})
+		response = staffObject(staffSchema{"lead_id": text, "calendar_event_id": text, "removed": boolean, "replayed": boolean, "message": text}, "lead_id", "removed")
 	case "/api/phone-intake/options":
 		response = staffObject(staffSchema{"practice_areas": staffArray(staffObject(staffSchema{"id": text, "name": text, "active": boolean}, "id", "name")), "referral_sources": staffArray(text), "situation_length": integer, "default_attorney_user_id": text, "formats": staffArray(text)}, "practice_areas", "referral_sources", "situation_length", "formats")
 	case "/api/phone-intake/{id}":
@@ -59,7 +79,7 @@ func staffOperation(rt route, op map[string]any, params []map[string]any) {
 		request = staffObject(staffSchema{})
 		response = staffObject(staffSchema{"lead_id": text, "resolved": boolean, "message": text})
 	case "/api/home":
-		response = staffObject(staffSchema{"leads": staffArray(item), "next_cursor": text, "submitted": staffArray(staffObject(staffSchema{"id": text, "matter_id": text, "matter_name": text, "matter_number": text, "form_title": text, "form_name": text, "client_name": text, "date": text, "submitted_at": staffSchema{"type": "string", "format": "date-time"}, "url": text})), "flags": staffArray(staffObject(staffSchema{"send_id": text, "question_id": text, "message": text, "matter_id": text, "matter_name": text, "matter_number": text, "form_title": text, "form_name": text, "client_name": text, "date": text, "url": text}))}, "leads", "next_cursor", "submitted", "flags")
+		response = staffObject(staffSchema{"leads": staffArray(item), "next_cursor": text, "submitted": staffArray(staffObject(staffSchema{"id": text, "matter_id": text, "matter_name": text, "matter_number": text, "form_title": text, "form_name": text, "client_name": text, "date": text, "submitted_at": staffSchema{"type": "string", "format": "date-time"}, "url": text})), "flags": staffArray(staffObject(staffSchema{"send_id": text, "question_id": text, "message": text, "matter_id": text, "matter_name": text, "matter_number": text, "form_title": text, "form_name": text, "client_name": text, "date": text, "url": text})), "unfinished": staffArray(unfinished), "abandoned_bookings": staffArray(abandoned)}, "leads", "next_cursor", "submitted", "flags", "unfinished", "abandoned_bookings")
 		params = append(params, staffParameter("cursor", "query", "Opaque next_cursor from the previous page. Empty starts at the newest intake.", text))
 	case "/api/widget/week":
 		response = staffObject(staffSchema{"leads": integer, "calls": integer, "total": integer, "since": staffSchema{"type": "string", "format": "date"}}, "leads", "calls", "total", "since")
@@ -84,7 +104,7 @@ func staffOperation(rt route, op map[string]any, params []map[string]any) {
 		responses["201"] = staffResponse("Call saved", response)
 		responses["402"] = staffResponse("Card declined or rejected; no matter written", errorSchema)
 	}
-	if strings.HasSuffix(rt.Path, "portal-retry") || rt.Path == "/api/calls/{id}/portal" || rt.Path == "/api/leads/{id}/resolve" || rt.Path == "/api/phone-intake" {
+	if strings.HasSuffix(rt.Path, "portal-retry") || rt.Path == "/api/calls/{id}/portal" || rt.Path == "/api/leads/{id}/resolve" || rt.Path == "/api/phone-intake" || strings.HasSuffix(rt.Path, "/dismiss") || strings.HasSuffix(rt.Path, "-booking") {
 		responses["303"] = map[string]any{"description": "Browser form saved; follow Location to the result page", "headers": staffSchema{"Location": staffSchema{"schema": text}}}
 	}
 	op["responses"] = responses

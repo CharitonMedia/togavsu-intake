@@ -40,8 +40,10 @@ func withoutBooking(in phoneRequest) phoneRequest {
 }
 
 // The live call claim serializes adoption with every continuation. A retry by
-// another attorney, staff member or admin may adopt an approved workflow only with
-// exactly the original identity.
+// another attorney, staff member or admin adopts the intake only with exactly the
+// original identity, whatever its payment method. It is refused while a card attempt
+// has no final answer. An approved card is never sent again: the new person's retry
+// reads the stored approval.
 // When requests were already sent, core moves them to the new person first
 // (adoptIntakeWorkflow). Intake's owner, its saved request rows and the audit then
 // change in one transaction.
@@ -56,13 +58,6 @@ func (s *Server) staffWorkflow(ctx context.Context, v viewer, key string, input 
 		return s.settleAdoption(ctx, v, key)
 	}
 	if !isInputCode(err, "idempotency_conflict") || !v.firm() {
-		return err
-	}
-	approved, lookupErr := s.cardApproved(ctx, key)
-	if lookupErr != nil {
-		return lookupErr
-	}
-	if !approved {
 		return err
 	}
 	digest, digestErr := inputDigest(input)
@@ -88,6 +83,16 @@ func (s *Server) staffWorkflow(ctx context.Context, v viewer, key string, input 
 		if !matched {
 			return err
 		}
+	}
+	// The details match, so this is a hand-over. A card attempt with no final answer
+	// stays with the person who sent it: only their retry recovers it, and nobody
+	// else can send a second card for the same intake.
+	unsettled, lookupErr := s.cardUnsettled(ctx, key)
+	if lookupErr != nil {
+		return lookupErr
+	}
+	if unsettled {
+		return adoptionCardPending()
 	}
 	// A finished intake needs no more writes, so its saved requests stay where they
 	// are. An unfinished one with requests already sent needs core to move them.

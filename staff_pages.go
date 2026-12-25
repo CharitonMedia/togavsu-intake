@@ -2,6 +2,7 @@ package intake
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -30,15 +31,35 @@ func (s *Server) homePage(w http.ResponseWriter, r *http.Request, v viewer) {
 		s.fail(w, r, err)
 		return
 	}
+	unfinished, err := s.unfinishedCalls(r.Context(), v)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	abandoned, err := s.abandonedBookings(r.Context(), v)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 
 	s.renderScreen(w, r, v, http.StatusOK, "home", layoutHome, r.URL.Path, map[string]any{
 		"Title": "Intake", "Context": contextToken(r), "CSRF": r.Header.Get(modulekit.FrameSessionCSRFHeader), "Message": r.URL.Query().Get("message"),
-		"Leads": leads, "Next": staffHomeURL(v.Token, next), "Submitted": submitted, "Flags": flags,
+		"Leads": leads, "Next": staffHomeURL(v.Token, next), "Submitted": submitted, "Flags": flags, "Unfinished": unfinished, "Abandoned": abandoned, "Admin": v.admin(),
 	}, false)
 }
 
 func (s *Server) phonePage(w http.ResponseWriter, r *http.Request, v viewer) {
 	in := phoneRequest{IdempotencyKey: newID(), Method: "check", Format: "in_person"}
+	// Finish an unfinished intake: the saved details, under the same key.
+	if id := r.URL.Query().Get("unfinished"); id != "" {
+		d, err := s.unfinishedCall(r.Context(), v, id)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		s.renderPhone(w, r, v, d.Input, nil)
+		return
+	}
 	// Handoff caller information is read through the same visibility checks.
 	if id := r.URL.Query().Get("lead"); id != "" {
 		lead, err := s.leadView(r.Context(), v, id)
@@ -161,6 +182,22 @@ func (s *Server) renderPhone(w http.ResponseWriter, r *http.Request, v viewer, i
 		in.Others = []string{""}
 	}
 	data := map[string]any{"Title": "New intake call", "Referrals": referrals, "OtherReferral": other, "Context": contextToken(r), "CSRF": firstNonEmpty(r.Header.Get(modulekit.FrameSessionCSRFHeader), r.FormValue("csrf")), "Input": in, "Methods": methods, "Card": card, "Processor": processor, "Note": note, "Areas": areas, "Limit": limit, "Fees": fees, "FeeText": feeText, "DefaultAttorney": opts.DefaultAttorneyUserID}
+	// An intake that already started says who holds it and where its card stands, so
+	// nobody takes a second card for it.
+	var holder sql.NullString
+	var approved, unsettled bool
+	if s.c.DB == nil {
+		// A page drawn with no storage has no started intake to describe.
+	} else if err := s.c.DB.QueryRowContext(r.Context(), `SELECT (SELECT principal FROM retry_workflows WHERE workflow_key=$1),
+ EXISTS(SELECT 1 FROM card_intents i WHERE i.workflow_key=$1 AND NULLIF(i.result_json,'')::jsonb->>'status'='approved'),
+ EXISTS(SELECT 1 FROM card_intents i WHERE i.workflow_key=$1 AND COALESCE(NULLIF(i.result_json,'')::jsonb->>'status','') NOT IN ('approved','declined')
+ AND NOT EXISTS(SELECT 1 FROM card_rejections r WHERE r.intent_id=i.intent_id) AND EXISTS(SELECT 1 FROM card_tokens t WHERE t.workflow_key=i.workflow_key))`, in.IdempotencyKey).Scan(&holder, &approved, &unsettled); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	data["Started"] = holder.Valid
+	data["Others"] = holder.Valid && holder.String != "user:"+v.UserID
+	data["CardApproved"], data["CardPending"] = approved, unsettled
 	status := http.StatusOK
 	if problem != nil {
 		var body map[string]any

@@ -96,7 +96,7 @@ func adoptionRefused(err error) bool {
 }
 
 // adoptionRefusal turns core's answer into what staff should do next. Nothing moved,
-// and the card is never charged again.
+// and no payment is taken again.
 func adoptionRefusal(err error) error {
 	var ce *coreError
 	if !errors.As(err, &ce) || ce.Status < http.StatusBadRequest || ce.Status >= http.StatusInternalServerError {
@@ -104,13 +104,13 @@ func adoptionRefusal(err error) error {
 		return err
 	}
 	if ce.Code == "request_in_progress" {
-		return conflictErr("workflow_adoption_busy", "The card was approved. A step of this intake is still being saved. Wait a minute, then retry with the same details. Do not pay again.", nil)
+		return conflictErr("workflow_adoption_busy", "A step of this intake is still being saved. Wait a minute, then retry with the same details. Do not pay again.", nil)
 	}
 	reason := ""
 	if ce.Status == http.StatusForbidden && ce.Detail != "" {
 		reason = " " + strings.TrimSpace(ce.Detail)
 	}
-	return conflictErr("workflow_adoption_refused", "The card was approved, but this unfinished intake was not moved to you."+reason+" Ask the staff member who started it to retry it with the same details, or ask an admin to review it. Do not pay again.", nil)
+	return conflictErr("workflow_adoption_refused", "This unfinished intake was not moved to you."+reason+" Ask the staff member who started it to retry it with the same details, or ask an admin to review it. Do not pay again.", nil)
 }
 
 // adoptInCore moves the intake's saved requests in core to the signed-in person. They
@@ -120,7 +120,7 @@ func adoptionRefusal(err error) error {
 func (s *Server) adoptInCore(ctx context.Context, v viewer, key, owner string, requests []savedRequest) error {
 	me := "user:" + v.UserID
 	if len(requests) > adoptRequestLimit {
-		return conflictErr("workflow_adoption_refused", "The card was approved, but this unfinished intake has too many saved steps to move to you. Ask the staff member who started it to retry it with the same details. Do not pay again.", nil)
+		return conflictErr("workflow_adoption_refused", "This unfinished intake has too many saved steps to move to you. Ask the staff member who started it to retry it with the same details. Do not pay again.", nil)
 	}
 	// Saved before core is asked, so a stop after core's answer is finished next time.
 	if _, err := s.c.DB.ExecContext(ctx, `INSERT INTO adoption_attempts(workflow_key,from_principal,to_principal,started_at) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, key, owner, me, s.now()); err != nil {
@@ -308,4 +308,19 @@ func (s *Server) adoptSavedRequest(ctx context.Context, tok string, r savedReque
 		return err
 	}
 	return tx.Commit()
+}
+
+// cardUnsettled reports a card attempt that was sent and has no final answer yet:
+// not approved, not declined and not refused before it reached the processor.
+func (s *Server) cardUnsettled(ctx context.Context, key string) (bool, error) {
+	var unsettled bool
+	err := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM card_intents i WHERE i.workflow_key=$1
+ AND COALESCE(NULLIF(i.result_json,'')::jsonb->>'status','') NOT IN ('approved','declined')
+ AND NOT EXISTS(SELECT 1 FROM card_rejections r WHERE r.intent_id=i.intent_id)
+ AND EXISTS(SELECT 1 FROM card_tokens t WHERE t.workflow_key=i.workflow_key))`, key).Scan(&unsettled)
+	return unsettled, err
+}
+
+func adoptionCardPending() error {
+	return conflictErr("workflow_adoption_card_pending", "A card attempt on this intake has no final answer yet, so it stays with the staff member who started it. Ask them to retry it with the same details, or wait for the processor to answer. Do not pay again.", nil)
 }

@@ -3,6 +3,15 @@
 {{template "foot" .}}{{end}}
 {{define "home.start"}}<p><a class="button" href="{{link .Context "/phone-intake"}}">New intake call</a></p>
 <p><a href="{{link .Context "/settings"}}">Intake settings</a></p>{{end}}
+{{define "home.unfinished"}}{{if or .Unfinished .Abandoned}}{{if .Unfinished}}<table><thead><tr><th>Caller</th><th>Practice area</th><th>Payment</th><th>Last saved</th><th>Held by</th><th></th></tr></thead><tbody>
+{{range .Unfinished}}<tr data-unfinished="{{.id}}"><td>{{.name}}</td><td>{{.practice_area}}</td><td>{{.payment_label}}{{if eq .card "approved"}}; card approved{{else if eq .card "pending"}}; card has no final answer{{end}}</td><td>{{.date}}</td><td>{{if .mine}}You{{else}}{{.held_by_name}}{{end}}</td>
+<td><a class="button" href="{{.url}}">Finish</a>{{if .can_dismiss}} <form method="post" action="{{prefix}}/api/phone-intake/unfinished/{{.id}}/dismiss"><input type="hidden" name="context" value="{{$.Context}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="_return" value="/home"><button type="submit">Dismiss</button></form>{{end}}</td></tr>
+{{end}}</tbody></table>{{end}}
+{{if .Abandoned}}<p>Public bookings on the calendar that were not finished:</p><table><thead><tr><th>Client</th><th>Appointment</th><th>Last activity</th><th></th></tr></thead><tbody>
+{{range .Abandoned}}<tr data-abandoned="{{.lead_id}}"><td><a href="{{.url}}">{{.name}}</a></td><td>{{.appointment}}</td><td>{{.date}}</td>
+<td><form method="post" action="{{prefix}}/api/leads/{{.lead_id}}/finish-booking"><input type="hidden" name="context" value="{{$.Context}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="_return" value="/home"><button type="submit">Finish booking</button></form>
+<form method="post" action="{{prefix}}/api/leads/{{.lead_id}}/remove-booking"><input type="hidden" name="context" value="{{$.Context}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="_return" value="/home"><button type="submit">Remove from calendar</button></form></td></tr>
+{{end}}</tbody></table>{{end}}{{else}}<p>No unfinished intakes.</p>{{end}}{{end}}
 {{define "home.leads"}}<table><thead><tr><th>Name</th><th>Practice area</th><th>Source</th><th>Date</th><th>Status</th></tr></thead><tbody>
 {{range .Leads}}<tr><td><a href="{{.url}}">{{.name}}</a></td><td>{{.practice_area}}</td><td>{{.source}}</td><td>{{.date}}</td><td>{{.status_label}}{{if .declined_attempts}}; {{.declined_attempts}} declined card attempt(s){{end}}{{if .rejected_attempts}}; {{.rejected_attempts}} card attempt(s) could not be processed{{end}}
 {{if or .approval_pending .card_rejection_unresolved}}<form method="post" action="{{prefix}}/api/leads/{{.id}}/resolve"><input type="hidden" name="context" value="{{$.Context}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="_return" value="/home"><button type="submit">Mark resolved</button></form>{{end}}</td></tr>
@@ -15,12 +24,13 @@
 <script src="{{prefix}}/static/module-card.js" defer></script>
 <script src="{{prefix}}/static/staff.js" defer></script>
 {{if .Problem}}<p class="problem" data-code="{{.Code}}" role="alert">{{.Problem}}</p>{{end}}
+{{if .Started}}<p id="unfinished-note" role="status">This intake was started and not finished. Check the details and save the call.{{if .Others}} It is held by another staff member; saving it moves it to you.{{end}}{{if .CardApproved}} The card was approved and is not charged again.{{else if .CardPending}} A card attempt has no final answer yet. Do not take another card.{{end}}</p>{{end}}
 {{template "layout_bar" .Layout}}
 {{if .Layout.Editing}}<div id="phone-intake-arrange">
 <p class="hint">You are arranging this form. Click Done to take a call.</p>
 {{template "layout_grid" .Layout}}
 </div>{{else}}
-<form method="post" action="{{prefix}}/api/phone-intake" id="phone-intake" data-prefix="{{prefix}}" data-processor="{{.Processor}}" data-default-attorney="{{.DefaultAttorney}}">
+<form method="post" action="{{prefix}}/api/phone-intake" id="phone-intake" data-prefix="{{prefix}}" data-processor="{{.Processor}}" data-default-attorney="{{.DefaultAttorney}}"{{if or .CardApproved .CardPending}} data-card-sent="true"{{end}}>
 <input type="hidden" name="context" value="{{.Context}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="_return" value="/phone-intake">
@@ -105,7 +115,10 @@
 {{with index .Lead "confirmation_status"}}<p>{{if eq . "sent"}}Confirmation email sent.{{else}}Confirmation email not sent. {{index $.Lead "confirmation_reason"}}{{end}}</p>{{end}}
 {{with index .Lead "video_join_url"}}<p><a href="{{.}}">Join video consult</a></p>{{end}}
 {{with index .Lead "video_message"}}<p class="problem">{{.}}</p>{{end}}{{end}}
-{{define "lead.next"}}<p><a href="{{.CallURL}}">Take this call</a></p><p><a href="{{link .Context "/home"}}">Calls and leads</a></p>{{end}}
+{{define "lead.next"}}{{with .Abandoned}}<p>This booking is on the calendar and was not finished. Last activity: {{.date}}.</p>
+<form method="post" action="{{prefix}}/api/leads/{{.lead_id}}/finish-booking"><input type="hidden" name="context" value="{{$.Context}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="_return" value="/home"><button type="submit">Finish booking</button></form>
+<form method="post" action="{{prefix}}/api/leads/{{.lead_id}}/remove-booking"><input type="hidden" name="context" value="{{$.Context}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="_return" value="/home"><button type="submit">Remove from calendar</button></form>{{end}}
+<p><a href="{{.CallURL}}">Take this call</a></p><p><a href="{{link .Context "/home"}}">Calls and leads</a></p>{{end}}
 
 {{define "settings"}}{{template "head" .}}
 {{template "layout" .Layout}}

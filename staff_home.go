@@ -203,7 +203,18 @@ func (s *Server) homeAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{"leads": leads, "next_cursor": next, "submitted": submitted, "flags": flags})
+	unfinished, err := s.unfinishedCalls(r.Context(), v)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	abandoned, err := s.abandonedBookings(r.Context(), v)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"leads": leads, "next_cursor": next, "submitted": submitted, "flags": flags, "unfinished": unfinished, "abandoned_bookings": abandoned})
 }
 
 // Home previews read at most one page per section and cache only those records.
