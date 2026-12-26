@@ -8,7 +8,7 @@ The CORE-31 workflow adoption hold is closed (see "Closed: handing over an unfin
 
 ## Closed in 1.0.3: unfinished staff intakes and abandoned public bookings
 
-Both remaining release limitations are closed. Neither needed a core change: they use `adoptIntakeWorkflow`, `deleteCalendarEvent` and the keyed create that the pinned core (`a066ac00`) already serves. `package/pending.yaml` stays `pending: []`.
+Both remaining release limitations are closed. Neither needed a core change: they use `adoptIntakeWorkflow`, `deleteCalendarEvent` and the keyed create that the pinned core (`2f24cdaa`) already serves. `package/pending.yaml` stays `pending: []`.
 
 **Unfinished staff phone intakes.**
 
@@ -133,7 +133,7 @@ Fix pass 1 adds `acceptance/review_card_fix1_pg_test.go`: both public and staff 
 
 ## Closed: handing over an unfinished intake (CORE-31)
 
-Core's `adoptIntakeWorkflow` (core PR 436, merged; core is pinned at main `a066ac00`) moves the right to repeat a staff intake's saved requests from the person who started it to another attorney, staff member or admin. Intake now uses it, and `retry.workflow_adoption_after_writes` is removed from `package/pending.yaml`.
+Core's `adoptIntakeWorkflow` (core PR 436, merged; core is pinned at main `2f24cdaa`) moves the right to repeat a staff intake's saved requests from the person who started it to another attorney, staff member or admin. Intake now uses it, and `retry.workflow_adoption_after_writes` is removed from `package/pending.yaml`.
 
 - When another firm person retries an approved, unfinished phone intake whose requests were already sent, Intake first checks that they can open the contact and matter, then calls `adoptIntakeWorkflow` with the original user and every request the intake saved in `retry_requests` and `fixed_requests`. Core moves the ones it keeps an answer for: contact, phone, email, matter, party, payment, processor recording, operating receipt attachment, event, note, timeline, portal access and the conflict records. It reports the matter update as not found, because core keeps no answer for that route. The video link update is keyed by its calendar event, so Intake hands that one request over just before sending it again.
 - Intake changes its own owner only after core agrees. `retry_workflows`, the `retry_requests` rows and the `workflow_adoptions` audit row change in one transaction.
