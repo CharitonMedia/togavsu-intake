@@ -46,6 +46,14 @@ func (s *Server) matterQuestionnairesPage(w http.ResponseWriter, r *http.Request
 	d["MatterID"] = id
 	d["Sends"] = rows
 	d["Key"] = newID()
+	outstanding, err := s.openDetails(r.Context(), id, "")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if len(outstanding) > zero {
+		d["Outstanding"] = detailsView(outstanding, s.location(r.Context(), v.Token))
+	}
 	var matter coreMatter
 	if err := s.call(r.Context(), http.MethodGet, "/api/v1/matters/"+url.PathEscape(id), v.Token, nil, &matter); err != nil {
 		s.fail(w, r, err)
@@ -350,8 +358,8 @@ func (s *Server) renderClientSend(w http.ResponseWriter, r *http.Request, v view
 		s.fail(w, r, err)
 		return
 	}
-	var state string
-	if err := s.c.DB.QueryRowContext(r.Context(), `SELECT state FROM form_sends WHERE id=$1`, id).Scan(&state); err != nil {
+	var state, matterID, contactID string
+	if err := s.c.DB.QueryRowContext(r.Context(), `SELECT state, matter_id, contact_id FROM form_sends WHERE id=$1`, id).Scan(&state, &matterID, &contactID); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -372,7 +380,7 @@ func (s *Server) renderClientSend(w http.ResponseWriter, r *http.Request, v view
 	}
 	var b strings.Builder
 	esc := html.EscapeString
-	fmt.Fprintf(&b, `<form class="tv-form" method="post" action="%s/api/sends/%s/submit" hx-post="%s/api/sends/%s/autosave" hx-trigger="change" hx-include="this" hx-swap="none" data-audience="client" data-upload="%s/api/sends/%s/uploads" novalidate>`, Prefix, esc(id), Prefix, esc(id), Prefix, esc(id))
+	fmt.Fprintf(&b, `<form class="tv-form" id="questionnaire-form" method="post" action="%s/api/sends/%s/submit" hx-post="%s/api/sends/%s/autosave" hx-trigger="change" hx-include="this" hx-swap="none" data-audience="client" data-upload="%s/api/sends/%s/uploads" novalidate>`, Prefix, esc(id), Prefix, esc(id), Prefix, esc(id))
 	fmt.Fprintf(&b, `<input type="hidden" name="context" value="%s"><input type="hidden" name="csrf" value="%s"><input type="hidden" name="send_id" value="%s"><input type="hidden" name="_return" value="/client/questionnaire?send_id=%s">`, esc(v.Token), esc(questionnaireCSRF(r)), esc(id), esc(id))
 	seen := map[string]bool{}
 	for _, t := range def.Tracks {
@@ -453,6 +461,14 @@ func (s *Server) renderClientSend(w http.ResponseWriter, r *http.Request, v view
 	conditionJSON, _ := json.Marshal(conditionKeys)
 	markup := strings.Replace(b.String(), `data-audience="client"`, `data-audience="client" data-condition-fields="`+html.EscapeString(string(conditionJSON))+`"`, one)
 	d["Body"] = template.HTML(markup)
+	requests, err := s.openDetails(r.Context(), matterID, contactID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if len(requests) > zero {
+		d["Requests"] = detailsView(requests, s.location(r.Context(), v.Token))
+	}
 	d["Problem"] = ""
 	if len(issues) > zero {
 		d["Problem"] = "Please answer the questions marked below."
