@@ -8,8 +8,9 @@
 <p>{{.client_name}}. Sent {{.sent_at}}. {{.state_label}}. Version {{.version}}.</p>
 <ul>{{range .screens}}<li>{{.title}}: {{.answered}} of {{.total}} answered</li>{{end}}</ul>
 {{range .flags}}<p class="problem">{{.message}}</p>{{end}}
+{{range .details_requests}}<p class="problem">Details requested: {{.message}}</p>{{end}}
 </section>{{else}}<p>No questionnaires have been sent.</p>{{end}}{{end}}
-{{define "matter_q.request"}}<form method="post" action="{{prefix}}/api/matters/{{.MatterID}}/request-details"><input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/matter/questionnaires"><input type="hidden" name="idempotency_key" value="{{.Key}}"><label>Details needed <textarea name="message" required></textarea></label><button type="submit">Request details</button></form>{{end}}
+{{define "matter_q.request"}}{{if .Outstanding}}<p>Requested and not yet answered:</p><ul>{{range .Outstanding}}<li>{{.message}} (requested {{.requested_at}})</li>{{end}}</ul>{{end}}<form method="post" action="{{prefix}}/api/matters/{{.MatterID}}/request-details"><input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/matter/questionnaires"><input type="hidden" name="idempotency_key" value="{{.Key}}"><label>Details needed <textarea name="message" required></textarea></label><button type="submit">Request details</button></form>{{end}}
 
 {{define "send"}}{{template "head" .}}
 {{if .Problem}}<p class="problem" role="alert">{{.Problem}}</p>{{end}}
@@ -73,7 +74,8 @@
 {{template "foot" .}}{{end}}
 {{define "answers.summary"}}<p>{{.Send.client_name}}. {{.Send.matter_number}} {{.Send.matter_name}}. Version {{.Send.version}}.</p>
 <p>Sent {{.Send.sent_at}}. {{.Send.state_label}}.</p>
-{{range .Send.flags}}<p class="problem">{{.message}}</p>{{end}}{{end}}
+{{range .Send.flags}}<p class="problem">{{.message}}</p>{{end}}
+{{range .Send.details_requests}}<p class="problem">Details requested: {{.message}}</p>{{end}}{{end}}
 {{define "answers.answers"}}{{range .Sections}}<section><h3>{{.Title}}</h3>
 {{range .Fields}}<h4>{{.Label}}</h4><p class="answer">{{.Value}}</p>{{if .Full}}<details class="answer-show"><summary>Show</summary><p class="answer">{{.Full}}</p></details>{{end}}
 {{if $.Send.editable}}<details><summary>Edit answer</summary>
@@ -84,11 +86,12 @@
 {{define "answers.history"}}<ul>{{range .Send.history}}<li>{{.question_label}}. {{.editor_name}} ({{.editor_role}}), {{.created_at}}. Old: {{.old_text}}. New: {{.new_text}}.</li>{{else}}<li>No edits yet.</li>{{end}}</ul>{{end}}
 
 {{define "client_sends"}}{{template "head" .}}
-<p>Choose a questionnaire.</p><ul>{{range .Sends}}<li><a href="{{link $.Context (printf "/client/questionnaire?send_id=%s" .id)}}">{{.matter_number}} {{.matter_name}}. {{.form_name}}</a>, sent {{.sent_at}}, {{.state_label}}</li>{{else}}<li>No open questionnaire has been sent. Please contact the firm if you expected one.</li>{{end}}</ul>
+<p>Choose a questionnaire.</p><ul>{{range .Sends}}<li><a href="{{link $.Context (printf "/client/questionnaire?send_id=%s" .id)}}">{{.matter_number}} {{.matter_name}}. {{.form_name}}</a>, sent {{.sent_at}}, {{.state_label}}{{range .details_requests}} — details requested: {{.message}}{{end}}</li>{{else}}<li>No open questionnaire has been sent. Please contact the firm if you expected one.</li>{{end}}</ul>
 {{template "foot" .}}{{end}}
 
 {{define "client_q"}}{{template "head" .}}
 {{if .Problem}}<p class="problem" role="alert">{{.Problem}}</p>{{end}}
+{{range .Requests}}<p class="problem" role="alert">Your firm asked for details: {{.message}} <a href="#questionnaire-form">Amend your answers</a> below, then choose Submit questionnaire to send your revision back.</p>{{end}}
 <p>Questions marked (required) need an answer. Changes save as you go. Select Submit questionnaire when you're ready.</p>
 {{.Body}}
 <p id="questionnaire-save-status" role="status"></p>

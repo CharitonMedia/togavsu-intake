@@ -66,7 +66,7 @@ func (s *Server) routes() []route {
 
 		{Method: "GET", Path: "/api/matters/{matter_id}/questionnaires", Op: "listMatterQuestionnaires", Summary: "Questionnaires on a matter, with progress, answers and flags", h: s.matterQuestionnairesAPI},
 		{Method: "POST", Path: "/api/matters/{matter_id}/questionnaires", Op: "sendMatterQuestionnaire", Summary: "Send a questionnaire to the client", h: s.sendQuestionnaireAPI},
-		{Method: "POST", Path: "/api/matters/{matter_id}/request-details", Op: "requestDetails", Summary: "Ask the client for details", h: s.requestDetailsAPI},
+		{Method: "POST", Path: "/api/matters/{matter_id}/request-details", Op: "requestDetails", Summary: "Ask the client for details. The request is saved on the matter and shown in the client's portal questionnaire until the client resubmits.", h: s.requestDetailsAPI},
 		{Method: "GET", Path: "/api/sends", Op: "listOpenSends", Summary: "Open questionnaires the caller can see (matter_id); a client sees only their own", Kind: audEither, h: s.openSendsAPI},
 		{Method: "POST", Path: "/api/sends", Op: "createSend", Summary: "Send a questionnaire to the client", h: s.sendCreateAPI},
 		{Method: "GET", Path: "/api/sends/{id}", Op: "getSend", Summary: "One questionnaire send, answers and edit history", Kind: audEither, h: s.sendAPI},

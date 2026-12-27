@@ -315,6 +315,14 @@ func (s *Server) submitAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 		return
 	}
 	sendID := r.PathValue("id")
+	if v.client() && !v.firm() {
+		// The client's resubmission is the revision returning to the reviewer, and
+		// it answers the firm's open request on this matter.
+		if err := s.answerDetails(r.Context(), sendID); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
 	view, err := s.sendView(r.Context(), sendID, v, false)
 	if err != nil {
 		s.fail(w, r, err)
@@ -667,12 +675,20 @@ func (s *Server) sendView(ctx context.Context, sendID string, v viewer, reveal b
 	}
 	flags := s.flags(ctx, sendID)
 	history := s.history(ctx, sendID)
+	requests, err := s.openDetails(ctx, matterID, contactID)
+	if err != nil {
+		return nil, err
+	}
 	total, answered := progress(def, ans)
 	out := map[string]any{
 		"id": sendID, "matter_id": matterID, "contact_id": contactID, "state": state, "track": track,
 		"form_version_id": ver.ID, "version": ver.Number, "answers": redacted, "flags": flags, "history": history,
-		"progress": map[string]any{"answered": answered, "total": total}, "editable": state != "closed",
+		"details_requests": []map[string]any{},
+		"progress":         map[string]any{"answered": answered, "total": total}, "editable": state != "closed",
 		"form_name": def.Title, "screens": screenProgress(def, ans),
+	}
+	if len(requests) > zero {
+		out["details_requests"] = detailsView(requests, s.location(ctx, v.Token))
 	}
 	if err := s.describeSend(ctx, v, sendID, out); err != nil {
 		return nil, err
@@ -953,6 +969,12 @@ func (s *Server) requestDetailsAPI(w http.ResponseWriter, r *http.Request, v vie
 			contacts = append(contacts, p.ContactID)
 		}
 	}
+	// Keep the request for the client's portal, one row per client party. The key
+	// makes a retry safe: the same key on the same matter and contact saves once.
+	if err := s.recordDetailsRequests(r.Context(), matter, key, message, v.UserID, contacts); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	result := "Your request was saved on the matter."
 	if len(contacts) > zero {
 		var mail struct {
@@ -970,8 +992,9 @@ func (s *Server) requestDetailsAPI(w http.ResponseWriter, r *http.Request, v vie
 		} else {
 			result += " No email was sent. Ask an admin to check Intake's mail permission and the firm's email settings."
 		}
+		result += " The client sees the request at the top of their questionnaire until they resubmit."
 	} else {
-		result += " This matter has no client recipient. Add a client party before emailing the request."
+		result += " This matter has no client recipient, so the request is not shown to a client yet. Add a client party to the matter."
 	}
 	if wantsPage(r) != "" {
 		s.render(w, http.StatusOK, "questionnaire_result", map[string]any{"Title": "Details requested", "Context": v.Token, "Message": result, "MatterID": matter})
