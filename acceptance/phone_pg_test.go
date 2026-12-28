@@ -331,7 +331,8 @@ func TestMODITK14Conflicts(t *testing.T) {
 
 // MOD-ITK-16: with no payment processor linked, card is hidden and the other methods work.
 func TestMODITK16NoProcessor(t *testing.T) {
-	k := installed(t)
+	// Payment-method coverage must not depend on crossing midnight while booking.
+	k := installedAt(t, time.Now().UTC())
 	k.firm()
 	k.setFee()
 	methods := k.want(k.do(coretest.Staff, "GET", "/api/payment-methods", "", nil), http.StatusOK)
