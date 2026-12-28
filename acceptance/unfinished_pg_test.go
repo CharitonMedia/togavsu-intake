@@ -38,7 +38,9 @@ func (k *kit) unfinished(who string) []unfinishedEntry {
 // request sent under lose. No card processor is involved.
 func takeoverKit(t *testing.T, lose string) (*kit, *lostAnswer) {
 	t.Helper()
-	k := newKit(t)
+	// Hold the booking clock steady: a real midnight rollover can invalidate
+	// the first offered standard slot before the injected lost write occurs.
+	k := newKitAt(t, time.Now().UTC())
 	fault := &lostAnswer{key: lose}
 	fault.armed.Store(true)
 	k.coreHTTP = &http.Client{Transport: fault}

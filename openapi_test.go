@@ -15,9 +15,10 @@ type apiDoc struct {
 		URL string `json:"url"`
 	} `json:"servers"`
 	Paths map[string]map[string]struct {
-		OperationID string `json:"operationId"`
-		Summary     string `json:"summary"`
-		Parameters  any    `json:"parameters"`
+		OperationID string         `json:"operationId"`
+		Summary     string         `json:"summary"`
+		Parameters  any            `json:"parameters"`
+		Responses   map[string]any `json:"responses"`
 	} `json:"paths"`
 }
 
@@ -147,4 +148,14 @@ func samePath(a, b string) bool {
 		}
 	}
 	return true
+}
+
+func TestCreatedResponseContract(t *testing.T) {
+	doc := servedDoc(t)
+	for _, p := range []string{"/api/forms/{id}/copy", "/api/forms/{id}/versions"} {
+		r := doc.Paths[p]["post"].Responses
+		if r["201"] == nil || r["200"] != nil {
+			t.Fatalf("%s: %v", p, r)
+		}
+	}
 }

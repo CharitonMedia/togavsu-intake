@@ -388,7 +388,11 @@ func TestFormsOpenAPISchemas(t *testing.T) {
 				}
 			}
 			responses := op["responses"].(map[string]any)
-			if responses["200"].(map[string]any)["content"] == nil {
+			status := "200"
+			if method == "post" && (path == "/api/forms/{id}/copy" || path == "/api/forms/{id}/versions") {
+				status = "201"
+			}
+			if response, ok := responses[status].(map[string]any); !ok || response["content"] == nil {
 				t.Fatalf("no response schema for %s %s", method, path)
 			}
 		}

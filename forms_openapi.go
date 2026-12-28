@@ -92,6 +92,14 @@ func questionnaireSchemas(rt route, op map[string]any) {
 	for _, code := range []string{"200", "201"} {
 		responses[code] = map[string]any{"description": "Success", "content": content(response)}
 	}
+	if rt.Op == "copyForm" || rt.Op == "saveFormVersion" {
+		created := map[string]any{"id": str, "version": integer}
+		if rt.Op == "saveFormVersion" {
+			created["version_id"], created["previous_version_id"] = str, str
+		}
+		delete(responses, "200")
+		responses["201"] = map[string]any{"description": "Created", "content": content(obj(created))}
+	}
 	if strings.HasSuffix(rt.Path, "/autosave") || strings.HasSuffix(rt.Path, "/answers") {
 		responses["204"] = map[string]any{"description": "Answers saved"}
 	}
