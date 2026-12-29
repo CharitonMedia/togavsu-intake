@@ -296,59 +296,276 @@ help:
   pages:
     - id: overview
       title: Intake
-      keywords: [intake, phone, lead, questionnaire]
+      keywords: [intake, phone, lead, questionnaire, new client, potential client, prospect, consultation, consult, calls and leads, new matter, client intake form, Lawmatics, unfinished, flagged answers, follow up]
       covers: [/modules/intake/tabs/home]
       body: |
-        Take new matters by phone, on the public intake flow, or with a questionnaire.
+        Intake takes in new clients three ways: a phone call you type up, a public form on the web, and a questionnaire the client answers in the portal. Open **Intake** in the sidebar. Admins, attorneys, and staff can use it. Accountants can't. Clients see only their own questionnaires.
 
-        **Where it is:** sidebar **Intake**, quick create **New intake call**, and on a matter the **Questionnaires** tab.
+        ### What is on the Intake home screen
 
-        Each Intake screen can be arranged with Customize: move or hide panels and save setups. Agents read and change a screen's layout with GET and PUT `/api/v1/me/layout?page=m.intake.<page>`.
+        - **Start a call**: opens the form for a new intake call.
+        - **Unfinished**: calls that weren't saved, web bookings that weren't finished, and card payments that need a person.
+        - **Calls and leads**: every call and web lead, newest first, with its status.
+        - **Submitted questionnaires**: answers clients sent back. Click one to read it.
+        - **Flagged answers**: answers that matched a rule your firm set.
 
-        Every screen action is also a JSON endpoint under `/m/intake/api/`, described at `/m/intake/api/openapi.json`.
+        The home screen of Togavsu can show the **New intake this week** widget, which counts leads and calls. A matter's **Questionnaires** tab lists what was sent on that matter.
+
+        ### What an intake status means
+
+        In **Calls and leads**, a web lead shows how far the person got:
+
+        - **Caller details saved**: they gave their name and situation, but no appointment.
+        - **Choosing an appointment**: they're picking a time.
+        - **Payment in progress**: a card is being checked.
+        - **Appointment booked**: the consult is on the calendar.
+        - **Consultation paid**: booked and paid.
+
+        A phone call shows **Call saved**, **Appointment booked**, or **Card declined**. If a row has **Mark resolved**, a card needed attention. Press it once you've dealt with it. That records who did it, and changes no payment or booking.
+
+        ### Arrange the Intake screens
+
+        Click **Customize** on an Intake screen to move or hide panels, then **Done**. Only you see your arrangement, and **Save as** keeps it under a name. On the call form, hidden sections are kept under "Hidden sections. Open to fill them in." so you can still fill in what is required.
     - id: phone
       title: Phone intake
-      keywords: [phone, call, duplicate]
+      keywords: [phone, call, duplicate, new intake call, take a call, book a consult, walk-in, conflict check, pro bono, waived, save the call, call notes, emergency consultation, returning client, finish a call, add a new client]
       covers: [/modules/intake/quick_create/phone-intake]
       body: |
-        Take a call on one form: caller, matter, appointment, payment and notes. Open New intake call on Intake home. Pick a matching caller or choose New person; add to an existing matter or open a separate one. No appointment yet is allowed.
+        Use the phone intake form while a new or returning client is on the line or at the desk. Saving it makes the contact, the matter, the appointment, and the payment record together. Any admin, attorney, or staff member can take a call.
 
-        Phone numbers without + use the default country calling code in Intake settings, initially 1. Numbers starting with + keep their country code. Default billing types by practice area are set in Intake settings as JSON using hourly or flat; areas without a choice use hourly. Pro bono applies to new matters only. Adding a call to an existing matter keeps its billing and responsible attorney.
+        ### Take a new intake call
 
-        After a confirmed card decline, the browser keeps the form details and gives the next attempt a new key. Correct any details or choose another payment method. Pending or approved card attempts keep their original key; do not pay again.
+        1. Open **Intake** in the sidebar and press **New intake call**. It's also in Quick create.
+        2. Fill in the caller's first and last name, email, and phone. All four are required.
+        3. Pick the **Practice area** and **Referral source**, and type the **Situation**.
+        4. Under **Other people named**, add everyone on the other side for the conflict check.
+        5. Pick **Book an appointment** and a date and time, or leave **No appointment yet**.
+        6. Pick how the consultation is paid.
+        7. Type **Call notes** and press **Save the call**.
 
-        **Unfinished intakes:** a call that was started and not saved is kept under Unfinished on Intake home, with the details that were entered. The card number is never kept. Choose Finish to open the filled form and save the call. Any attorney, staff member or admin can finish a call someone else started, whatever the payment method; it then belongs to them. An approved card is not charged again. An admin can choose Dismiss to remove an entry that has no approved or pending card; records already made stay.
+        The next page links to the matter and lists **Advisory conflict hits**. Look at each one before you give any advice. They're a warning only and stop nothing.
 
-        **A card with no final answer:** sometimes LawPay's answer to a card never arrives. The entry then says the card has no final answer, and no one should take another card. An admin checks LawPay for the charge and records what it shows, from the Unfinished list or, for a public lead, from the lead. Choose "LawPay shows no charge" to close the attempt: the call can then be finished with a new card or another payment method, or dismissed. Choose "LawPay shows the charge" and enter the LawPay transaction ID: finishing the call then saves one card payment for the original amount with that ID as its reference, and no card is sent. A transaction ID already on another payment is refused. For a public lead with a confirmed charge, choose Finish booking on the lead; enter a new date and time if the client's time has gone. Each outcome is saved with who recorded it and when.
+        ### If the caller is already in Togavsu
 
-        A booked or paid call makes portal access after the matter exists. Other calls show Make it now. Failed portal access shows Retry. The confirmation links to the matter and lists advisory conflict hits.
+        "This phone number belongs to a different name." means someone else has that number. Under **Pick the caller**, press **Use this person** beside the right one, or **New person**.
 
-        Set consultation fees in Admin > Payments. The emergency choice uses the emergency amount for card, check and cash. When fees are off, save with No payment, waived or pro bono. After a charge, its receipt appears on the matter.
+        "This caller has a matter in this practice area." means they were here recently, in the last 90 days by default. Press **Add to this matter** to put the call there, or **Open a new matter anyway**. Adding to a matter keeps its billing and responsible attorney.
 
-        **Card payments:** when Administrative > Payments selects built-in LawPay and its keys are set, the card is collected in core's secure card window and charged the core's consultation fee (standard or emergency) before any matter is written. Otherwise an admin-linked payment processor module takes the card. With neither, card is hidden and check, cash, waived and pro bono remain.
+        ### Record how a consultation is paid
+
+        On the intake call form, choose one:
+
+        - **Card**: a secure card window opens when you save the call. The client is charged right away.
+        - **Check** or **Cash**: records the payment at the firm's fee.
+        - **Waived (returning client)** or **Pro bono**: no charge. Pro bono is for new matters only.
+        - **No payment**: when the firm has consultation fees turned off.
+
+        Tick **Emergency** for the emergency fee. An admin sets both fees in [Administrative > Payments](/admin?tab=payments). If **Card** is missing, no card processor is connected. After a charge, its receipt is on the matter.
+
+        ### Finish a call that wasn't saved
+
+        A call that was started and not saved is under **Unfinished** on Intake home, with what was typed. The card number is never kept.
+
+        1. Press **Finish**.
+        2. Check the details and press **Save the call**.
+
+        You can finish a call someone else started, and it then belongs to you. A card that was approved isn't charged again. An admin can press **Dismiss** to remove one that has no approved or waiting card. Records already made stay.
+
+        ### If the card was declined
+
+        "The card was declined." means nothing was charged. The form keeps what you typed. Correct any details, then try another card or choose **Check**, **Cash**, or another way to pay, and save again.
+
+        "The card was approved, but intake is incomplete." means the client was charged and the call wasn't saved. Save the call again from the same form, or from **Unfinished**. The card isn't charged twice. Don't take another card.
+
+        ### When a card has no final answer
+
+        Sometimes LawPay's answer never arrives, and Intake can't tell if the card was charged. Don't take another card. An admin looks in LawPay for the charge, then goes to **Unfinished** on Intake home, or to the lead for a web booking:
+
+        - **LawPay shows no charge** closes the attempt. Then finish the call with a new card or another way to pay.
+        - **LawPay shows the charge**, with the **LawPay transaction ID**, records it. Then finish the call. One payment is saved, and no card is sent.
+
+        Each choice is kept with who made it and when. A transaction ID already on another payment is refused.
+
+        ### Make portal access after a call
+
+        A call with an appointment or a payment makes the client's portal sign-in when it's saved. For other calls, the saved call's page shows **Make it now** under **Portal and confirmation**. If it failed, press **Retry**.
+
+        The same panel says whether the confirmation email was sent. That email gives the appointment, the format, the place, and the amount paid. A failed email or portal account doesn't undo the booking.
+
+        ### Why an intake call won't save
+
+        - "Enter the caller's first name, last name, email and phone.": all four are required, even for a walk-in.
+        - "Enter the phone number with area code, like 660-555-0123.": add the area code. Start a number outside the United States with a plus sign and its country code.
+        - "That time is no longer available.": someone took it. Choose another.
+        - "Choose a date and time, or choose No appointment yet.": pick one.
+        - "Choose the booked attorney for a video consult": an admin sets the default booking attorney in Intake's settings.
+        - The practice area isn't in the list: an admin adds it under [Practice areas](/practice/areas).
     - id: public
       title: Public intake
-      keywords: [public, website, booking]
+      keywords: [public, website, booking, online intake, web form, lead form, online booking, book online, self-schedule, consultation fee, website link, Calendly, abandoned booking, web leads, public link, intake link]
       covers: [/modules/intake/tabs/home]
       body: |
-        The public flow at `/p/intake/start` walks orientation, triage, booking, payment and questionnaire. Card amounts are set on the server. The public and phone forms use core's secure card window for built-in LawPay. Turn the public flow on with the Public intake flow on checkbox in Admin > Modules. Core consultation fees in Admin > Payments apply to every method. When fees are off, public intake goes from booking to the questionnaire without payment. Website visitors aren't signed in, so the public questionnaire leaves out document questions. It tells the visitor to bring documents to the consultation or call the firm to ask how to send them. Clients who sign in to the portal can upload.
+        Public intake is a web page where a possible client gives their details, books a consultation, pays, and answers your questionnaire without signing in. Each person shows up as a lead on Intake home.
 
-        **Bookings that were not finished:** when a client's consult is on the calendar and the booking was not finished, admins get one notice after 30 minutes with no activity. Change the wait in Intake settings. The booking is listed under Unfinished on Intake home and on the lead. Finish booking saves it for the client at the time they chose; the card is not charged again. Remove from calendar deletes the calendar event and keeps the matter and any payment; if the client comes back, they book a new time. Only one of these runs at a time on a lead.
+        ### Turn on online intake
 
-        Practice-area cards show active names from core. The chosen core id is checked before the lead is saved. With no active areas, online intake asks the client to call the firm. Open Intake settings to see why; an admin must activate a practice area in core. GET /m/intake/api/settings/status returns the same availability and explanation as the settings page.
-        Intake settings also shows whether consultation charging is on and the current standard and emergency prices from core. Change them in Admin > Payments. If fees cannot be read, they show as unavailable while the other Intake settings stay available.
-        A new card after a decline or refusal uses the current consultation fee. If the price changed, review it before paying. Recover an approved or uncertain payment with the same key; do not pay again.
-        Public intake saves street address, ZIP, referral source and the other party's date of birth on the lead. The core snapshot refuses public contact-address writes; staff must add the saved address from the contact. Core creates portal accounts for new public contacts and sends their sign-in details separately. The lead shows the account and invitation mail outcomes. Staff must give access from the contact when refused, or reset the password when invitation mail was not sent.
-        Consultation confirmations use core mail and include the appointment in the firm's time zone, format, location and amount paid. The portal link is included when an account was created or already exists. New clients are told that sign-in details arrive separately only when core sent that email. Otherwise the confirmation keeps the portal link and says the firm will help them sign in. A fee-due booking says Amount paid: none yet. If no confirmation was sent and the portal outcome changes, retry builds current instructions. An uncertain delivery replays the saved body before any change. Failed mail and portal access never undo the booking. Lead and call details show the confirmation outcome; staff receive a follow-up notice when notifications are approved.
+        1. An admin opens [Administrative > Modules and marketplace](/admin?tab=modules) and finds the Intake card.
+        2. Under Settings, tick **Public intake flow on** and click Save settings.
+        3. Set the consultation fees in [Administrative > Payments](/admin?tab=payments).
+        4. Open **Intake settings** from Intake home. **Online intake** says whether it's ready or what is missing.
+        5. Put a link on your website to your Togavsu address followed by `/p/intake/start`.
+
+        At least one practice area must be active, or visitors are asked to call the firm. Go through the page yourself before you post the link.
+
+        ### What a visitor does in online intake
+
+        They give their name, email, phone, and address, pick a practice area, and say what happened. Then they choose in person, telephone, or video, pick a time, and pay by card if the firm charges a fee. Last, they answer the general questionnaire.
+
+        A visitor can't pay by check or cash online. When fees are off, the payment step is left out. The questionnaire has no upload questions, because visitors aren't signed in. It tells them to bring documents to the consultation. The client gets a confirmation email with the appointment and what they paid, and separate sign-in details for the portal.
+
+        ### Which appointment times are offered
+
+        Times come from the firm's calendar, with busy times left out. By default a standard consult is 30 minutes, between 9 a.m. and 5 p.m., from the 5th business day on, up to 34 days out. An emergency consult is 60 minutes, within 4 days.
+
+        An admin changes these on the Intake card under [Administrative > Modules and marketplace](/admin?tab=modules), such as **Standard consults start on business day**, **Standard consult length (minutes)**, and **Consult workday start hour**. An all-day calendar event titled "Video only" makes that day video only. To block a day, put a busy event on the calendar.
+
+        ### Deal with a web booking that wasn't finished
+
+        When someone books a time and stops before finishing, the consult is on the calendar but not confirmed. After 30 minutes with no activity, admins get one notice, and it shows under **Unfinished** on Intake home and on the lead.
+
+        - **Finish booking** saves it for the client at the time they chose. The card isn't charged again.
+        - **Remove from calendar** deletes the calendar event. The matter and any payment stay.
+
+        Call the client first if you aren't sure. If the time has gone and the card was charged, the lead lets you enter a new date and time.
+
+        ### Follow up on a web lead
+
+        1. On Intake home, click the name under **Calls and leads**.
+        2. Read the caller and **Lead details**. The address, referral source, and other party's date of birth are saved here only, so add the address to the contact yourself.
+        3. Check **Portal and confirmation**. If the portal account wasn't made, give access from the contact's matter.
+        4. Click **Take this call** to open the call form filled in, if you need to book or finish it by phone.
+
+        If invitation mail wasn't sent, set a temporary password in the matter's Portal access panel and read it to the client.
+
+        ### If online intake or payment stops working
+
+        - "Public intake is unavailable. Call the firm to arrange a consultation.": **Public intake flow on** isn't ticked, or no practice area is active. **Intake settings** says which.
+        - "No times available. Choose another format.": the calendar is full, or the booking days and hours are too tight.
+        - "This page expired. Go back to the start and try again.": the visitor waited too long between steps, 30 minutes by default.
+        - Cards keep failing: admins get a payment outage notice. Check LawPay in [Administrative > Payments](/admin?tab=payments).
+
+        A visitor told "do not pay again" may or may not have been charged. Don't take another card. Look at the entry under **Unfinished**: if the card was approved, finish the booking for them. If it has no final answer, an admin checks LawPay first, as in "When a card has no final answer".
+    - id: questionnaires
+      title: Send and read questionnaires
+      keywords: [send questionnaire, client form, client answers, request details, more information, questionnaire not received, edit answer, SSN, resend, reminder, client homework, submitted answers, print answers]
+      covers: [/modules/intake/tabs/questionnaires, /modules/intake/tabs/questionnaire]
+      body: |
+        A questionnaire is a form the client answers in the client portal. You send it from a matter, and the answers come back to that matter's **Questionnaires** tab. Admins, attorneys, and staff can send one.
+
+        ### Send a questionnaire to a client
+
+        1. On the matter, click **Send questionnaire**. Or open the **Questionnaires** tab and click **Send another**.
+        2. Pick the **Recipient** and the **Questionnaire**.
+        3. Press **Send questionnaire**.
+
+        Read the message that comes back. It says whether the client has portal access and whether an email went out. The email names the firm and links to the portal. If the matter already has this questionnaire, tick **Send again** to send a second copy.
+
+        ### If the client didn't get the questionnaire
+
+        - "This matter has no client parties.": add the client to the matter first.
+        - "this client has no portal access": add an email address to their contact and give access from the matter's Portal access panel.
+        - "this client's portal account is inactive": turn it back on in the same panel.
+        - "Intake could not make this client's portal access": an admin approves Intake's client access permissions on its card under [Administrative > Modules and marketplace](/admin?tab=modules). It also needs the mail permission to send the email.
+
+        The questionnaire itself is saved. Once the client can sign in, it's waiting on their **Your questionnaire** tab. Don't send a second copy.
+
+        ### Read a client's questionnaire answers
+
+        Open **Submitted questionnaires** on Intake home, or the matter's **Questionnaires** tab, and click the form's name. The tab shows how many questions are answered on each screen, even before the client submits. A red line is an answer that matched one of your firm's flag rules.
+
+        A Social Security number shows its last four digits. Press **Show** for the full number. When someone at the firm opens or saves the answers, it's copied to the client contact's SSN field.
+
+        ### Correct an answer for the client
+
+        Open the answers and find the question. Open **Edit answer**, change it, and press **Save answer**. **Edit history** keeps the old and new answer, who changed it, and when, and the client's own edits too.
+
+        ### Ask the client for more details
+
+        On the matter's **Questionnaires** tab, find **Request details from the client**. Type what you need under **Details needed** and press **Request details**. The client gets an email with a portal link, and your request shows at the top of their questionnaire.
+
+        The client changes the answers and submits again. The questionnaire comes back under **Submitted questionnaires**, and the request clears. The earlier answers stay in **Edit history**.
+
+        ### What the client can do with a questionnaire
+
+        In the portal, the client opens **Your questionnaire**. Answers save as they go, so they can stop and come back. They must press **Submit questionnaire** at the end, or it stays "Waiting for your answers" on your side. They can change answers and submit again later.
+
+        Uploads can be PDF, JPG, or PNG files of up to 10 MB each. An admin changes that with **Allowed upload extensions** and **Upload size limit (MB)** in Intake's settings. "The file is too large." means the client needs a smaller file, or can send it on the portal's Documents tab.
     - id: forms
       title: Forms and questionnaires
-      keywords: [form, questionnaire, upload, SSN]
+      keywords: [form, questionnaire, upload, SSN, form builder, edit questions, custom form, new form, add question, change intake form, conditional question, copy form, archive form, flag rule, required question, track, screen]
       covers: [/modules/intake/tabs/forms]
       body: |
-        Admins create, copy and archive forms, and edit tracks, screens, fields, conditions, triage maps and flag rules. Staff and attorneys can read forms and preview them as staff, client or public. Create, copy and Save new version accept a request key so a double click saves once. Save new version keeps older sends on their original questions. Masked SSN values stay sealed in storage. Attorneys, staff and admins see the last four digits on the answers and select Show for the full number; clients see it masked. When a firm person saves or opens the answers, the SSN is copied to the client contact's SSN or EIN field.
-        On a matter, choose Send another, pick a form and a client by name, and send it. A second send needs the Send again confirmation. The result says whether portal access was checked and whether a questionnaire email was sent. An admin can approve optional client_access:read, client_access:write and mail:send permissions in Intake settings. When a recipient has no portal account, Intake makes access if permitted and an email address is available. Email is sent only when the recipient has active portal access. It names the firm and includes the portal link.
-        Clients select Open your questionnaire in the portal. They can choose a matter when needed, save answers offline, submit once, and return to edit. Staff read answers and edit history on the matter's Questionnaires tab. Submitted and Flagged on Intake home link to those answers.
-        On the matter's Questionnaires tab, staff can request details: the request is saved on the matter, emailed to the client with the portal link, and shown at the top of the client's questionnaire. The client amends the answers and resubmits; the revision returns to Submitted on Intake home, the request clears, and the earlier edits stay in the edit history.
+        **Intake forms** is where an admin builds the firm's questionnaires. Attorneys and staff can read and preview forms, but only admins can change them. Intake comes with one general intake questionnaire, which online intake also uses. A form is made of tracks, each track has screens, and each screen has questions.
+
+        ### Make or change a questionnaire form
+
+        1. As an admin, open **Intake forms**, a tab beside **Intake**.
+        2. Click **Create form**, or click a form to change it. To start from one you have, open it and press **Copy form**.
+        3. Type the **Form name**. Use **Add track**, **Add screen**, and **Add field** to build it.
+        4. For each question, type the **Question**, pick a **Field type**, and tick **Required** if it must be answered.
+        5. Press **Create form** or **Save new version**.
+
+        Nothing is saved until you press that last button. Check it with the **Staff**, **Client**, and **Public** previews. Answers you type in a preview aren't saved.
+
+        ### What happens to questionnaires already sent
+
+        Saving a form makes a new version. A questionnaire you already sent keeps its old questions, and its answers don't change. To give a client the new questions, send the form again from the matter.
+
+        **Archive form** takes a form off the list people send from. What was sent and answered stays. There is no delete button and no button to bring an archived form back, so press **Copy form** on it if you need it again.
+
+        ### Show a question only for some answers
+
+        In the form editor, open **More field settings** on a question and find **Show when**. Type the key of the other question in **Question key**, pick a **Comparison**, and type the **Answer to compare**. **Add all condition** needs every condition to be true. **Add any condition** needs only one. A screen can have a condition the same way.
+
+        Use the **Question key**, not the question's words. You see it beside each question in the editor.
+
+        ### Send people to different questions
+
+        A track is a set of screens for one kind of case. In the form editor's **Triage map**, type the **New situation choice** a client can pick, and the **Track keys for new choice**, with commas between them. When the client picks that situation, they get those tracks' questions.
+
+        ### Flag an answer for staff
+
+        In the form editor, find **Disqualifier rules** and press **Add rule**. Type the **Question key**, the **Comparison**, the **Answer to compare**, and a **Message for staff**. When a client's answer matches, the message shows under **Flagged answers** on Intake home and on the answers page. The client isn't told, and it never stops them from submitting.
+    - id: settings
+      title: Intake settings
+      keywords: [intake settings, consultation length, default attorney, referral source list, country code, billing type, booking rules, office hours, video host, page size, set up intake, hourly or flat]
+      covers: [/modules/intake/tabs/settings]
+      body: |
+        **Intake settings**, linked from Intake home, shows how intake is set up: whether online intake is ready, whether consultation fees are on, and the two prices. You can't change anything on that page. An admin changes the numbers in two places.
+
+        ### Change consultation fees
+
+        Consultation fees are in [Administrative > Payments](/admin?tab=payments), not in Intake: whether to charge at all, the standard fee, and the emergency fee. The same fees apply to phone calls and online intake. A change applies to the next intake. If a price changes while someone is paying, they see the new one and must confirm it before they're charged.
+
+        ### Change Intake's booking rules and choices
+
+        An admin opens the Intake card under [Administrative > Modules and marketplace](/admin?tab=modules), changes the values under Settings, and clicks Save settings. The ones firms change most:
+
+        - **Default booked attorney (active core user id; required for video without an explicit attorney)**: whose calendar a consult goes on. It takes a user id, not a name.
+        - **Referral source choices (JSON names; Other is always available)**: a list such as `["Website","Referral"]`. Keep the brackets and quotes.
+        - **Default billing types by practice area id (JSON; hourly or flat for flat fee; omitted areas use hourly)**
+        - **Existing matter window (days)**: how far back a caller's old matter counts, 90 by default.
+        - **Default country calling code for phone numbers without +**
+        - **Situation text length**: 500 characters by default.
+
+        ### Set up video consultations
+
+        The video link can come from one of two places on [Administrative > Modules and marketplace](/admin?tab=modules). Both need a default booked attorney.
+
+        - Through Phone and meetings: if that module already has a provider for meetings, such as Zoom, Intake needs nothing more. Don't link a provider to Intake as well, because Intake then makes the links itself.
+        - Straight from Intake: link a video module to Intake, and fill in **Consult video meeting host in the linked provider** on the Intake card.
+
+        When it works, the saved call or lead shows **Join video consult**, and the link is in the client's confirmation. "The video meeting link is not available." means the booking was saved without one. Check the calendar event, and send the client a link yourself before the consult.
     - id: agents
       title: Agent endpoints
       keywords: [api, agent, openapi]
