@@ -454,7 +454,7 @@ help:
         - "This page expired. Go back to the start and try again.": the visitor waited too long between steps, 30 minutes by default.
         - Cards keep failing: admins get a payment outage notice. Check LawPay in [Administrative > Payments](/admin?tab=payments).
 
-        A visitor told "do not pay again" was charged. Look under **Unfinished** and finish the booking for them.
+        A visitor told "do not pay again" may or may not have been charged. Don't take another card. Look at the entry under **Unfinished**: if the card was approved, finish the booking for them. If it has no final answer, an admin checks LawPay first, as in "When a card has no final answer".
     - id: questionnaires
       title: Send and read questionnaires
       keywords: [send questionnaire, client form, client answers, request details, more information, questionnaire not received, edit answer, SSN, resend, reminder, client homework, submitted answers, print answers]
@@ -560,7 +560,10 @@ help:
 
         ### Set up video consultations
 
-        A video consult needs a video module linked to Intake, such as one for Zoom, on [Administrative > Modules and marketplace](/admin?tab=modules). It also needs a default booked attorney and, on the Intake card, **Consult video meeting host in the linked provider**.
+        The video link can come from one of two places on [Administrative > Modules and marketplace](/admin?tab=modules). Both need a default booked attorney.
+
+        - Through Phone and meetings: if that module already has a provider for meetings, such as Zoom, Intake needs nothing more. Don't link a provider to Intake as well, because Intake then makes the links itself.
+        - Straight from Intake: link a video module to Intake, and fill in **Consult video meeting host in the linked provider** on the Intake card.
 
         When it works, the saved call or lead shows **Join video consult**, and the link is in the client's confirmation. "The video meeting link is not available." means the booking was saved without one. Check the calendar event, and send the client a link yourself before the consult.
     - id: agents
