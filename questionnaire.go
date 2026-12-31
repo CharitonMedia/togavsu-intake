@@ -506,21 +506,30 @@ func (s *Server) loadAnswers(ctx context.Context, sendID string) (forms.Answers,
 	return out, rows.Err()
 }
 
-func (s *Server) upsertAnswer(ctx context.Context, sendID, qid string, ans forms.Answer, v viewer, audit bool) error {
-	state := "answered"
+// storedAnswer is how the answers table keeps one answer. Masked answers are ciphertext
+// inside the JSON already.
+func storedAnswer(qid string, ans forms.Answer) (state, raw string, sealed bool, err error) {
+	state = "answered"
 	if ans.Unknown {
 		state = "idk"
 	} else if ans.Empty() {
 		state = "skipped"
 	}
-	raw, err := json.Marshal(ans)
+	b, err := json.Marshal(ans)
+	if err != nil {
+		return "", "", false, err
+	}
+	raw = string(b)
+	if fieldIsMasked(qid) || strings.Contains(raw, forms.CipherPrefix) {
+		sealed = strings.Contains(raw, forms.CipherPrefix) || ans.Unknown || ans.Empty()
+	}
+	return state, raw, sealed, nil
+}
+
+func (s *Server) upsertAnswer(ctx context.Context, sendID, qid string, ans forms.Answer, v viewer, audit bool) error {
+	state, raw, sealed, err := storedAnswer(qid, ans)
 	if err != nil {
 		return err
-	}
-	// Masked answers are ciphertext inside the JSON. Refuse to store a plain SSN-looking value.
-	sealed := false
-	if fieldIsMasked(qid) || strings.Contains(string(raw), forms.CipherPrefix) {
-		sealed = strings.Contains(string(raw), forms.CipherPrefix) || ans.Unknown || ans.Empty()
 	}
 	tx, err := s.c.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -529,10 +538,10 @@ func (s *Server) upsertAnswer(ctx context.Context, sendID, qid string, ans forms
 	defer tx.Rollback()
 	id := newID()
 	var inserted string
-	err = tx.QueryRowContext(ctx, `INSERT INTO answers(id,send_id,question_id,state,value_json,sealed,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$7) ON CONFLICT (send_id,question_id) DO NOTHING RETURNING id`, id, sendID, qid, state, string(raw), sealed, s.now()).Scan(&inserted)
+	err = tx.QueryRowContext(ctx, `INSERT INTO answers(id,send_id,question_id,state,value_json,sealed,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$7) ON CONFLICT (send_id,question_id) DO NOTHING RETURNING id`, id, sendID, qid, state, raw, sealed, s.now()).Scan(&inserted)
 	if err == nil {
 		if audit {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO answer_edits(id,answer_id,old_value_json,new_value_json,editor_role,editor_user_id,created_at) VALUES($1,$2,'{}',$3,$4,$5,$6)`, newID(), id, string(raw), v.role(), v.UserID, s.now()); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO answer_edits(id,answer_id,old_value_json,new_value_json,editor_role,editor_user_id,created_at) VALUES($1,$2,'{}',$3,$4,$5,$6)`, newID(), id, raw, v.role(), v.UserID, s.now()); err != nil {
 				return err
 			}
 		}
@@ -545,14 +554,14 @@ func (s *Server) upsertAnswer(ctx context.Context, sendID, qid string, ans forms
 	if err := tx.QueryRowContext(ctx, `SELECT id,value_json FROM answers WHERE send_id=$1 AND question_id=$2 FOR UPDATE`, sendID, qid).Scan(&id, &old); err != nil {
 		return err
 	}
-	if old == string(raw) {
+	if old == raw {
 		return tx.Commit()
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE answers SET state=$2,value_json=$3,sealed=$4,updated_at=$5 WHERE id=$1`, id, state, string(raw), sealed, s.now()); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE answers SET state=$2,value_json=$3,sealed=$4,updated_at=$5 WHERE id=$1`, id, state, raw, sealed, s.now()); err != nil {
 		return err
 	}
 	if audit {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO answer_edits(id,answer_id,old_value_json,new_value_json,editor_role,editor_user_id,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`, newID(), id, old, string(raw), v.role(), v.UserID, s.now()); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO answer_edits(id,answer_id,old_value_json,new_value_json,editor_role,editor_user_id,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`, newID(), id, old, raw, v.role(), v.UserID, s.now()); err != nil {
 			return err
 		}
 	}

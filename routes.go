@@ -79,6 +79,7 @@ func (s *Server) routes() []route {
 		{Method: "DELETE", Path: "/api/sends/{id}/uploads/{upload_id}", Op: "deleteSendUpload", Summary: "Delete an upload the caller created", Kind: audEither, h: s.deleteUploadAPI},
 		{Method: "DELETE", Path: "/api/uploads/{id}", Op: "deleteUpload", Summary: "Delete an upload the caller created", Kind: audEither, h: s.deleteUploadAPI},
 
+		{Method: "POST", Path: "/api/questionnaire-history", Op: "importQuestionnaireHistory", Summary: "Bring over questionnaires clients filled in at the portal the firm used before, finished or not. Nobody is told.", Kind: audAdmin, h: s.historyAPI},
 		{Method: "GET", Path: "/api/forms", Op: "listForms", Summary: "List intake forms", h: s.formsAPI},
 		{Method: "POST", Path: "/api/forms", Op: "createForm", Summary: "Create a form", Kind: audAdmin, h: s.createFormAPI},
 		{Method: "GET", Path: "/api/forms/{id}", Op: "getForm", Summary: "Get a form and its current version", h: s.formAPI},
