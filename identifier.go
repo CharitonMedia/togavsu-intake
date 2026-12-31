@@ -117,7 +117,17 @@ func (s *Server) copyIdentifier(ctx context.Context, v viewer, sendID string) {
 		s.c.Log.Print("intake: the SSN answer could not be copied to the contact yet; it will copy on the next firm save or view")
 		return
 	}
-	if _, err := s.c.DB.ExecContext(ctx, `INSERT INTO identifier_copies (contact_id, send_id, answer_updated_at, sealed_answer, copied_at)
+	if err := markCopied(ctx, s.c.DB, contact, sendID, sealed.String, answerUpdated.Time, s.now()); err != nil {
+		s.c.Log.Print("intake: the SSN copy mark could not be saved")
+	}
+}
+
+// markCopied notes that the contact already reflects this SSN answer, unless it reflects
+// a newer one.
+func markCopied(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, contact, sendID, sealed string, answered, now time.Time) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO identifier_copies (contact_id, send_id, answer_updated_at, sealed_answer, copied_at)
 		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (contact_id) DO UPDATE
 		SET send_id = EXCLUDED.send_id,
@@ -129,8 +139,6 @@ func (s *Server) copyIdentifier(ctx context.Context, v viewer, sendID string) {
 		        identifier_copies.send_id = EXCLUDED.send_id
 		        OR (SELECT created_at FROM form_sends WHERE id = identifier_copies.send_id) < (SELECT created_at FROM form_sends WHERE id = EXCLUDED.send_id)
 		        OR ((SELECT created_at FROM form_sends WHERE id = identifier_copies.send_id) = (SELECT created_at FROM form_sends WHERE id = EXCLUDED.send_id) AND identifier_copies.send_id < EXCLUDED.send_id)
-		      ))`,
-		contact, sendID, answerUpdated.Time, sealed.String, s.now()); err != nil {
-		s.c.Log.Print("intake: the SSN copy mark could not be saved")
-	}
+		      ))`, contact, sendID, answered, sealed, now)
+	return err
 }

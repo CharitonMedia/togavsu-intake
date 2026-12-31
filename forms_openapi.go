@@ -4,7 +4,7 @@ import "strings"
 
 // questionnaireSchemas supplies the contract for the screens owned by forms.
 func questionnaireSchemas(rt route, op map[string]any) {
-	if !strings.Contains(rt.Path, "forms") && !strings.Contains(rt.Path, "sends") && !strings.Contains(rt.Path, "questionnaires") && rt.Path != "/api/home" && !strings.Contains(rt.Path, "request-details") && !strings.Contains(rt.Path, "/uploads") {
+	if !strings.Contains(rt.Path, "forms") && !strings.Contains(rt.Path, "sends") && !strings.Contains(rt.Path, "questionnaires") && rt.Op != "importQuestionnaireHistory" && rt.Path != "/api/home" && !strings.Contains(rt.Path, "request-details") && !strings.Contains(rt.Path, "/uploads") {
 		return
 	}
 	obj := func(props map[string]any) map[string]any {
@@ -70,6 +70,13 @@ func questionnaireSchemas(rt route, op map[string]any) {
 			response = obj(map[string]any{"id": str, "file_id": str, "question_id": str})
 		case strings.Contains(rt.Path, "/answers/{question_id}"):
 			request = answer
+		case rt.Op == "importQuestionnaireHistory":
+			when := map[string]any{"type": "string", "format": "date-time"}
+			item := obj(map[string]any{"source_id": map[string]any{"type": "string", "description": "The old portal's id for this questionnaire. Sending it again adds nothing."}, "matter_id": str, "contact_id": str, "form_id": str, "started_at": when, "updated_at": when, "submitted_at": map[string]any{"type": "string", "format": "date-time", "description": "Leave out for a questionnaire the client hasn't finished."}, "answers": answers})
+			item["required"] = []string{"source_id", "matter_id", "contact_id", "form_id", "started_at", "updated_at"}
+			request = obj(map[string]any{"questionnaires": map[string]any{"type": "array", "items": item}})
+			request["required"] = []string{"questionnaires"}
+			response = obj(map[string]any{"data": map[string]any{"type": "array", "items": obj(map[string]any{"source_id": str, "id": str, "added": boolean})}})
 		case strings.Contains(rt.Path, "request-details"):
 			request = obj(map[string]any{"message": str, "idempotency_key": str})
 			response = obj(map[string]any{"requested": boolean, "portal": str, "message": str})
