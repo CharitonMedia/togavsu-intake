@@ -50,6 +50,19 @@ func TestQuestionnaireHistory(t *testing.T) {
 	if k.moduleCount(`SELECT count(*) FROM answers WHERE value_json LIKE '%012345678%'`) != 0 {
 		t.Fatal("the SSN is stored in plain text")
 	}
+	// The number the firm has on the contact stands: opening an old answer doesn't replace it.
+	contact := "/api/v1/contacts/" + k.ClientContact
+	k.Attorney.Must(http.StatusOK, "PATCH", contact, map[string]any{"identifier": "987654321"})
+	k.want(k.do(coretest.Attorney, "GET", "/api/sends/"+send, k.Open, nil), http.StatusOK)
+	if got := k.Attorney.Must(http.StatusOK, "GET", contact, nil).JSON["identifier"]; got != "987654321" {
+		t.Fatalf("an old answer replaced the contact's number: %v", got)
+	}
+	// A new answer from the client is still copied there.
+	k.want(k.saveAnswer(coretest.ClientRole, send, k.Open, "ssn", "012345679"), http.StatusNoContent)
+	k.want(k.do(coretest.Attorney, "GET", "/api/sends/"+send, k.Open, nil), http.StatusOK)
+	if got := k.Attorney.Must(http.StatusOK, "GET", contact, nil).JSON["identifier"]; got != "012345679" {
+		t.Fatalf("the client's new number didn't reach the contact: %v", got)
+	}
 	k.submitQuestionnaire(coretest.ClientRole, send, k.Open)
 
 	again := k.want(post(coretest.Admin, old("q1", nil)), http.StatusOK)

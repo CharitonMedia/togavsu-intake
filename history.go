@@ -159,6 +159,13 @@ func (s *Server) addHistory(ctx context.Context, tx *sql.Tx, version string, q h
 			newID(), id, question, kind, raw, sealed, q.UpdatedAt); err != nil {
 			return "", false, err
 		}
+		// An old number never replaces the one on the contact, which the firm keeps up to
+		// date by itself. A new answer from the client is copied there as usual.
+		if question == "ssn" && kind == "answered" && sealed {
+			if err := markCopied(ctx, tx, q.ContactID, id, raw, q.UpdatedAt, s.now()); err != nil {
+				return "", false, err
+			}
+		}
 	}
 	return id, true, nil
 }
