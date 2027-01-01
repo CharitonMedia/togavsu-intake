@@ -83,7 +83,7 @@ func TestBuildSignVerify(t *testing.T) {
 		t.Fatal(err)
 	}
 	v, ms, err := modulekit.VerifyFile(signed, []modulekit.TrustedKey{modulekit.Trust(pub)})
-	if err != nil || v.ModuleID != ID || len(ms) != 31 {
+	if err != nil || v.ModuleID != ID || len(ms) != 32 {
 		t.Fatalf("verify: %s %d %v", v.ModuleID, len(ms), err)
 	}
 	other, _, _ := ed25519.GenerateKey(nil)
