@@ -141,7 +141,7 @@
 {{template "layout" .Layout}}
 <p><a href="{{link .Context "/home"}}">Back to Intake</a></p>
 {{template "foot" .}}{{end}}
-{{define "review.person"}}<dl><dt>Name</dt><dd>{{.Case.name}}</dd><dt>Email</dt><dd><a href="mailto:{{.Case.email}}">{{.Case.email}}</a></dd><dt>Phone</dt><dd>{{phone .Case.phone}}</dd>{{if .Case.others}}<dt>Others named</dt><dd>{{range $i, $n := .Case.others}}{{if $i}}, {{end}}{{$n}}{{end}}</dd>{{end}}</dl>
+{{define "review.person"}}<dl><dt>Name</dt><dd>{{.Case.name}}</dd><dt>Email</dt><dd><a href="mailto:{{.Case.email}}">{{.Case.email}}</a></dd><dt>Phone</dt><dd>{{with .Case.phone}}{{phone .}}{{end}}</dd>{{if .Case.others}}<dt>Others named</dt><dd>{{range $i, $n := .Case.others}}{{if $i}}, {{end}}{{$n}}{{end}}</dd>{{end}}</dl>
 {{if .Case.matter_id}}<p><a href="/matters/{{.Case.matter_id}}" target="_top">Open the matter</a></p>{{end}}{{end}}
 {{define "review.answers"}}{{with .Case.situation}}<h3>What happened</h3><p>{{.}}</p>{{end}}{{range .Case.sections}}<h3>{{.title}}</h3><dl>{{range .answers}}<dt>{{.label}}</dt><dd>{{.answer}}</dd>{{end}}</dl>{{end}}{{end}}
 {{define "review.decide"}}{{$state := .Case.state}}{{if eq $state "answering"}}<p>This person is still writing. Their case comes to you when they send it.</p>{{end}}
