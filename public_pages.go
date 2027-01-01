@@ -239,6 +239,9 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			}
 			if feeStatus == "off" {
 				data["Message"] = "No charge was made."
+				if p.Free {
+					data["Message"] = "Your consultation is free."
+				}
 			}
 		}
 		if preview {

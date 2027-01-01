@@ -135,7 +135,7 @@ func TestCaseReviewAccepted(t *testing.T) {
 		t.Fatal("a free consultation shows a payment step", page.Body)
 	}
 	page = k.want(visitor.postNoCookies(publicFormP2(t, page.Body, "/p/intake/api/public/book")), 200)
-	if !strings.Contains(page.Body, "No charge was made.") || !strings.Contains(page.Body, "/p/intake/api/public/questionnaire") {
+	if !strings.Contains(page.Body, "Your consultation is free.") || !strings.Contains(page.Body, "/p/intake/api/public/questionnaire") {
 		t.Fatal("booking", page.Body)
 	}
 	if k.matters() != matters+1 || len(k.LawPay.Charges()) != 0 || k.moduleCount(`SELECT count(*) FROM bookings WHERE lead_id=$1 AND matter_id=$2`, lead, matter) != 1 {
