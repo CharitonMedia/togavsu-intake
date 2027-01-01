@@ -355,6 +355,20 @@ func (s *Server) clientQuestionnairePage(w http.ResponseWriter, r *http.Request,
 		s.renderClientSend(w, r, v, sends[zero]["id"].(string), nil, nil, "", http.StatusOK)
 		return
 	}
+	// A client sent here for one matter goes straight to the one questionnaire that still
+	// waits for answers there. The menu's page, with no matter, lists every one.
+	if firstNonEmpty(r.URL.Query().Get("matter_id"), v.MatterID) != "" {
+		waiting := []string{}
+		for _, send := range sends {
+			if send["state"] == "sent" {
+				waiting = append(waiting, send["id"].(string))
+			}
+		}
+		if len(waiting) == one {
+			s.renderClientSend(w, r, v, waiting[zero], nil, nil, "", http.StatusOK)
+			return
+		}
+	}
 	d := s.formPageData(r, v, "Intake questionnaires")
 	d["Sends"] = sends
 	s.offerAnotherVisit(r.Context(), v, d)

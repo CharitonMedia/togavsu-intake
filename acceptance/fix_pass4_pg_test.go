@@ -25,6 +25,7 @@ type fixPass4Transport struct {
 	calendarStatus atomic.Int32
 	mu             sync.Mutex
 	bodies         map[string][][]byte
+	answered       func() // after each answer from the core, when set
 }
 
 func (f *fixPass4Transport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -60,6 +61,9 @@ func (f *fixPass4Transport) RoundTrip(r *http.Request) (*http.Response, error) {
 		f.mu.Unlock()
 	}
 	resp, err := http.DefaultTransport.RoundTrip(r)
+	if f.answered != nil {
+		f.answered()
+	}
 	if err == nil && r.Method == http.MethodPost && r.URL.Path == f.losePath && resp.StatusCode < http.StatusBadRequest && f.lose.CompareAndSwap(true, false) {
 		io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
@@ -104,11 +108,17 @@ func TestFixPass4PaidPublicMatterRetry(t *testing.T) {
 			p.start()
 			lead := k.str(k.want(p.lead(k.email("retry-date"), k.phone(), "Avery", "Sample"), http.StatusCreated), "lead_id")
 			k.publicBook(p, lead)
-			// Payment and hold rechecks resolve the zone three times, then
-			// openingDate resolves the first opening date. Fail both profile/setting routes there.
+			// Payment and hold rechecks share one answer about the zone, which is good for a
+			// minute. The card takes longer than that, so openingDate asks again for the first
+			// opening date. Fail both profile/setting routes there.
 			transport.zoneRead.Store(0)
 			if scenario == "UTC fallback" {
-				transport.fallbackAt.Store(4)
+				transport.fallbackAt.Store(2)
+				transport.answered = func() {
+					if ctl.processor.Charges() == 1 {
+						*k.clock = now.Add(2 * time.Minute)
+					}
+				}
 			}
 			transport.lose.Store(true)
 			beforeM, beforeP := k.matters(), k.payments()
@@ -123,6 +133,7 @@ func TestFixPass4PaidPublicMatterRetry(t *testing.T) {
 					t.Fatalf("zone outage saved a fallback date or attempted a matter: %s", failed.Body)
 				}
 				transport.fallbackAt.Store(0)
+				transport.answered = nil
 				*k.clock = now.Add(2 * time.Minute)
 				k.want(p.do("POST", "/p/intake/api/public/pay", body), http.StatusConflict)
 			}
