@@ -285,8 +285,12 @@ func withoutPublicStep(ctx context.Context) context.Context {
 
 func (s *Server) settings(ctx context.Context) (map[string]string, error) {
 	poll, _ := ctx.Value(pollSettingsKey{}).(*pollSettings)
-	if poll != nil && poll.values != nil && s.now().Sub(poll.at) < durationMinutes(one) {
-		return poll.values, nil
+	if poll != nil {
+		poll.mu.Lock()
+		defer poll.mu.Unlock()
+		if poll.values != nil && s.now().Sub(poll.at) < durationMinutes(one) {
+			return poll.values, nil
+		}
 	}
 	ctx = withoutPublicStep(ctx)
 	var rows []struct {
@@ -691,6 +695,14 @@ var _ forms.CreateIfAbsentStore = (*Server)(nil)
 // Public flow signing material is independent of event delivery credentials and
 // created once in the core secret store, including across concurrent starts.
 func (s *Server) stepKey(ctx context.Context) ([]byte, error) {
+	kept, _ := ctx.Value(pollSettingsKey{}).(*pollSettings)
+	if kept != nil {
+		kept.keyMu.Lock()
+		defer kept.keyMu.Unlock()
+		if kept.stepKey != nil && s.now().Sub(kept.keyAt) < durationMinutes(one) {
+			return kept.stepKey, nil
+		}
+	}
 	ctx = withoutPublicStep(ctx)
 	const name = "public-step-signing"
 	key, err := s.GetSecret(ctx, name)
@@ -710,6 +722,9 @@ func (s *Server) stepKey(ctx context.Context) ([]byte, error) {
 	decoded, err := hex.DecodeString(key)
 	if err != nil || len(decoded) != sha256.Size {
 		return nil, errors.New("intake: public signing key unavailable")
+	}
+	if kept != nil {
+		kept.stepKey, kept.keyAt = decoded, s.now()
 	}
 	return decoded, nil
 }

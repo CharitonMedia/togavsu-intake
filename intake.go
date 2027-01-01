@@ -8,6 +8,7 @@
 package intake
 
 import (
+	"context"
 	"database/sql"
 	"embed"
 	"io"
@@ -86,7 +87,12 @@ func New(c Config) *Server {
 func (s *Server) Handler() http.Handler {
 	m := http.NewServeMux()
 	for _, rt := range s.routes() {
-		m.HandleFunc(rt.Method+" "+rt.Path, rt.handler)
+		m.HandleFunc(rt.Method+" "+rt.Path, func(w http.ResponseWriter, r *http.Request) {
+			// One request reads the settings and the signing key once. The core allows a
+			// module a set number of calls a minute, and one online booking made over a
+			// hundred to read the same two things.
+			rt.handler(w, r.WithContext(context.WithValue(r.Context(), pollSettingsKey{}, &pollSettings{})))
+		})
 	}
 	m.HandleFunc("POST /events", s.events)
 	m.HandleFunc("POST /contracts/intake.handoff.v1/start_from_call", s.startFromCall)

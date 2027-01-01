@@ -3,6 +3,7 @@ package intake
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 )
 
@@ -13,12 +14,15 @@ func (s *Server) RunWatches(ctx context.Context) error {
 	return errors.Join(s.watchOutage(ctx), s.watchAbandoned(ctx))
 }
 
-// pollSettings keeps the settings one poller read for a minute. The core writes an audit
+// pollSettings keeps the settings one poller, or one request, read for a minute. The core writes an audit
 // row each time a module reads its settings, so a one-second poll that read them every
 // time added a row a second for nothing.
 type pollSettings struct {
-	at     time.Time
-	values map[string]string
+	mu, keyMu sync.Mutex
+	stepKey   []byte
+	keyAt     time.Time
+	at        time.Time
+	values    map[string]string
 }
 
 type pollSettingsKey struct{}
