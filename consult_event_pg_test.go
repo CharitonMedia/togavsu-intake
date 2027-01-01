@@ -13,7 +13,7 @@ import (
 
 func moduleSetting(c *coretest.Core, key, value string) {
 	c.T.Helper()
-	c.Admin.Must(http.StatusOK, "PATCH", "/api/v1/modules/intake/settings", map[string]any{"settings": map[string]string{key: value}})
+	c.Admin.Must(http.StatusOK, "PUT", "/api/v1/modules/intake/settings", map[string]string{key: value})
 }
 
 // A firm can have a consultation's calendar entry say who it's with and how, and the
