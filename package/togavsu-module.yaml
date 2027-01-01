@@ -737,6 +737,14 @@ settings:
     label: All-day entries that don't close the day (titles, separated by commas)
     type: string
     default: ""
+  - key: consult_event_title
+    label: Calendar title for a consultation ({client} and {format} are filled in)
+    type: string
+    default: "Consult"
+  - key: consult_event_details
+    label: Put the client's phone, email, kind of help and your address on the consultation's calendar entry
+    type: bool
+    default: "false"
   - key: payment_outage_hours
     label: Payment outage watch (hours)
     type: int

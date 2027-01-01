@@ -643,6 +643,9 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 		if err != nil {
 			return nil, err
 		}
+		if err := s.describeConsult(ctx, v.Token, body, consultDetails{Client: strings.TrimSpace(in.First + " " + in.Last), Phone: in.Phone, Email: in.Email, AreaID: in.PracticeAreaID, Emergency: in.Emergency}, in.Format); err != nil {
+			return nil, err
+		}
 		ev, err := s.createCalendarEvent(ctx, v.Token, in.IdempotencyKey+":event", body)
 		if err != nil {
 			return nil, err
