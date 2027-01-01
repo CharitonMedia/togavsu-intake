@@ -137,8 +137,8 @@ func (s *Server) approvedPortalAccess(ctx context.Context, v viewer, lead, conta
 		MailStatus string `json:"mail_status"`
 		Choose     string `json:"choose_password_path"`
 	}
-	kept := keptPasswordLink{Until: s.passwordLinkUntil(until)}
-	body := map[string]any{"contact_id": contact, "email": email, "choose_password_until": kept.Until.UTC()}
+	until = s.passwordLinkUntil(until)
+	body := map[string]any{"contact_id": contact, "email": email, "choose_password_until": until.UTC()}
 	err = s.callIdem(ctx, http.MethodPost, "/api/v1/client-access", v.Token, lead+":approved-portal", body, &out)
 	if isStatus(err, http.StatusBadRequest) {
 		// A core without this page refuses the field. They answer on the website.
@@ -148,12 +148,8 @@ func (s *Server) approvedPortalAccess(ctx context.Context, v viewer, lead, conta
 	if err == nil {
 		err = s.savePortalOutcome(ctx, lead, "created", "Portal account created.", out.MailStatus)
 	}
-	if kept.Path = out.Choose; err == nil && kept.Path != "" {
-		raw, sealErr := json.Marshal(kept)
-		if sealErr == nil {
-			sealErr = s.PutSecret(ctx, passwordLinkSecret(lead), string(raw))
-		}
-		if sealErr != nil {
+	if err == nil && out.Choose != "" {
+		if sealErr := s.keepPasswordLink(ctx, lead, out.Choose, until); sealErr != nil {
 			s.c.Log.Print("intake: the address to choose a password was not kept; the client answers on the website")
 		}
 	}

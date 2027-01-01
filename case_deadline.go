@@ -80,19 +80,6 @@ func (rule deadlineRule) after(day time.Time) time.Time {
 	return due.AddDate(zero, zero, rule.Days)
 }
 
-func formField(def forms.Form, id string) (forms.Field, bool) {
-	for _, track := range def.Tracks {
-		for _, screen := range track.Screens {
-			for _, f := range screen.Fields {
-				if f.ID == id {
-					return f, true
-				}
-			}
-		}
-	}
-	return forms.Field{}, false
-}
-
 // caseDue is the last day a person has, by what they answered, when it can be worked out.
 func (a reviewArea) caseDue(def forms.Form, answers forms.Answers) (time.Time, bool) {
 	day, err := time.Parse(time.DateOnly, answers.Get(a.DeadlineDate).StringValue())
@@ -101,7 +88,7 @@ func (a reviewArea) caseDue(def forms.Form, answers forms.Answers) (time.Time, b
 		return time.Time{}, false
 	}
 	value, label := "", ""
-	if f, ok := formField(def, a.DeadlineKind); ok && !answers.Get(f.ID).Empty() {
+	if f, ok := def.FieldByID(a.DeadlineKind); ok && !answers.Get(f.ID).Empty() {
 		value, label = answers.Get(f.ID).StringValue(), answerText(f, answers.Get(f.ID))
 	}
 	for _, rule := range rules {
@@ -202,10 +189,10 @@ func (s *Server) checkDeadline(ctx context.Context, a *reviewArea) error {
 	if err != nil {
 		return err
 	}
-	if f, ok := formField(def, a.DeadlineDate); !ok || f.Type != forms.TypeDate {
+	if f, ok := def.FieldByID(a.DeadlineDate); !ok || f.Type != forms.TypeDate {
 		return unprocessable("Pick a date question from this form for the deadline.", nil)
 	}
-	if f, ok := formField(def, a.DeadlineKind); a.DeadlineKind != "" && (!ok || f.Type != forms.TypeSelect && f.Type != forms.TypeRadio) {
+	if f, ok := def.FieldByID(a.DeadlineKind); a.DeadlineKind != "" && (!ok || f.Type != forms.TypeSelect && f.Type != forms.TypeRadio) {
 		return unprocessable("Pick a question with set answers from this form for the kind of decision.", nil)
 	}
 	rules, err := parseDeadlineRules(a.DeadlineRules)
