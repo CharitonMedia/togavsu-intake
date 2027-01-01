@@ -473,13 +473,15 @@ help:
 
         They give their name, email, phone, and address, pick what they want help with, and can say what happened. Then they choose in person, telephone, or video, pick a time, and pay by card if the firm charges a fee, all on one page. Last, they answer your questionnaire, one part at a time. A follow-up question shows when an answer calls for it. They can go to any part, answers are saved as they type, and they look everything over before sending it.
 
-        To leave out the question about who else is involved, turn off **Ask people booking online who else is involved** on the Intake card.
+        Once they book, a new client chooses a password for your client portal and answers the questionnaire there, with their details filled in and boxes for their documents. To keep everyone on the website instead, turn off **New clients choose a portal password right after booking online** on the Intake card. A returning client, and anyone who booked from a link you emailed, answers on the website.
+
+        To leave out the question about who else is involved, turn off **Ask people booking online who else is involved** on the Intake card. To let people skip what they need help with, name a practice area under **Practice area, by name, for people booking online who don't say what they need**.
 
         If they miss a required question, the page comes back with their answers kept and the missed question marked.
 
         When someone with the same name and email is already a contact, the new matter goes on that contact, so a client who already signs in to the portal sees it there. Admins get a notice to check that it's them. The matter has a note with the phone and address they typed, because their contact isn't changed.
 
-        A visitor can't pay by check or cash online. When fees are off, the payment step is left out. The questionnaire has no upload questions, because visitors aren't signed in. It tells them to bring documents to the consultation. The client gets a confirmation email with the appointment and what they paid, and separate sign-in details for the portal.
+        A visitor can't pay by check or cash online. When fees are off, the payment step is left out. On the website the questionnaire has no upload questions, because visitors aren't signed in. It tells them to bring documents to the consultation. The client gets a confirmation email with the appointment and what they paid, and separate sign-in details for the portal.
 
         ### Which appointment times are offered
 
