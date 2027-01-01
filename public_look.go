@@ -54,6 +54,13 @@ func (s *Server) visitorSlots(ctx context.Context, emergency bool, format string
 	if err != nil {
 		return nil, err
 	}
+	apart, err := s.boolSetting(ctx, "times_back_to_back")
+	if err != nil {
+		return nil, err
+	}
+	if apart {
+		slots = backToBack(slots)
+	}
 	s.public.mu.Lock()
 	defer s.public.mu.Unlock()
 	if s.public.slots == nil {
@@ -61,6 +68,23 @@ func (s *Server) visitorSlots(ctx context.Context, emergency bool, format string
 	}
 	s.public.slots[key] = cachedSlots{at: time.Now(), slots: slots}
 	return slots, nil
+}
+
+// backToBack keeps the open times a visitor can choose between, one consult after another
+// from where the calendar opens up. Any open time still books, so one that shifts while a
+// visitor decides is not refused.
+func backToBack(slots []slot) []slot {
+	out := []slot{}
+	var free time.Time
+	for _, sl := range slots {
+		at, err := time.Parse(time.RFC3339, sl.Start)
+		if err != nil || at.Before(free) {
+			continue
+		}
+		free = at.Add(durationMinutes(sl.Duration))
+		out = append(out, sl)
+	}
+	return out
 }
 
 var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
@@ -127,6 +151,9 @@ func (s *Server) pageWords(ctx context.Context, data map[string]any, step string
 		page = "confirm"
 	}
 	data["W"], data["Title"], data["Intro"] = words, words[page+"_title"], paragraphs(words[page+"_text"])
+	if data["FormatName"] == "by video" {
+		data["FormatName"] = "by " + videoWord(words)
+	}
 	if step == "orientation" {
 		data["Tag"], data["Expect"] = words["welcome_tag"], expectSteps(words["expect"])
 	}

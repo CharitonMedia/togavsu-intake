@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/pkg/modulekit"
@@ -96,7 +97,19 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			s.publicClosed(w, r, status)
 			return
 		}
-		data["Areas"], data["UrgentCost"] = areas, urgentCost(fees)
+		data["Areas"], data["UrgentCost"], data["HomeState"] = areas, urgentCost(fees), homeState(firm.Address)
+		// A link from the firm's website can name the help the person was reading about.
+		data["Asked"] = r.URL.Query().Get("pa")
+		for _, a := range areas {
+			if asked := plainName(r.URL.Query().Get("pa")); asked != "" && (strings.HasPrefix(plainName(a.Name), asked) || strings.HasPrefix(plainName(a.Shown()), asked)) {
+				data["Picked"] = a.ID
+				break
+			}
+		}
+		if data["AddressRequired"], err = s.boolSetting(ctx, "public_address_required"); err != nil {
+			s.fail(w, r, err)
+			return
+		}
 		st, err := s.settings(ctx)
 		if err != nil {
 			s.fail(w, r, err)
@@ -229,6 +242,11 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		data["Steps"] = publicSteps(step, fees.Enabled)
 	}
 	s.render(w, status, tmpl, data)
+}
+
+// plainName compares the names in links and lists: family-law is Family Law.
+func plainName(name string) string {
+	return strings.ToLower(strings.NewReplacer("-", "", "_", "", " ", "").Replace(name))
 }
 
 // publicDocumentsNote tells a website visitor what to do with documents, since the

@@ -388,11 +388,13 @@ func (s *Server) listContactsByPhone(ctx context.Context, tok, phone string) ([]
 	return listAll[coreContact](ctx, s, "/api/v1/contacts", q, tok)
 }
 
-func (s *Server) createContact(ctx context.Context, tok, idem, given, family string) (coreContact, error) {
+func (s *Server) createContact(ctx context.Context, tok, idem, given, family string, dob ...string) (coreContact, error) {
 	var c coreContact
-	err := s.callIdem(ctx, http.MethodPost, "/api/v1/contacts", tok, idem, map[string]any{
-		"kind": "person", "given_name": given, "family_name": family, "source": "intake",
-	}, &c)
+	body := map[string]any{"kind": "person", "given_name": given, "family_name": family, "source": "intake"}
+	if len(dob) > zero && dob[zero] != "" {
+		body["date_of_birth"] = dob[zero]
+	}
+	err := s.callIdem(ctx, http.MethodPost, "/api/v1/contacts", tok, idem, body, &c)
 	return c, err
 }
 

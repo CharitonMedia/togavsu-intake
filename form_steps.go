@@ -50,6 +50,9 @@ func fillKnownAnswers(def forms.Form, answers forms.Answers, p leadPayload) {
 	if p.Phone != "" {
 		set("phone", showPhone(p.Phone), forms.TypeTel, forms.TypeText)
 	}
+	if p.DOB != "" {
+		set("date_of_birth", p.DOB, forms.TypeDate)
+	}
 	if p.Situation != "" {
 		set("situation", p.Situation, forms.TypeTextarea, forms.TypeText)
 	}

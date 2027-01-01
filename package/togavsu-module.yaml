@@ -437,7 +437,7 @@ help:
 
         Write `{firm}` for your firm's name, `{first}` for the client's first name, `{fee}` and `{emergency_fee}` for your prices, and `{zone}` for your time zone, and Intake fills them in. In **What to expect**, each line is one step, and a step that names a price is left out when you don't charge.
 
-        **What clients can ask for help with** is your practice areas as clients read them. Give one a plainer name or a few words about it, put the ones you want first at the top, or leave one off. Your practice areas themselves don't change.
+        **What clients can ask for help with** is your practice areas as clients read them. Give one a plainer name or a few words about it, put the ones you want first at the top, or leave one off. **Ask for the other party** shows boxes for that person's name, date of birth, and address, and the name is required. Family law starts with it on. Your practice areas themselves don't change.
 
         The color of the buttons is **Color of the buttons and marks on the pages clients see**, under Settings on the Intake card in [Administrative > Modules and marketplace](/admin?tab=modules).
 
@@ -454,6 +454,8 @@ help:
         ### Which appointment times are offered
 
         Times come from the firm's calendar, with busy times left out. By default a standard consult is 30 minutes, between 9 a.m. and 5 p.m., from the 5th business day on, up to 34 days out. An emergency consult is 60 minutes, within 4 days.
+
+        To show fewer times, turn on **Show online times one after another, a consult apart**. A 30-minute consult is then offered every half hour, starting where your calendar opens up.
 
         An admin changes these on the Intake card under [Administrative > Modules and marketplace](/admin?tab=modules), such as **Standard consults start on business day**, **Standard consult length (minutes)**, and **Consult workday start hour**. An all-day calendar event titled "Video only" makes that day video only. To block a day, put a busy event on the calendar.
 
@@ -700,6 +702,14 @@ settings:
     label: Booking grid (minutes)
     type: int
     default: "15"
+  - key: times_back_to_back
+    label: Show online times one after another, a consult apart, instead of at every step of the booking grid
+    type: bool
+    default: "false"
+  - key: public_address_required
+    label: People booking online must give a street address and ZIP code
+    type: bool
+    default: "false"
   - key: video_day_title
     label: All-day calendar title that marks a video-only day
     type: string

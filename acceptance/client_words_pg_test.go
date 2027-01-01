@@ -68,3 +68,68 @@ func TestClientsReadTheFirmsWords(t *testing.T) {
 		t.Fatal(setup)
 	}
 }
+
+// A firm that wants an address, the other party and half-hour times gets them, and what the
+// visitor gives reaches the contact and the conflict check.
+func TestVisitorGivesWhatTheFirmAsksFor(t *testing.T) {
+	k := installed(t)
+	k.firm()
+	k.enablePublic()
+	k.LawPay.Configure()
+	k.coreFees(true, 16300, 42700)
+	k.setSetting("public_rate_per_minute", "200")
+	k.setSetting("public_address_required", "true")
+	k.setSetting("times_back_to_back", "true")
+	k.want(k.do(coretest.Admin, "POST", "/api/client-areas", "", map[string]any{"practice_area_id": k.PracticeArea, "other_party": true}), http.StatusOK)
+	k.want(k.do(coretest.Admin, "POST", "/api/client-words", "", map[string]any{"fee_note": "Non-refundable consultation fee", "video_name": "Zoom"}), http.StatusOK)
+	p := k.public("asks-browser")
+	name := k.str(k.Admin.Must(200, "GET", "/api/v1/practice-areas/"+k.PracticeArea, nil), "name")
+	start := k.want(p.browser("GET", "/p/intake/start?pa="+strings.ReplaceAll(strings.ToLower(name), " ", "-"), nil), http.StatusOK)
+	f := publicFormP2(t, start.Body, "/p/intake/triage")
+	page := k.want(p.browser("GET", f.action+"?"+f.values.Encode(), nil), http.StatusOK)
+	f = publicFormP2(t, page.Body, "/p/intake/api/public/lead")
+	if f.values.Get("practice_area_id") != k.PracticeArea || f.values.Get("region") != "MO" {
+		t.Fatal("the link's practice area or the firm's state was not filled in", f.values)
+	}
+	for name, value := range map[string]string{"first_name": "Avery", "last_name": "Sample", "email": k.email("asks"), "phone": k.phone(), "date_of_birth": "1980-02-03", "consent": "true"} {
+		f.set(t, name, value)
+	}
+	refused := func(want string) {
+		t.Helper()
+		page = p.browser("POST", "", &f)
+		if page.Code != http.StatusUnprocessableEntity || !strings.Contains(html.UnescapeString(page.Body), want) {
+			t.Fatal(want, page.Code, page.Body)
+		}
+		f = publicFormP2(t, page.Body, "/p/intake/api/public/lead")
+	}
+	refused("Please tell us the other person's full name")
+	f.set(t, "other_party_name", "Riley Madeup")
+	f.set(t, "other_party_address", "200 Sample Street")
+	refused("Please add your street address and ZIP code.")
+	f.set(t, "street_address", "100 Sample Street")
+	f.set(t, "postal_code", "65000")
+	f.set(t, "date_of_birth", "2999-01-01")
+	refused("Please check your date of birth")
+	f.set(t, "date_of_birth", "1980-02-03")
+	page = k.want(p.browser("POST", "", &f), http.StatusOK)
+	lead := hiddenValue(page.Body, "lead_id")
+	if !strings.Contains(page.Body, "> Zoom</label>") || !strings.Contains(page.Body, "9:30 AM") || strings.Contains(page.Body, "9:15 AM") || strings.Contains(page.Body, "9:45 AM") {
+		t.Fatal("the times are not a consult apart", page.Body)
+	}
+	f = publicFormP2(t, page.Body, "/p/intake/api/public/book")
+	page = k.want(p.browser("POST", "", &f), http.StatusOK)
+	if !strings.Contains(page.Body, "Non-refundable consultation fee") {
+		t.Fatal(page.Body)
+	}
+	f = publicFormP2(t, page.Body, "/p/intake/api/public/pay")
+	f.set(t, "payment_token", fakeCardToken(t))
+	k.want(p.browser("POST", "", &f), http.StatusOK)
+	contact := k.Admin.Must(200, "GET", "/api/v1/contacts/"+k.moduleString(`SELECT contact_id FROM leads WHERE id=$1`, lead), nil).Body
+	if !strings.Contains(contact, "1980-02-03") {
+		t.Fatal("the client's date of birth is not on the contact", contact)
+	}
+	records := k.Admin.Must(200, "GET", "/api/v1/conflict-records?matter_id="+k.moduleString(`SELECT matter_id FROM leads WHERE id=$1`, lead), nil).Body
+	if !strings.Contains(records, "Riley Madeup") || !strings.Contains(records, "1980-02-03") {
+		t.Fatal(records)
+	}
+}

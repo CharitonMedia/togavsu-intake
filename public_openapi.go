@@ -11,10 +11,12 @@ func publicOperation(rt route, op map[string]any) {
 	response := staffObject(staffSchema{"lead_id": text, "step_token": text, "csrf": text})
 	switch rt.Path {
 	case "/api/public/lead":
-		for _, k := range []string{"first_name", "last_name", "email", "phone", "situation", "track", "practice_area_id", "street_address", "city", "region", "postal_code", "referral_source", "referral_other", "other_party_date_of_birth"} {
+		for _, k := range []string{"first_name", "last_name", "email", "phone", "situation", "track", "practice_area_id", "street_address", "city", "region", "postal_code", "referral_source", "referral_other", "other_party_name", "other_party_address"} {
 			props[k] = text
 		}
 		props["other_party_date_of_birth"] = staffSchema{"type": "string", "format": "date", "description": "Date of birth for the first named person in others, for family law when known. Kept on the lead and sent to that person's core conflict record."}
+		props["date_of_birth"] = staffSchema{"type": "string", "format": "date", "description": "The visitor's own date of birth, if they gave it. It goes on a new contact and on their conflict record."}
+		props["other_party_name"] = staffSchema{"type": "string", "description": "The other party. Required when the practice area asks for one, and counted as the first person in others."}
 		props["practice_area_id"] = staffSchema{"type": "string", "description": "An active core practice-area id selected from the public form. Missing, inactive and unavailable areas are refused before saving the lead."}
 		props["emergency"], props["consent"], props["others"] = boolean, boolean, staffArray(text)
 		response["properties"].(staffSchema)["recorded_before_payment"] = boolean

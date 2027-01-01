@@ -43,7 +43,9 @@ type leadPayload struct {
 	Region        string   `json:"region,omitempty"`
 	PostalCode    string   `json:"postal_code,omitempty"`
 	Referral      string   `json:"referral_source,omitempty"`
+	DOB           string   `json:"date_of_birth,omitempty"`
 	OtherPartyDOB string   `json:"other_party_date_of_birth,omitempty"`
+	OtherPartyAt  string   `json:"other_party_address,omitempty"`
 	Attorney      string   `json:"attorney_user_id,omitempty"`
 	Nonce         string   `json:"nonce"`
 	Track         string   `json:"track"`
@@ -175,18 +177,32 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	if dob := str(m, "other_party_date_of_birth"); dob != "" {
-		if _, err := time.Parse(time.DateOnly, dob); err != nil {
-			s.fail(w, r, unprocessable("Please check their date of birth, or leave it empty.", nil))
-			return
+	for _, dob := range []struct{ key, whose string }{{"date_of_birth", "your"}, {"other_party_date_of_birth", "their"}} {
+		if text := str(m, dob.key); text != "" {
+			if day, err := time.Parse(time.DateOnly, text); err != nil || day.After(s.now()) {
+				s.fail(w, r, unprocessable("Please check "+dob.whose+" date of birth, or leave it empty.", nil))
+				return
+			}
 		}
+	}
+	others := othersOf(m)
+	party := strings.TrimSpace(str(m, "other_party_name"))
+	if party != "" {
+		others = append([]string{party}, others...)
+	}
+	if asks, err := s.asksForParty(r.Context(), str(m, "practice_area_id")); err != nil {
+		s.fail(w, r, err)
+		return
+	} else if asks && len(others) == zero {
+		s.fail(w, r, unprocessable("Please tell us the other person's full name, so we can check for conflicts before we meet.", nil))
+		return
 	}
 	id := newID()
 	payload := leadPayload{Nonce: st.Nonce, Track: str(m, "track"),
-		StreetAddress: str(m, "street_address"), City: str(m, "city"), Region: str(m, "region"), PostalCode: str(m, "postal_code"), Referral: firstNonEmpty(str(m, "referral_other"), str(m, "referral_source")), OtherPartyDOB: str(m, "other_party_date_of_birth"),
+		StreetAddress: str(m, "street_address"), City: str(m, "city"), Region: str(m, "region"), PostalCode: str(m, "postal_code"), Referral: firstNonEmpty(str(m, "referral_other"), str(m, "referral_source")), DOB: str(m, "date_of_birth"), OtherPartyDOB: str(m, "other_party_date_of_birth"), OtherPartyAt: str(m, "other_party_address"),
 		First: firstNonEmpty(str(m, "given_name"), str(m, "first_name")), Last: firstNonEmpty(str(m, "family_name"), str(m, "last_name")),
 		Email: strings.ToLower(str(m, "email")), Phone: str(m, "phone"), Situation: str(m, "situation"), Emergency: truth(m, "emergency"),
-		Others: othersOf(m)}
+		Others: others}
 	if err := s.checkPublicContact(r.Context(), &payload); err != nil {
 		s.fail(w, r, err)
 		return
@@ -777,7 +793,7 @@ func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, 
 	if err := s.insertBooking(ctx, lead.ID, "", matter.ID, eventID, p.Format, start, dur); err != nil {
 		return nil, err
 	}
-	hits, err := s.conflictPeople(ctx, "", matter.ID, lead.ID, append([]string{p.First + " " + p.Last}, p.Others...), "", p.OtherPartyDOB)
+	hits, err := s.conflictPeople(ctx, "", matter.ID, lead.ID, append([]string{p.First + " " + p.Last}, p.Others...), p.DOB, p.OtherPartyDOB)
 	if err != nil {
 		return nil, err
 	}

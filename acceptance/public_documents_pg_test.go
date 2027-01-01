@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	documentsLine   = "Have documents for us? Bring them to your consultation, or call the firm to ask how to send them."
+	documentsLine   = "Have documents for us? Bring them when we meet, or call us and we&#39;ll help you send them."
 	documentsPicker = `data-field-file="papers"`
 	submitButton    = "Send my answers"
 	notInThisForm   = "Choose a question from this questionnaire."

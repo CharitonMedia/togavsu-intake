@@ -29,6 +29,13 @@ func (s *Server) checkPublicContact(ctx context.Context, p *leadPayload) error {
 	if addr, err := mail.ParseAddress(p.Email); err != nil || addr.Address != p.Email {
 		return unprocessable("Please enter your email address, like name@example.com.", nil)
 	}
+	needed, err := s.boolSetting(ctx, "public_address_required")
+	if err != nil {
+		return err
+	}
+	if needed && (strings.TrimSpace(p.StreetAddress) == "" || strings.TrimSpace(p.PostalCode) == "") {
+		return unprocessable("Please add your street address and ZIP code.", nil)
+	}
 	phone, err := s.staffPhone(ctx, p.Phone)
 	if err != nil {
 		return err
@@ -64,7 +71,7 @@ func (s *Server) publicContact(ctx context.Context, lead leadRow, p leadPayload)
 	if returning {
 		id = match[zero].ID
 	} else {
-		made, err := s.createContact(ctx, "", lead.ID+":contact", p.First, p.Last)
+		made, err := s.createContact(ctx, "", lead.ID+":contact", p.First, p.Last, p.DOB)
 		if err != nil {
 			return "", false, err
 		}

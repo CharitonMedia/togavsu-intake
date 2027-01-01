@@ -39,7 +39,7 @@ func TestPublicQuestionnaireKeepsEachSection(t *testing.T) {
 	f.set(t, "first_name", "Averykept")
 	before := f.values.Get("step_token")
 	page = k.want(p.postNoCookies(f), 200)
-	if strings.Contains(page.Body, "tv-field-error") || hiddenValue(page.Body, "step_token") != before {
+	if strings.Contains(page.Body, `class="tv-error"`) || hiddenValue(page.Body, "step_token") != before {
 		t.Fatal("a saved section came back with a problem, or a fresh token was replaced")
 	}
 	if got := k.moduleString(`SELECT value_json FROM answers WHERE send_id=$1 AND question_id='first_name'`, lead); !strings.Contains(got, "Averykept") || sendState(k, lead) != "sent" {

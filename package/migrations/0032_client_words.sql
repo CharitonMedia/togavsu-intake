@@ -8,12 +8,14 @@ CREATE TABLE client_words (
 );
 
 -- How a practice area reads as a choice online: its name in plain words, a few words about
--- it, where it stands in the list, and whether it is offered at all.
+-- it, where it stands in the list, whether it asks for the other party, and whether it is
+-- offered at all.
 CREATE TABLE client_areas (
   practice_area_id TEXT PRIMARY KEY,
   title TEXT NOT NULL DEFAULT '',
   about TEXT NOT NULL DEFAULT '',
   place INTEGER NOT NULL DEFAULT 0,
+  other_party BOOLEAN NOT NULL DEFAULT FALSE,
   hidden BOOLEAN NOT NULL DEFAULT FALSE,
   updated_by TEXT NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL

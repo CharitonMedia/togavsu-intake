@@ -45,9 +45,14 @@ textarea { resize: vertical; min-height: 6.5rem; }
 fieldset { border: 0; margin: 0 0 1.3rem; padding: 0; min-width: 0; }
 legend { padding: 0; margin-bottom: .55rem; }
 .two, .three { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
+.three, .thirds-in { display: grid; gap: 0 1rem; }
+.thirds-in { grid-template-columns: 1.3fr 1fr 1fr; }
 .three { grid-template-columns: 2fr 1fr 1fr; }
-.refer .refer-other { display: none; }
-.refer:has(option[value=Other]:checked) .refer-other { display: block; }
+.refer .refer-other, .party { display: none; }
+.refer:has(option[value=Other]:checked) .refer-other, form:has([data-party]:checked) .party { display: block; }
+@supports not selector(:has(*)) { .refer .refer-other, .party { display: block; } }
+.party > label { margin-top: 1rem; }
+.party .two label { margin-bottom: 0; }
 
 /* Choices a client presses: cards for what they need, tiles for how and when. */
 .cards { display: grid; grid-template-columns: 1fr 1fr; gap: .7rem; }
@@ -119,7 +124,7 @@ footer.firm a { color: inherit; margin: 0 .35rem; }
   h1 { font-size: 1.75rem; }
   .hero { padding: 1.5rem 0 1.25rem; }
   section, form:not(#public-format) { padding: 1.1rem; }
-  .two, .three, .cards { grid-template-columns: 1fr; }
+  .two, .three, .thirds-in, .cards { grid-template-columns: 1fr; }
   .quarters { grid-template-columns: repeat(3, 1fr); }
   .days { grid-template-columns: repeat(3, 1fr); }
 }

@@ -272,11 +272,15 @@ func (s *Server) confirmationRequest(ctx context.Context, tok, event, contact, m
 	if method == "card" || method == "check" || method == "cash" {
 		paid = money(fee)
 	}
+	said := strings.ReplaceAll(format, "_", " ")
+	if format == "video" {
+		said = videoWord(words)
+	}
 	greeting := "Hello,"
 	if person.First != "" {
 		greeting = "Hi " + person.First + ","
 	}
-	text := greeting + "\n\n" + words["mail_opening"] + "\n\nDate and time: " + start.In(loc).Format("Monday, January 2, 2006 at 3:04 PM MST") + " (" + loc.String() + ")\nFormat: " + strings.ReplaceAll(format, "_", " ") + "\nLocation: " + location + "\nAmount paid: " + paid + "."
+	text := greeting + "\n\n" + words["mail_opening"] + "\n\nDate and time: " + start.In(loc).Format("Monday, January 2, 2006 at 3:04 PM MST") + " (" + loc.String() + ")\nFormat: " + said + "\nLocation: " + location + "\nAmount paid: " + paid + "."
 	if method == "unpaid" {
 		text += "\nThe consultation fee is due. We'll contact you about it."
 	}

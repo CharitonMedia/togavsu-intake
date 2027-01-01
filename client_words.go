@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -30,13 +31,16 @@ var clientWordList = []clientWord{
 	{Key: "situation", Page: "About them", Label: "The question about what happened", Default: "In a sentence or two, what brings you in?"},
 	{Key: "urgent", Page: "About them", Label: "The question about meeting soon. The cost is added for you", Default: "Do you need to meet within the next few days?"},
 	{Key: "others", Page: "About them", Label: "Why you ask who else is involved", Long: true, Default: "We check for conflicts before we meet. Telling us a name doesn't contact that person or create any relationship with them."},
+	{Key: "party", Page: "About them", Label: "Above the boxes about the other party, for the help that asks for them", Long: true, Default: "We ask who the other person is so we can check for conflicts before we meet. It doesn't contact them or create any relationship with them."},
 	{Key: "consent", Page: "About them", Label: "Beside the consent box. Links to your terms and privacy policy are added for you", Long: true, Default: "I understand that submitting this form does not create an attorney-client relationship. I consent to electronic communication."},
 	{Key: "time_title", Page: "Time", Label: "Heading", Default: "Pick a time"},
 	{Key: "time_text", Page: "Time", Label: "Under the heading", Long: true, Default: "Choose whatever works best for you. All times are {zone} time."},
+	{Key: "video_name", Page: "Time", Label: "What you call a video meeting, such as Zoom", Default: "Video"},
 	{Key: "pay_title", Page: "Confirm", Label: "Heading", Default: "Confirm & pay"},
 	{Key: "pay_text", Page: "Confirm", Label: "Under the heading", Long: true, Default: "Your consultation fee is collected before your appointment is set."},
 	{Key: "confirm_title", Page: "Confirm", Label: "Heading when there is no fee", Default: "Does this look right?"},
 	{Key: "confirm_text", Page: "Confirm", Label: "Under the heading when there is no fee", Long: true, Default: "Confirm your time and we'll put you on our calendar."},
+	{Key: "fee_note", Page: "Confirm", Label: "Beside the price, such as Non-refundable consultation fee", Default: "Consultation fee"},
 	{Key: "questions_title", Page: "Questions", Label: "Heading", Default: "You're on our calendar, {first}"},
 	{Key: "questions_text", Page: "Questions", Label: "Under the heading", Long: true, Default: "Your appointment is confirmed, and we look forward to meeting you. These questions help us get ready, so our time together goes to you. Answer what you can. It's fine not to know something."},
 	{Key: "done_title", Page: "Finished", Label: "Heading", Default: "You're all set, {first}"},
@@ -196,6 +200,7 @@ type clientArea struct {
 	Title   string `json:"title"`
 	About   string `json:"about"`
 	Place   int    `json:"place"`
+	Party   bool   `json:"other_party"`
 	Hidden  bool   `json:"hidden"`
 	Suggest string `json:"suggested_about"`
 }
@@ -245,7 +250,7 @@ func (s *Server) clientAreas(ctx context.Context) ([]clientArea, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.c.DB.QueryContext(ctx, `SELECT practice_area_id,title,about,place,hidden FROM client_areas`)
+	rows, err := s.c.DB.QueryContext(ctx, `SELECT practice_area_id,title,about,place,other_party,hidden FROM client_areas`)
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +258,7 @@ func (s *Server) clientAreas(ctx context.Context) ([]clientArea, error) {
 	saved := map[string]clientArea{}
 	for rows.Next() {
 		var a clientArea
-		if err := rows.Scan(&a.ID, &a.Title, &a.About, &a.Place, &a.Hidden); err != nil {
+		if err := rows.Scan(&a.ID, &a.Title, &a.About, &a.Place, &a.Party, &a.Hidden); err != nil {
 			return nil, err
 		}
 		saved[a.ID] = a
@@ -263,7 +268,10 @@ func (s *Server) clientAreas(ctx context.Context) ([]clientArea, error) {
 	}
 	out := make([]clientArea, zero, len(areas))
 	for _, area := range areas {
-		a := saved[area.ID]
+		a, ok := saved[area.ID]
+		if !ok {
+			a.Party = strings.Contains(strings.ToLower(area.Name), "family")
+		}
 		a.ID, a.Name, a.Suggest = area.ID, area.Name, suggestedAbout(area.Name)
 		out = append(out, a)
 	}
@@ -330,13 +338,46 @@ func (s *Server) saveClientAreaAPI(w http.ResponseWriter, r *http.Request, v vie
 			return
 		}
 	}
-	if _, err := s.c.DB.ExecContext(r.Context(), `INSERT INTO client_areas(practice_area_id,title,about,place,hidden,updated_by,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7)
-		ON CONFLICT(practice_area_id) DO UPDATE SET title=EXCLUDED.title,about=EXCLUDED.about,place=EXCLUDED.place,hidden=EXCLUDED.hidden,updated_by=EXCLUDED.updated_by,updated_at=EXCLUDED.updated_at`,
-		area, strings.TrimSpace(str(m, "title")), strings.TrimSpace(str(m, "about")), place, truth(m, "hidden"), v.UserID, s.now()); err != nil {
+	if _, err := s.c.DB.ExecContext(r.Context(), `INSERT INTO client_areas(practice_area_id,title,about,place,other_party,hidden,updated_by,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+		ON CONFLICT(practice_area_id) DO UPDATE SET title=EXCLUDED.title,about=EXCLUDED.about,place=EXCLUDED.place,other_party=EXCLUDED.other_party,hidden=EXCLUDED.hidden,updated_by=EXCLUDED.updated_by,updated_at=EXCLUDED.updated_at`,
+		area, strings.TrimSpace(str(m, "title")), strings.TrimSpace(str(m, "about")), place, truth(m, "other_party"), truth(m, "hidden"), v.UserID, s.now()); err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	s.done(w, r, http.StatusOK, map[string]any{"practice_area_id": area, "saved": true})
+}
+
+// asksForParty reports whether someone choosing this practice area must name the other
+// party.
+func (s *Server) asksForParty(ctx context.Context, id string) (bool, error) {
+	areas, err := s.clientAreas(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, a := range areas {
+		if a.ID == id {
+			return a.Party, nil
+		}
+	}
+	return false, nil
+}
+
+// videoWord is the firm's name for a video meeting, as it reads in a sentence.
+func videoWord(words map[string]string) string {
+	if words["video_name"] == "Video" {
+		return "video"
+	}
+	return words["video_name"]
+}
+
+var stateBeforeZIP = regexp.MustCompile(`\b([A-Z]{2})\s+[0-9]{5}\b`)
+
+// homeState is the state in the firm's own address, which most of its clients share.
+func homeState(address string) string {
+	if found := stateBeforeZIP.FindStringSubmatch(address); found != nil {
+		return found[one]
+	}
+	return ""
 }
 
 // expectStep is one line of What to expect: its first sentence, and the rest.
