@@ -365,7 +365,9 @@
     busy = false;
   });
 
-  form.addEventListener("input", soon);
+  // Follow-ups appear while the answer is typed. If they waited for the box to be left, the
+  // button would move away from under the press that left it.
+  form.addEventListener("input", function () { ask(); soon(); });
   form.addEventListener("change", function () {
     ask();
     soon();

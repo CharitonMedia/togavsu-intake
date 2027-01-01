@@ -211,7 +211,7 @@ func (s *Server) previewQuestionnaire(w http.ResponseWriter, r *http.Request, st
 	data := map[string]any{"Public": true, "Firm": s.publicFirmDetails(r.Context()), "Token": stepString(r), "Lead": lead.ID, "Preview": previewNotice}
 	s.pageWords(r.Context(), data, "done", data["Firm"].(publicFirm), consultFees{}, p)
 	if left {
-		data["DocumentsNote"] = publicDocumentsNote
+		data["DocumentsNote"] = s.clientWords(r.Context(), nil)["documents_text"]
 	}
 	s.render(w, http.StatusOK, "public_submitted", data)
 }

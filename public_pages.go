@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -216,7 +217,7 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		// with documents instead.
 		def, left := publicForm(saved)
 		if left {
-			data["DocumentsNote"] = publicDocumentsNote
+			data["DocumentsNote"] = s.clientWords(ctx, nil)["documents_text"]
 		}
 		answers, err := s.loadAnswers(ctx, lead.ID)
 		if err != nil {
@@ -289,10 +290,6 @@ func plainName(name string) string {
 	return strings.ToLower(strings.NewReplacer("-", "", "_", "", " ", "").Replace(name))
 }
 
-// publicDocumentsNote tells a website visitor what to do with documents, since the
-// public questionnaire leaves document questions out.
-const publicDocumentsNote = "Have documents for us? Bring them when we meet, or call us and we'll help you send them."
-
 // publicForm returns a copy of def as a website visitor answers it, and whether
 // anything was left out. Visitors aren't signed in, so they can't upload: every
 // document question (type file) is removed, those inside repeating groups too. A
@@ -305,7 +302,8 @@ func publicForm(def forms.Form) (forms.Form, bool) {
 		for _, screen := range track.Screens {
 			fields, cut := withoutFileFields(screen.Fields)
 			left = left || cut
-			if cut && len(fields) == zero {
+			// A part that only explained what to attach has nothing left to ask.
+			if cut && !slices.ContainsFunc(fields, func(f forms.Field) bool { return f.Type != forms.TypeReadOnly }) {
 				continue
 			}
 			screen.Fields = fields
@@ -449,7 +447,7 @@ func (s *Server) publicQuestionnairePost(w http.ResponseWriter, r *http.Request,
 		s.pageWords(r.Context(), data, "done", data["Firm"].(publicFirm), consultFees{}, p)
 		if saved, _, err := s.sendForm(r.Context(), lead.ID); err == nil {
 			if _, left := publicForm(saved); left {
-				data["DocumentsNote"] = publicDocumentsNote
+				data["DocumentsNote"] = s.clientWords(r.Context(), nil)["documents_text"]
 			}
 		}
 		s.render(w, http.StatusOK, "public_submitted", data)

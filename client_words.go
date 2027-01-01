@@ -47,6 +47,7 @@ var clientWordList = []clientWord{
 	{Key: "pick_text", Page: "Questions", Label: "Under that heading", Long: true, Default: "Tell us what you need help with, so we can ask the right questions. You can choose more than one."},
 	{Key: "questions_title", Page: "Questions", Label: "Heading", Default: "You're on our calendar, {first}"},
 	{Key: "questions_text", Page: "Questions", Label: "Under the heading", Long: true, Default: "Your appointment is confirmed, and we look forward to meeting you. These questions help us get ready, so our time together goes to you. Answer what you can. It's fine not to know something."},
+	{Key: "documents_text", Page: "Questions", Label: "What to do with documents, when the questions ask for some", Long: true, Default: "Have documents for us? Bring them when we meet, or call us and we'll help you send them."},
 	{Key: "done_title", Page: "Finished", Label: "Heading", Default: "You're all set, {first}"},
 	{Key: "done_text", Page: "Finished", Label: "Under the heading", Long: true, Default: "Thank you. Your answers have been submitted. We'll read them before we meet, and if anything changes or you think of something else, just call us."},
 	{Key: "closed_text", Page: "When online booking is off", Label: "What people read", Long: true, Default: "We aren't booking online right now, but we'd still like to hear from you. Please call us and we'll find a time together."},
