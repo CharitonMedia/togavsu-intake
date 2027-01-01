@@ -7,13 +7,15 @@ import (
 	"net/http"
 )
 
-// onlineFormID is the form an online visitor answers for a practice area: the area's own,
-// or the firm's pick for all other areas, or the general questionnaire Intake comes with.
-// An archived form is passed over.
+// onlineFormID is the form an online visitor answers for a practice area when they pick
+// none: the area's own, or the first they could pick, or the firm's pick for all other
+// areas, or the general questionnaire Intake comes with. An archived form is passed over.
 func (s *Server) onlineFormID(ctx context.Context, area string) (string, error) {
 	var id string
-	err := s.c.DB.QueryRowContext(ctx, `SELECT o.form_id FROM online_forms o WHERE o.practice_area_id IN ($1,'')
-		AND NOT EXISTS (SELECT 1 FROM form_archives a WHERE a.form_id=o.form_id) ORDER BY o.practice_area_id DESC LIMIT 1`, area).Scan(&id)
+	err := s.c.DB.QueryRowContext(ctx, `SELECT o.form_id FROM (
+			SELECT form_id,practice_area_id,-1 AS place FROM online_forms UNION ALL SELECT form_id,practice_area_id,place FROM online_choices WHERE practice_area_id<>'') o
+		WHERE o.practice_area_id IN ($1,'') AND NOT EXISTS (SELECT 1 FROM form_archives a WHERE a.form_id=o.form_id)
+		ORDER BY o.practice_area_id DESC,o.place LIMIT 1`, area).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SeedForm().ID, nil
 	}

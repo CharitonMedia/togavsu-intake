@@ -42,3 +42,177 @@
     }
   });
 })();
+(function () {
+  // The whole visit on one page. The button records the details, holds the time, and then
+  // takes the fee, and only the last of these can charge.
+  const visit = document.getElementById('visit');
+  const about = document.getElementById('public-about');
+  if (!visit || !about) return;
+  const set = visit.dataset;
+  const wait = document.getElementById('visit-wait');
+  const open = document.getElementById('visit-open');
+  const days = open.querySelector('.days');
+  const times = open.querySelector('fieldset');
+  const when = document.getElementById('visit-when');
+  const problem = document.getElementById('visit-problem');
+  const button = document.getElementById('visit-go');
+  const site = new URL('/p/intake/', document.baseURI).href;
+  let slots = [], zone = 'UTC', day = '', picked = null, asked = 0;
+  let saved = '', held = '', card = '', working = false;
+
+  visit.hidden = false;
+  about.querySelector('button[type=submit]').hidden = true;
+  function tier() { return about.elements.emergency.value === 'true' ? 'emergency' : 'standard'; }
+  function format() { return visit.querySelector('[name=visit_format]:checked').value; }
+  function say(at, options) { return new Date(at).toLocaleString('en-US', Object.assign({timeZone: zone}, options)); }
+  function price() {
+    let shown = null;
+    visit.querySelectorAll('[data-tier]').forEach(function (box) {
+      box.hidden = box.dataset.tier !== tier();
+      if (!box.hidden) shown = box;
+    });
+    button.textContent = set.preview ? 'Continue without paying' : shown && set.card === 'true' ? 'Pay ' + shown.querySelector('.amount').textContent + ' and confirm' : 'Confirm my appointment';
+    return shown;
+  }
+  function pick(slot) {
+    picked = slot;
+    when.hidden = !slot;
+    if (slot) when.querySelector('span').textContent = 'Selected: ' + say(slot.starts_at, {weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short'}) + '. We reserve it when you confirm below.';
+  }
+  function draw() {
+    const dates = Array.from(new Set(slots.map(function (s) { return s.date; })));
+    if (!dates.includes(day)) day = dates[0] || '';
+    open.hidden = !dates.length;
+    wait.hidden = !!dates.length;
+    wait.textContent = "We don't have any open times for that right now. Please try another way to meet, or call us and we'll find a time together.";
+    days.replaceChildren.apply(days, dates.map(function (date) {
+      const at = slots.find(function (s) { return s.date === date; }).starts_at;
+      const tile = document.createElement('button');
+      const name = document.createElement('span');
+      tile.type = 'button';
+      name.textContent = say(at, {weekday: 'short'});
+      tile.append(name, say(at, {month: 'short', day: 'numeric'}));
+      if (date === day) tile.setAttribute('aria-current', 'date');
+      tile.addEventListener('click', function () { day = date; pick(null); draw(); });
+      return tile;
+    }));
+    const here = slots.filter(function (s) { return s.date === day; });
+    times.replaceChildren(times.querySelector('legend'));
+    if (here.length) times.querySelector('legend').textContent = say(here[0].starts_at, {weekday: 'long', month: 'long', day: 'numeric'});
+    here.forEach(function (slot) {
+      const tile = document.createElement('label');
+      const input = document.createElement('input');
+      input.type = 'radio';
+      input.name = 'visit_time';
+      input.value = slot.starts_at;
+      input.checked = !!picked && picked.starts_at === slot.starts_at;
+      input.addEventListener('change', function () { pick(slot); });
+      tile.append(input, ' ' + say(slot.starts_at, {hour: 'numeric', minute: '2-digit'}));
+      times.append(tile);
+    });
+  }
+  async function load() {
+    const mine = ++asked;
+    open.hidden = true;
+    wait.hidden = false;
+    wait.textContent = 'Looking up open times...';
+    pick(null);
+    try {
+      const q = new URLSearchParams({step_token: about.elements.step_token.value, format: format(), emergency: String(tier() === 'emergency')});
+      const response = await fetch(site + 'api/public/slots?' + q, {credentials: 'include'});
+      if (!response.ok) throw new Error();
+      const found = await response.json();
+      if (mine !== asked) return;
+      slots = found.slots;
+      zone = found.time_zone;
+      draw();
+    } catch (_) {
+      if (mine === asked) wait.textContent = "We couldn't load our open times. Please wait a moment and choose how you'd like to meet again, or call us.";
+    }
+  }
+  async function send(path, fields, follow) {
+    const body = new URLSearchParams(fields);
+    ['step_token', 'csrf', 'module_csrf'].forEach(function (name) { body.set(name, about.elements[name].value); });
+    if (follow) body.set('_return', '/start'); else body.delete('_return');
+    const response = await fetch(site + 'api/public/' + path, {method: 'POST', credentials: 'include', body: body});
+    if (!response.ok) {
+      const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const said = page.querySelector('.problem[data-code]');
+      const error = new Error(said ? said.textContent : 'Your appointment could not be confirmed. Please press the button again. You will not be charged twice.');
+      error.code = said ? said.dataset.code : '';
+      error.status = response.status;
+      throw error;
+    }
+    if (follow) return response;
+    const next = await response.json();
+    about.elements.step_token.value = next.step_token;
+    about.elements.module_csrf.value = next.csrf;
+    about.elements.lead_id.value = next.lead_id;
+    return next;
+  }
+  function details() {
+    const body = new URLSearchParams(new FormData(about));
+    ['step_token', 'csrf', 'module_csrf', 'lead_id', '_return'].forEach(function (name) { body.delete(name); });
+    return body.toString();
+  }
+
+  async function confirm() {
+    if (working) return;
+    problem.textContent = '';
+    if (!about.reportValidity()) return;
+    if (!picked) {
+      problem.textContent = 'Please pick a day and time for your consultation.';
+      document.getElementById('visit-time').scrollIntoView({behavior: 'smooth'});
+      return;
+    }
+    working = true;
+    button.disabled = true;
+    const label = button.textContent;
+    const cost = price();
+    const paying = !!cost && set.card === 'true' && !set.preview;
+    try {
+      // The card window has to open from the press itself. Nothing is charged by it.
+      if (paying && !card) {
+        if (set.processor === 'lawpay') {
+          card = (await TogavsuCard.collect({coreOrigin: new URL(document.baseURI).origin, module: 'intake', step: set.step, purpose: tier() + '_consultation'})).token_id;
+        } else {
+          card = document.getElementById('visit-token').value;
+          if (!card) throw new Error('Please enter your payment token.');
+        }
+      }
+      button.textContent = 'Just a moment...';
+      const typed = details();
+      if (typed !== saved) {
+        await send('lead', new FormData(about));
+        saved = typed;
+        held = '';
+      }
+      const choice = picked.starts_at + ' ' + format() + ' ' + tier();
+      if (choice !== held) {
+        const fields = {lead_id: about.elements.lead_id.value, starts_at: picked.starts_at, format: format(), emergency: tier() === 'emergency' ? 'true' : ''};
+        if (set.fees !== 'true') { window.location.assign((await send('book', fields, true)).url); return; }
+        await send('book', fields);
+        held = choice;
+      }
+      const fee = paying ? {method: 'card', amount_cents: cost.dataset.cents, payment_token: card} : {};
+      window.location.assign((await send('pay', Object.assign({lead_id: about.elements.lead_id.value}, fee), true)).url);
+    } catch (error) {
+      if (error.status === 402 || error.code === 'card_rejected') card = '';
+      if (error.code === 'slot_unavailable') { held = ''; load(); }
+      if (error.code === 'consult_fee_changed') { error.message += ' Please load this page again to see it.'; }
+      problem.textContent = error.message === 'Failed to fetch' ? "We couldn't reach our site. Check your connection and press the button again. You won't be charged twice." : error.message;
+      problem.scrollIntoView({block: 'center', behavior: 'smooth'});
+      button.textContent = label;
+      button.disabled = false;
+      working = false;
+    }
+  }
+
+  about.addEventListener('submit', function (event) { event.preventDefault(); document.getElementById('visit-time').scrollIntoView({behavior: 'smooth'}); });
+  about.addEventListener('change', function (event) { if (event.target.name === 'emergency') { card = ''; price(); load(); } });
+  visit.addEventListener('change', function (event) { if (event.target.name === 'visit_format') load(); });
+  button.addEventListener('click', confirm);
+  window.addEventListener('pageshow', function (event) { if (event.persisted) window.location.reload(); });
+  price();
+  load();
+})();

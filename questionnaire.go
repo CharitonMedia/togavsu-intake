@@ -467,6 +467,11 @@ func (s *Server) applyAnswers(r *http.Request, v viewer, submit, public bool) er
 			return err
 		}
 	}
+	if at := r.PostFormValue("at_screen"); at != "" {
+		if _, err := s.c.DB.ExecContext(r.Context(), `UPDATE form_sends SET at_screen=$2 WHERE id=$1`, sendID, at); err != nil {
+			return err
+		}
+	}
 	s.copyIdentifier(r.Context(), v, sendID)
 	return nil
 }

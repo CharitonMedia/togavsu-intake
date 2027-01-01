@@ -41,6 +41,8 @@ var clientWordList = []clientWord{
 	{Key: "confirm_title", Page: "Confirm", Label: "Heading when there is no fee", Default: "Does this look right?"},
 	{Key: "confirm_text", Page: "Confirm", Label: "Under the heading when there is no fee", Long: true, Default: "Confirm your time and we'll put you on our calendar."},
 	{Key: "fee_note", Page: "Confirm", Label: "Beside the price, such as Non-refundable consultation fee", Default: "Consultation fee"},
+	{Key: "pick_title", Page: "Questions", Label: "Above the choices before the questions, when you offer any", Default: "Before we begin"},
+	{Key: "pick_text", Page: "Questions", Label: "Under that heading", Long: true, Default: "Tell us what you need help with, so we can ask the right questions. You can choose more than one."},
 	{Key: "questions_title", Page: "Questions", Label: "Heading", Default: "You're on our calendar, {first}"},
 	{Key: "questions_text", Page: "Questions", Label: "Under the heading", Long: true, Default: "Your appointment is confirmed, and we look forward to meeting you. These questions help us get ready, so our time together goes to you. Answer what you can. It's fine not to know something."},
 	{Key: "done_title", Page: "Finished", Label: "Heading", Default: "You're all set, {first}"},

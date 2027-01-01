@@ -99,6 +99,7 @@ public_pages:
   - path: /questionnaire
   - path: /api/public/questionnaire
   - path: /api/public/questionnaire/answers
+  - path: /api/public/questionnaire/choice
   - path: /api/public/step
   - path: /api/public/lead
   - path: /api/public/book
@@ -710,6 +711,14 @@ settings:
     label: People booking online must give a street address and ZIP code
     type: bool
     default: "false"
+  - key: public_asks_others
+    label: Ask people booking online who else is involved
+    type: bool
+    default: "true"
+  - key: offer_general_questions
+    label: When people booking online pick from your questionnaires, also offer None of these, with the general questionnaire
+    type: bool
+    default: "true"
   - key: video_day_title
     label: All-day calendar title that marks a video-only day
     type: string

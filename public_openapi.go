@@ -17,6 +17,7 @@ func publicOperation(rt route, op map[string]any) {
 		props["other_party_date_of_birth"] = staffSchema{"type": "string", "format": "date", "description": "Date of birth for the first named person in others, for family law when known. Kept on the lead and sent to that person's core conflict record."}
 		props["date_of_birth"] = staffSchema{"type": "string", "format": "date", "description": "The visitor's own date of birth, if they gave it. It goes on a new contact and on their conflict record."}
 		props["other_party_name"] = staffSchema{"type": "string", "description": "The other party. Required when the practice area asks for one, and counted as the first person in others."}
+		props["lead_id"] = staffSchema{"type": "string", "description": "The lead this visit already recorded, to correct its details before paying. Without it, a new lead is recorded."}
 		props["practice_area_id"] = staffSchema{"type": "string", "description": "An active core practice-area id selected from the public form. Missing, inactive and unavailable areas are refused before saving the lead."}
 		props["emergency"], props["consent"], props["others"] = boolean, boolean, staffArray(text)
 		response["properties"].(staffSchema)["recorded_before_payment"] = boolean
@@ -35,6 +36,9 @@ func publicOperation(rt route, op map[string]any) {
 		props["answers"] = staffSchema{"type": "object", "additionalProperties": staffObject(staffSchema{"value": staffSchema{}, "unknown": boolean})}
 		props["screen"] = staffSchema{"type": "string", "description": "The section to check, by its id. A required question it holds without an answer comes back as an issue. Every answer sent is kept either way."}
 		response = staffObject(staffSchema{"lead_id": text, "state": text, "step_token": text, "csrf": text})
+	case "/api/public/questionnaire/choice":
+		props["choice"] = staffArray(staffSchema{"type": "string", "description": "A choice's id. More than one gives one questionnaire with the questions of all of them."})
+		response = staffObject(staffSchema{"lead_id": text, "form_id": text})
 	case "/api/public/slots":
 		response = staffObject(staffSchema{"slots": staffArray(staffObject(staffSchema{"starts_at": text, "date": text, "time": text, "format": text, "duration_minutes": integer}))})
 	}

@@ -1,7 +1,6 @@
 package intake
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"html/template"
@@ -88,6 +87,10 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 	}
 	switch step {
 	case "orientation", "triage":
+		if err := s.visitData(ctx, data, fees); err != nil {
+			s.fail(w, r, err)
+			return
+		}
 		areas, err := s.offeredAreas(ctx)
 		if err != nil {
 			s.fail(w, r, err)
@@ -193,13 +196,21 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		var saved forms.Form
 		var err error
 		if preview {
-			saved, err = s.publicDefinition(ctx, areaOf(lead))
+			saved, err = s.publicDefinition(ctx, areaOf(lead), p.FormID)
 		} else if err = s.ensurePublicQuestionnaire(r, lead, p); err == nil {
 			saved, _, err = s.sendForm(ctx, lead.ID)
+		}
+		var choosing []choiceGroup
+		if err == nil {
+			choosing, err = s.sendChoices(ctx, lead, p)
 		}
 		if err != nil {
 			s.fail(w, r, err)
 			return
+		}
+		if len(choosing) > zero {
+			data["Choosing"] = choosing
+			break
 		}
 		// The visitor's copy: no document questions, and a line that says what to do
 		// with documents instead.
@@ -213,35 +224,64 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			return
 		}
 		fillKnownAnswers(def, answers, p)
-		var state string
-		if err := s.c.DB.QueryRowContext(ctx, `SELECT state FROM form_sends WHERE id=$1`, lead.ID).Scan(&state); err != nil && !preview {
+		var state, at string
+		if err := s.c.DB.QueryRowContext(ctx, `SELECT state,at_screen FROM form_sends WHERE id=$1`, lead.ID).Scan(&state, &at); err != nil && !preview {
 			s.fail(w, r, err)
 			return
 		}
-		data["Submitted"] = state == "submitted"
+		data["Submitted"], data["At"] = state == "submitted", at
 		if (status != http.StatusOK || preview) && state != "submitted" {
 			answers = forms.MergeFormSubmit(answers, forms.ParseFormAnswers(def, r.Form), def)
 		}
-		var b bytes.Buffer
-		for _, track := range def.Tracks {
-			for _, screen := range track.Screens {
-				if forms.Eval(track.When, answers) && forms.Eval(screen.When, answers) {
-					b.WriteString(sectionOpen(screen))
-					if err := forms.RenderScreen(&b, markRequired(screen), answers, forms.AudiencePublic, forms.RenderOptions{Errors: missed}); err != nil {
-						s.fail(w, r, err)
-						return
-					}
-					b.WriteString("</section>\n")
-				}
-			}
+		if data["Questions"], err = publicQuestions(def, answers, missed); err != nil {
+			s.fail(w, r, err)
+			return
 		}
-		data["Questions"] = template.HTML(b.String())
 	}
 	s.pageWords(ctx, data, step, firm, fees, p)
 	if step != "orientation" {
 		data["Steps"] = publicSteps(step, fees.Enabled)
 	}
 	s.render(w, status, tmpl, data)
+}
+
+type visitPrice struct {
+	Tier, Name string
+	Cents      int
+}
+
+// visitData is what the time and payment parts of the first page need. The fee is read
+// again, and checked against what was shown, when it is taken.
+func (s *Server) visitData(ctx context.Context, data map[string]any, fees consultFees) (err error) {
+	data["Enabled"] = fees.Enabled
+	if fees.Enabled {
+		var prices []visitPrice
+		for _, p := range []visitPrice{{Tier: "standard", Name: "Standard consultation"}, {Tier: "emergency", Name: "Emergency consultation"}} {
+			if p.Cents, err = fees.amount(p.Tier == "emergency"); err == nil {
+				prices = append(prices, p)
+			}
+		}
+		data["Prices"] = prices
+		data["Processor"], data["Card"] = s.cardProcessor(ctx, "")
+	}
+	data["AskOthers"], err = s.boolSetting(ctx, "public_asks_others")
+	return err
+}
+
+// publicQuestions draws every section of a questionnaire for a website visitor.
+func publicQuestions(def forms.Form, answers forms.Answers, missed map[string]string) (template.HTML, error) {
+	var b strings.Builder
+	for _, section := range askedSections(def, answers) {
+		questions, err := renderAsked(markRequired(section.Screen), answers, forms.AudiencePublic, forms.RenderOptions{Errors: missed})
+		if err != nil {
+			return "", err
+		}
+		if questions, err = section.wrap(questions, answers); err != nil {
+			return "", err
+		}
+		b.WriteString(questions)
+	}
+	return template.HTML(b.String()), nil
 }
 
 // plainName compares the names in links and lists: family-law is Family Law.
@@ -308,7 +348,7 @@ func (s *Server) ensurePublicQuestionnaire(r *http.Request, lead leadRow, p lead
 	if err != nil {
 		return err
 	}
-	_, ver, err := s.formHead(r.Context(), id)
+	_, ver, err := s.formHead(r.Context(), firstNonEmpty(p.FormID, id))
 	if err != nil {
 		return err
 	}

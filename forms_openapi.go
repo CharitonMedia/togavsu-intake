@@ -36,6 +36,17 @@ func questionnaireSchemas(rt route, op map[string]any) {
 			response = obj(map[string]any{"practice_area_id": area, "form_id": form})
 		}
 	}
+	choice := map[string]any{"label": str, "about": str, "form_id": map[string]any{"type": "string", "description": "A form that isn't archived."}}
+	if rt.Path == "/api/online-choices" {
+		if rt.Method == "GET" {
+			response = obj(map[string]any{"data": map[string]any{"type": "array", "items": obj(map[string]any{"id": str, "practice_area_id": str, "label": str, "about": str, "form_id": str, "form_name": str})}})
+		} else {
+			response = obj(map[string]any{"practice_area_id": str, "saved": integer})
+		}
+	}
+	if strings.HasSuffix(rt.Path, "/choice") {
+		response = obj(map[string]any{"id": str, "form_id": str})
+	}
 	if rt.Method == "DELETE" {
 		response = obj(map[string]any{"deleted": boolean})
 	}

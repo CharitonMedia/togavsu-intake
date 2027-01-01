@@ -43,6 +43,7 @@ type leadPayload struct {
 	Region        string   `json:"region,omitempty"`
 	PostalCode    string   `json:"postal_code,omitempty"`
 	Referral      string   `json:"referral_source,omitempty"`
+	FormID        string   `json:"form_id,omitempty"`
 	DOB           string   `json:"date_of_birth,omitempty"`
 	OtherPartyDOB string   `json:"other_party_date_of_birth,omitempty"`
 	OtherPartyAt  string   `json:"other_party_address,omitempty"`
@@ -197,7 +198,6 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, unprocessable("Please tell us the other person's full name, so we can check for conflicts before we meet.", nil))
 		return
 	}
-	id := newID()
 	payload := leadPayload{Nonce: st.Nonce, Track: str(m, "track"),
 		StreetAddress: str(m, "street_address"), City: str(m, "city"), Region: str(m, "region"), PostalCode: str(m, "postal_code"), Referral: firstNonEmpty(str(m, "referral_other"), str(m, "referral_source")), DOB: str(m, "date_of_birth"), OtherPartyDOB: str(m, "other_party_date_of_birth"), OtherPartyAt: str(m, "other_party_address"),
 		First: firstNonEmpty(str(m, "given_name"), str(m, "first_name")), Last: firstNonEmpty(str(m, "family_name"), str(m, "last_name")),
@@ -220,6 +220,16 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	id, err := s.correctLead(r, st, str(m, "lead_id"), version, str(m, "practice_area_id"), string(payloadJSON))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if id != "" {
+		s.leadRecorded(w, r, id)
+		return
+	}
+	id = newID()
 	_, err = s.c.DB.ExecContext(r.Context(), `WITH born AS (INSERT INTO continuation_births(workflow_key) VALUES ('public:' || $1)) INSERT INTO leads (id,nonce,source,step_reached,consent_version,consent_ip,consent_user_agent,practice_area_id,payload_json,created_at,updated_at)
  VALUES ($1,$2,'public','lead',$3,$4,$5,NULLIF($6,''),$7,$8,$8)`, id, st.Nonce, version, clientIP(r), r.UserAgent(), str(m, "practice_area_id"), string(payloadJSON), s.now())
 	if err != nil {
@@ -230,6 +240,47 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	s.leadRecorded(w, r, id)
+}
+
+// correctLead keeps one lead for a visitor who changes their details before paying. Once a
+// payment has been tried, those details stay with it: a changed visit is a new lead, and
+// gives up the time the first one held.
+func (s *Server) correctLead(r *http.Request, st modulekit.StepToken, id, version, area, payload string) (string, error) {
+	if id == "" {
+		return "", nil
+	}
+	lead, err := s.loadLead(r.Context(), id)
+	if err != nil {
+		return "", err
+	}
+	if err := s.bindStep(st, lead); err != nil {
+		return "", err
+	}
+	var charged, tried bool
+	key := "public:" + id
+	if err := s.c.DB.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM bookings WHERE lead_id=$1) OR EXISTS(SELECT 1 FROM card_intents WHERE workflow_key=$2 AND COALESCE(NULLIF(result_json,'')::jsonb->>'status','')<>'declined' AND NOT EXISTS(SELECT 1 FROM card_rejections r WHERE r.intent_id=card_intents.intent_id)),
+		EXISTS(SELECT 1 FROM retry_workflows WHERE workflow_key=$2)`, id, key).Scan(&charged, &tried); err != nil {
+		return "", err
+	}
+	if charged {
+		return "", conflictErr("payment_continuation_pending", "This visit is already being finished with the details you gave first. Retry the payment step; do not pay again.", nil)
+	}
+	if tried {
+		return "", s.releaseSlot(r.Context(), id)
+	}
+	res, err := s.c.DB.ExecContext(r.Context(), `UPDATE leads SET consent_version=$2,consent_ip=$3,consent_user_agent=$4,practice_area_id=NULLIF($5,''),payload_json=$6,updated_at=$7 WHERE id=$1 AND step_reached IN ('lead','booking')`, id, version, clientIP(r), r.UserAgent(), area, payload, s.now())
+	if err != nil {
+		return "", err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == int64(zero) {
+		return "", errors.Join(err, conflictErr("step_claimed", "This booking is already being processed.", nil))
+	}
+	return id, nil
+}
+
+// leadRecorded answers a recorded lead with the token for its next step.
+func (s *Server) leadRecorded(w http.ResponseWriter, r *http.Request, id string) {
 	next, err := s.rotateLead(r.Context(), id)
 	if err != nil {
 		s.fail(w, r, err)
@@ -862,7 +913,15 @@ func (s *Server) publicSlots(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	slots, err := s.offerSlots(ctx, "", q.Get("emergency") == "true" || q.Get("emergency") == "1", q.Get("attorney_user_id"), q.Get("format"))
+	urgent := q.Get("emergency") == "true" || q.Get("emergency") == "1"
+	// A visitor who names no attorney sees the times the pages show.
+	var slots []slot
+	var err error
+	if attorney := q.Get("attorney_user_id"); attorney != "" {
+		slots, err = s.offerSlots(ctx, "", urgent, attorney, q.Get("format"))
+	} else {
+		slots, err = s.visitorSlots(ctx, urgent, q.Get("format"), false)
+	}
 	if err != nil {
 		s.fail(w, r, err)
 		return

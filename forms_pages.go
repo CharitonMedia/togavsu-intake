@@ -140,7 +140,10 @@ func (s *Server) formsPage(w http.ResponseWriter, r *http.Request, v viewer) {
 		}
 		d["Settings"] = settings
 	}
-	if d["Online"], err = s.onlineForms(r.Context()); err != nil {
+	if d["Online"], err = s.onlineForms(r.Context()); err == nil {
+		d["Choices"], err = s.choiceSetup(r.Context())
+	}
+	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -362,8 +365,20 @@ func (s *Server) renderClientSend(w http.ResponseWriter, r *http.Request, v view
 		s.fail(w, r, err)
 		return
 	}
-	var state, matterID, contactID string
-	if err := s.c.DB.QueryRowContext(r.Context(), `SELECT state, matter_id, contact_id FROM form_sends WHERE id=$1`, id).Scan(&state, &matterID, &contactID); err != nil {
+	choosing, err := s.portalChoices(r.Context(), id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if len(choosing) > zero {
+		words := s.clientWords(r.Context(), nil)
+		d := s.formPageData(r, v, words["pick_title"])
+		d["W"], d["Choosing"], d["SendID"] = words, choosing, id
+		s.render(w, status, "client_pick", d)
+		return
+	}
+	var state, matterID, contactID, at string
+	if err := s.c.DB.QueryRowContext(r.Context(), `SELECT state, matter_id, contact_id, at_screen FROM form_sends WHERE id=$1`, id).Scan(&state, &matterID, &contactID, &at); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -384,46 +399,43 @@ func (s *Server) renderClientSend(w http.ResponseWriter, r *http.Request, v view
 	}
 	var b strings.Builder
 	esc := html.EscapeString
-	fmt.Fprintf(&b, `<form class="tv-form" id="questionnaire-form" method="post" action="%s/api/sends/%s/submit" hx-post="%s/api/sends/%s/autosave" hx-trigger="change" hx-include="this" hx-swap="none" data-audience="client" data-steps="" data-upload="%s/api/sends/%s/uploads" novalidate>`, Prefix, esc(id), Prefix, esc(id), Prefix, esc(id))
+	fmt.Fprintf(&b, `<form class="tv-form" id="questionnaire-form" method="post" action="%s/api/sends/%s/submit" hx-post="%s/api/sends/%s/autosave" hx-trigger="change" hx-include="this" hx-swap="none" data-audience="client" data-steps="" data-at="%s" data-upload="%s/api/sends/%s/uploads" novalidate>`, Prefix, esc(id), Prefix, esc(id), esc(at), Prefix, esc(id))
 	fmt.Fprintf(&b, `<input type="hidden" name="context" value="%s"><input type="hidden" name="csrf" value="%s"><input type="hidden" name="send_id" value="%s"><input type="hidden" name="_return" value="/client/questionnaire?send_id=%s">`, esc(v.Token), esc(questionnaireCSRF(r)), esc(id), esc(id))
-	seen := map[string]bool{}
-	for _, t := range def.Tracks {
-		if !forms.Eval(t.When, ans) {
-			continue
+	for _, section := range askedSections(def, ans) {
+		sc := markRequired(section.Screen)
+		drawn, err := renderAsked(sc, ans, forms.AudienceClient, forms.RenderOptions{Errors: errors})
+		if err != nil {
+			s.fail(w, r, err)
+			return
 		}
-		for _, sc := range t.Screens {
-			if seen[sc.ID] || !forms.Eval(sc.When, ans) {
-				continue
-			}
-			seen[sc.ID] = true
-			sc = markRequired(sc)
-			var screen bytes.Buffer
-			_ = forms.RenderScreen(&screen, sc, ans, forms.AudienceClient, forms.RenderOptions{Errors: errors})
-			markup := requiredControls(screen.String(), sc, ans)
-			for _, field := range displayedFiles(sc.Fields, ans, "") {
-				{
-					ref := field.Ref
-					if ref != "" {
-						var file struct {
-							Filename string `json:"filename"`
-							Name     string `json:"name"`
-						}
-						if err := s.call(r.Context(), http.MethodGet, "/api/v1/files/"+url.PathEscape(ref), v.Token, nil, &file); err == nil {
-							name := firstNonEmpty(file.Filename, file.Name, "Uploaded document")
-							markup = strings.ReplaceAll(markup, `<p class="tv-file-name">`+html.EscapeString(ref)+`</p>`, `<p class="tv-file-name">`+html.EscapeString(name)+`</p>`)
-						} else {
-							markup = strings.ReplaceAll(markup, `<p class="tv-file-name">`+html.EscapeString(ref)+`</p>`, `<p class="tv-file-name">Uploaded document</p>`)
-						}
-						var uploadID string
-						err := s.c.DB.QueryRowContext(r.Context(), `SELECT id FROM uploads WHERE send_id=$1 AND file_id=$2 AND created_by=$3`, id, ref, v.UserID).Scan(&uploadID)
-						if err == nil {
-							markup = strings.Replace(markup, `data-field-file="`+html.EscapeString(field.ID)+`"`, `data-delete-upload="`+Prefix+`/api/sends/`+html.EscapeString(id)+`/uploads/`+html.EscapeString(uploadID)+`" data-field-file="`+html.EscapeString(field.ID)+`"`, one)
-						}
+		markup := requiredControls(drawn, sc, ans)
+		for _, field := range displayedFiles(sc.Fields, ans, "") {
+			{
+				ref := field.Ref
+				if ref != "" {
+					var file struct {
+						Filename string `json:"filename"`
+						Name     string `json:"name"`
+					}
+					if err := s.call(r.Context(), http.MethodGet, "/api/v1/files/"+url.PathEscape(ref), v.Token, nil, &file); err == nil {
+						name := firstNonEmpty(file.Filename, file.Name, "Uploaded document")
+						markup = strings.ReplaceAll(markup, `<p class="tv-file-name">`+html.EscapeString(ref)+`</p>`, `<p class="tv-file-name">`+html.EscapeString(name)+`</p>`)
+					} else {
+						markup = strings.ReplaceAll(markup, `<p class="tv-file-name">`+html.EscapeString(ref)+`</p>`, `<p class="tv-file-name">Uploaded document</p>`)
+					}
+					var uploadID string
+					err := s.c.DB.QueryRowContext(r.Context(), `SELECT id FROM uploads WHERE send_id=$1 AND file_id=$2 AND created_by=$3`, id, ref, v.UserID).Scan(&uploadID)
+					if err == nil {
+						markup = strings.Replace(markup, `data-field-file="`+html.EscapeString(field.ID)+`"`, `data-delete-upload="`+Prefix+`/api/sends/`+html.EscapeString(id)+`/uploads/`+html.EscapeString(uploadID)+`" data-field-file="`+html.EscapeString(field.ID)+`"`, one)
 					}
 				}
 			}
-			b.WriteString(sectionOpen(sc) + markup + "</section>")
 		}
+		if markup, err = section.wrap(markup, ans); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		b.WriteString(markup)
 	}
 	b.WriteString(stepNav)
 	if state != "closed" {

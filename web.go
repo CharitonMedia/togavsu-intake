@@ -205,7 +205,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		// Reuse the page renderer with the posted controls. The context marker
 		// prevents a failed page dependency from recursively rendering again.
 		_ = r.ParseForm()
-		pages := map[string]string{"/api/public/lead": "triage", "/api/public/book": "booking", "/api/public/pay": "payment", "/api/public/questionnaire": "questionnaire", "/api/public/questionnaire/answers": "questionnaire"}
+		pages := map[string]string{"/api/public/lead": "triage", "/api/public/book": "booking", "/api/public/pay": "payment", "/api/public/questionnaire": "questionnaire", "/api/public/questionnaire/answers": "questionnaire", "/api/public/questionnaire/choice": "questionnaire"}
 		if page := pages[r.URL.Path]; page != "" && s.tokenOK(r) {
 			ctx := context.WithValue(r.Context(), publicProblemKey{}, publicFormProblem{Status: status, Message: kindProblem(str(body, "code"), fmt.Sprint(body["message"])), Code: str(body, "code"), Issues: body["issues"]})
 			ctx = withPublicStep(ctx, r.Header.Get(modulekit.PublicStepHeader))

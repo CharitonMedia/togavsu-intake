@@ -6,6 +6,7 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/pkg/modulekit"
@@ -29,6 +30,9 @@ func fillKnownAnswers(def forms.Form, answers forms.Answers, p leadPayload) {
 		for _, id := range []string{name, "client." + name} {
 			field, ok := def.FieldByID(id)
 			if _, answered := answers[id]; !ok || answered {
+				continue
+			}
+			if text, _ := value.(string); field.Type == forms.TypeSelect && !slices.ContainsFunc(field.Options, func(o forms.Option) bool { return o.Value == text }) {
 				continue
 			}
 			for _, t := range types {
@@ -58,6 +62,15 @@ func fillKnownAnswers(def forms.Form, answers forms.Answers, p leadPayload) {
 	}
 	if p.StreetAddress+p.City+p.Region+p.PostalCode != "" {
 		set("address", forms.Address{Line1: p.StreetAddress, City: p.City, State: p.Region, Postal: p.PostalCode}, forms.TypeAddress)
+	}
+	if p.Phone != "" {
+		set("cell_phone", showPhone(p.Phone), forms.TypeTel, forms.TypeText)
+	}
+	// A form can also ask for each part of the address on its own.
+	for id, value := range map[string]string{"address": p.StreetAddress, "address.street": p.StreetAddress, "city": p.City, "address.city": p.City, "state": strings.ToUpper(p.Region), "address.state": strings.ToUpper(p.Region), "zip": p.PostalCode, "address.zip": p.PostalCode} {
+		if value != "" {
+			set(id, value, forms.TypeText, forms.TypeSelect)
+		}
 	}
 }
 

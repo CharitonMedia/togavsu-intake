@@ -46,3 +46,25 @@ main:has(.matter-grid), main:has(.page-setups) { max-width: 72rem; }
 /* The words and choices clients read, in Intake settings. */
 #panel-areas details, #panel-words details { padding: .5rem 0; border-bottom: 1px solid #d6d3d1; }
 #panel-areas summary, #panel-words summary { cursor: pointer; }
+.tv-when, .tv-when-all { border: 0; margin: 0; padding: 0; min-width: 0; background: none; }
+
+/* Every part of a questionnaire, and the look over at the end. */
+.step-saved { margin: 0; min-height: 1.4em; font-size: .85rem; color: var(--soft, #57534e); }
+.step-list { margin: 0 0 1.3rem; font-size: .93rem; }
+.step-list summary { cursor: pointer; color: var(--soft, #57534e); }
+.step-list ol { list-style: none; margin: .5rem 0 0; padding: 0; }
+.step-list button { display: block; width: 100%; padding: .4rem .6rem; font-size: .93rem; font-weight: 400; text-align: left; color: inherit; background: none; border: 0; border-radius: .4rem; }
+.step-list button::before { content: "\25CB"; display: inline-block; width: 1.4em; }
+.step-list button[data-done=some]::before { content: "\25D0"; }
+.step-list button[data-done=all]::before { content: "\2713"; }
+.step-list button:hover, .step-list button[aria-current] { background: var(--tint, #f5f5f4); }
+.step-list button[aria-current] { font-weight: 600; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.review-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: 1.3rem 0 .4rem; padding-bottom: .4rem; border-bottom: 1px solid var(--hair, #d6d3d1); }
+.review-head h3 { margin: 0; }
+.review-head button { width: auto; padding: .35rem .9rem; }
+.review dl { display: grid; grid-template-columns: 1fr 1fr; gap: .35rem 1rem; margin: 0; font-size: .93rem; }
+.review dt { color: var(--soft, #57534e); }
+.review dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.pick-area { margin: 0 0 .6rem; padding: .6rem .8rem; border: 1px solid #d6d3d1; border-radius: .4rem; }
+.pick-area summary { cursor: pointer; }
