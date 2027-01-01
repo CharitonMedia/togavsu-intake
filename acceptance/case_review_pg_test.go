@@ -182,6 +182,7 @@ func TestCaseOnlyLink(t *testing.T) {
 	k.enablePublic()
 	k.coreFees(true, 16300, 42700)
 	k.reviewArea()
+	k.Admin.Must(http.StatusCreated, "POST", "/api/v1/practice-areas", map[string]any{"name": "Contracts", "stages": []string{"Intake"}})
 	k.want(k.do(coretest.Admin, "POST", "/api/client-areas", "", map[string]any{"practice_area_id": k.PracticeArea, "title": "Sample Cases", "hidden": true}), 200)
 	plain := k.want(k.public("plain").browser("GET", "/p/intake/start", nil), 200).Body
 	if strings.Contains(plain, "Sample Cases") {
