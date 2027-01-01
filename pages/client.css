@@ -114,6 +114,8 @@ footer.firm a { color: inherit; margin: 0 .35rem; }
 .step-nav + [data-last] { margin-top: .7rem; }
 .tv-field { margin: 0 0 1.3rem; }
 .tv-field > label { margin: 0; }
+.tv-field > .tv-radio, .tv-ticks .tv-radio { margin: 0 0 .5rem; }
+main > section, #visit > section { margin-bottom: 1.1rem; }
 .tv-help { margin: .15rem 0 0; }
 .tv-field-boolean { display: flex; flex-flow: row-reverse wrap; justify-content: flex-end; align-items: baseline; gap: .6rem; }
 .tv-field-boolean label { flex: 1; }

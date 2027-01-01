@@ -317,6 +317,7 @@
     var page = new DOMParser().parseFromString(await response.text(), "text/html");
     var fresh = page.querySelector("form[data-steps]");
     if (!fresh) {
+      if (response.status === 429) throw new Error("We're getting a lot of requests from your connection. Please wait a minute and try again. Nothing you typed is lost.");
       var said = page.querySelector(".problem");
       throw new Error(said && said.textContent.trim() || "Your answers could not be saved. Check your connection and try again.");
     }
