@@ -138,7 +138,7 @@ func TestCaseReviewAccepted(t *testing.T) {
 		// Booking ends where they choose their own password, and from there in the portal.
 		f := publicFormP2(t, page.Body, "/p/intake/api/public/book")
 		f.values.Set("answer", "next")
-		to := k.str(k.want(visitor.postNoCookies(f), 200), "next")
+		to := nextAddress(t, k.want(visitor.postNoCookies(f), 200))
 		if !strings.HasPrefix(to, "/choose-password?token=") || !strings.Contains(to, url.QueryEscape("/portal/intake/questionnaire?matter_id="+matter)) {
 			t.Fatal("no page to choose a password", to)
 		}

@@ -1,6 +1,7 @@
 package acceptance
 
 import (
+	"encoding/json"
 	"html"
 	"net/http"
 	"net/url"
@@ -12,6 +13,17 @@ import (
 )
 
 var anotherVisitLink = regexp.MustCompile(`href="(/p/intake/start\?again=[^"]+)" target="_top"`)
+
+func nextAddress(t *testing.T, r coretest.Resp) string {
+	t.Helper()
+	var out struct {
+		Next string `json:"next"`
+	}
+	if err := json.Unmarshal([]byte(r.Body), &out); err != nil || out.Next == "" {
+		t.Fatal("no next address", r.Code, r.Body, err)
+	}
+	return out.Next
+}
 
 // A client in the portal books another visit with their details filled in, and the new
 // matter goes on the contact they already have.
@@ -60,7 +72,7 @@ func TestClientBooksAnotherVisit(t *testing.T) {
 	f.values.Set("answer", "next")
 	done := k.want(p.postNoCookies(f), 200)
 	matter := k.moduleString(`SELECT matter_id FROM leads WHERE id=$1`, lead)
-	if got := k.str(done, "next"); got != "/portal/intake/questionnaire?matter_id="+matter {
+	if got := nextAddress(t, done); got != "/portal/intake/questionnaire?matter_id="+matter {
 		t.Fatal("they aren't sent back to the portal", got)
 	}
 	if k.moduleString(`SELECT contact_id FROM leads WHERE id=$1`, lead) != k.ClientContact || k.moduleString(`SELECT portal_status FROM lead_portal_access WHERE lead_id=$1`, lead) != "existing" {

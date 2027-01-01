@@ -81,7 +81,7 @@ func (s *Server) anotherVisitContact(ctx context.Context, note string) string {
 
 // knownContact answers a contact that is still in use.
 func (s *Server) knownContact(ctx context.Context, id string) (c coreContact, err error) {
-	if err = s.call(ctx, http.MethodGet, "/api/v1/contacts/"+url.PathEscape(id), "", nil, &c); err == nil && c.Archived {
+	if err = s.call(withoutPublicStep(ctx), http.MethodGet, "/api/v1/contacts/"+url.PathEscape(id), "", nil, &c); err == nil && c.Archived {
 		err = notFound()
 	}
 	return c, err
