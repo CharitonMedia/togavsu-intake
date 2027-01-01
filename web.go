@@ -227,6 +227,10 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		}
 		if strings.HasPrefix(r.URL.Path, "/client/") {
 			data["InPortal"] = s.publicFirmDetails(r.Context())
+			data["Title"] = "That didn't work"
+			if status == http.StatusNotFound {
+				data["Title"], data["Message"] = "We can't find that page", "It may have been closed. Go back to your portal and try again."
+			}
 		}
 		s.render(w, status, "error", data)
 		return

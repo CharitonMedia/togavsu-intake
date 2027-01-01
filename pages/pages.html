@@ -34,6 +34,8 @@
 
 {{define "error"}}{{if .Public}}{{template "head" .}}
 {{if and (ne .Code "csrf_required") (ne .Code "unauthenticated")}}<p><a class="button" href="/p/intake/start">Start again</a></p>{{end}}
+{{template "foot" .}}{{else if .InPortal}}{{template "head" .}}
+{{if ne .Status 404}}<p class="problem" role="alert">{{index .Body "message"}}</p>{{end}}
 {{template "foot" .}}{{else}}<!doctype html>
 <html lang="en">
 <head>
