@@ -829,6 +829,10 @@ settings:
     label: Days a link to pick a time lasts after you accept a case
     type: int
     default: "30"
+  - key: free_consults_per_week
+    label: Free consultations a week for people whose cases you read first. 0 means no limit
+    type: int
+    default: "0"
   - key: abandoned_booking_minutes
     label: Minutes with no activity before an unbooked public calendar request counts as abandoned
     type: int

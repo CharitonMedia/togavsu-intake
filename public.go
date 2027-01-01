@@ -426,6 +426,10 @@ func (s *Server) publicBook(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, unprocessable("The practice area is fixed on the lead.", nil))
 		return
 	}
+	if err := s.freeDay(r.Context(), p); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	if err := s.holdCheckedSlot(s.withApprovedDay(r.Context(), p), lead.ID, "", date, clock, p.Format, p.Emergency, p.Attorney, lead.ID); err != nil {
 		s.fail(w, r, err)
 		return
@@ -731,6 +735,9 @@ func (s *Server) payPublic(ctx context.Context, lead leadRow, p leadPayload, m m
 			return nil, err
 		}
 		if _, err = s.c.DB.ExecContext(ctx, `UPDATE leads SET payload_json=$2 WHERE id=$1`, lead.ID, string(raw)); err != nil {
+			return nil, err
+		}
+		if err := s.freeDay(ctx, p); err != nil {
 			return nil, err
 		}
 		slotCtx := s.withApprovedDay(ctx, p)

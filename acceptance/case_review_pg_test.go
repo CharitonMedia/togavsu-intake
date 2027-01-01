@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/pkg/modulekit/coretest"
 )
@@ -141,6 +142,53 @@ func TestCaseReviewAccepted(t *testing.T) {
 	}
 	if r := k.do(coretest.Staff, "POST", "/api/case-reviews/"+lead+"/accept", "", map[string]any{}); r.Code != http.StatusConflict {
 		t.Fatal("a new link for someone who booked", r.Code, r.Body)
+	}
+
+	// With room for one free consultation a week, the next person isn't offered that week.
+	k.setSetting("free_consults_per_week", "1")
+	taken, err := time.Parse(time.DateOnly, k.moduleString(`SELECT to_char(starts_at AT TIME ZONE 'America/Chicago','YYYY-MM-DD') FROM bookings WHERE lead_id=$1`, lead))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, second, _ := sendCase(k, "Morgan", k.email("secondcase"))
+	accepted := k.want(k.do(coretest.Staff, "POST", "/api/case-reviews/"+second+"/accept", "", map[string]any{}), 200)
+	next := k.public("second-browser")
+	page = k.want(next.browser("GET", mailedLink.FindStringSubmatch(k.str(accepted, "link"))[1], nil), 200)
+	page = k.want(next.postNoCookies(publicFormP2(t, page.Body, "/p/intake/api/public/schedule")), 200)
+	days := regexp.MustCompile(`[?&;]day=(\d{4}-\d\d-\d\d)`).FindAllStringSubmatch(page.Body, -1)
+	if len(days) == 0 {
+		t.Fatal("no days left at all", page.Body)
+	}
+	year, week := taken.ISOWeek()
+	for _, d := range days {
+		day, err := time.Parse(time.DateOnly, d[1])
+		if y, w := day.ISOWeek(); err != nil || y == year && w == week {
+			t.Fatal("offers a day in a full week", d[1], err)
+		}
+	}
+	f := publicFormP2(t, page.Body, "/p/intake/api/public/book")
+	f.set(t, "starts_at", k.moduleString(`SELECT to_char(starts_at+interval '3 hours','YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM bookings WHERE lead_id=$1`, lead))
+	if r := next.postNoCookies(f); r.Code != http.StatusConflict {
+		t.Fatal("booked into a full week", r.Code, r.Body)
+	}
+}
+
+// A link on the firm's website opens help that isn't on the booking page, and the page is
+// then about that alone: no price, no hurry, nothing else to choose.
+func TestCaseOnlyLink(t *testing.T) {
+	k := installed(t)
+	k.firm()
+	k.enablePublic()
+	k.coreFees(true, 16300, 42700)
+	k.reviewArea()
+	k.want(k.do(coretest.Admin, "POST", "/api/client-areas", "", map[string]any{"practice_area_id": k.PracticeArea, "title": "Sample Cases", "hidden": true}), 200)
+	plain := k.want(k.public("plain").browser("GET", "/p/intake/start", nil), 200).Body
+	if strings.Contains(plain, "Sample Cases") {
+		t.Fatal("the hidden help is on the booking page")
+	}
+	page := k.want(k.public("linked").browser("GET", "/p/intake/start?pa=sample-cases", nil), 200).Body
+	if strings.Count(page, `name="practice_area_id"`) != 1 || !strings.Contains(page, "data-read-first checked") || !strings.Contains(page, "about your case") || strings.Contains(page, "collected before we set") || !strings.Contains(page, `class="box urgent" hidden`) {
+		t.Fatal("the link's page", page)
 	}
 }
 

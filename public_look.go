@@ -172,6 +172,9 @@ func (s *Server) pageWords(ctx context.Context, data map[string]any, step string
 	}
 	if step == "orientation" {
 		data["Tag"], data["Expect"] = words["welcome_tag"], expectSteps(words["expect"])
+		if data["CaseOnly"] != nil {
+			data["Title"], data["Intro"], data["Expect"] = words["case_welcome_title"], paragraphs(words["case_welcome_text"]), expectSteps(words["case_expect"])
+		}
 	}
 }
 

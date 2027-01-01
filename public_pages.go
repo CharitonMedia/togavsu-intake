@@ -120,6 +120,12 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			s.fail(w, r, err)
 			return
 		}
+		if asked, err := s.caseOnlyArea(ctx, readFirst, r); err != nil {
+			s.fail(w, r, err)
+			return
+		} else if asked != nil {
+			areas, data["CaseOnly"] = []clientArea{*asked}, true
+		}
 		for _, first := range readFirst {
 			for i := range areas {
 				if areas[i].ID == first.AreaID {
@@ -183,6 +189,10 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		format := firstNonEmpty(r.FormValue("format"), r.URL.Query().Get("format"), "in_person")
 		slots, today, err := s.visitorSlots(s.withApprovedDay(ctx, p), p.Emergency, format, r.Method == http.MethodGet && r.URL.Query().Get("day") != "")
 		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if slots, err = s.freeSlots(ctx, p, slots); err != nil {
 			s.fail(w, r, err)
 			return
 		}

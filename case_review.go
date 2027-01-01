@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -90,6 +91,26 @@ func (s *Server) reviewAreas(ctx context.Context) ([]reviewArea, error) {
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+// caseOnlyArea is the help a link on the firm's website is for, when the firm reads those
+// cases first and leaves that help off its booking page. The visit is then about that alone.
+func (s *Server) caseOnlyArea(ctx context.Context, readFirst []reviewArea, r *http.Request) (*clientArea, error) {
+	named, posted := plainName(r.URL.Query().Get("pa")), r.PostFormValue("practice_area_id")
+	if len(readFirst) == zero || named == "" && posted == "" {
+		return nil, nil
+	}
+	all, err := s.clientAreas(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i, a := range all {
+		asked := a.ID == posted || named != "" && (strings.HasPrefix(plainName(a.Name), named) || strings.HasPrefix(plainName(a.Shown()), named))
+		if a.Hidden && asked && slices.ContainsFunc(readFirst, func(first reviewArea) bool { return first.AreaID == a.ID }) {
+			return &all[i], nil
+		}
+	}
+	return nil, nil
 }
 
 // reviewSetup lists every active practice area, with what the firm set for it.
