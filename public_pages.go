@@ -225,7 +225,7 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		}
 		fillKnownAnswers(def, answers, p)
 		var state, at string
-		if err := s.c.DB.QueryRowContext(ctx, `SELECT state,at_screen FROM form_sends WHERE id=$1`, lead.ID).Scan(&state, &at); err != nil && !preview {
+		if err := s.c.DB.QueryRowContext(ctx, `SELECT state,COALESCE((SELECT at_screen FROM form_send_places WHERE send_id=form_sends.id),'') FROM form_sends WHERE id=$1`, lead.ID).Scan(&state, &at); err != nil && !preview {
 			s.fail(w, r, err)
 			return
 		}

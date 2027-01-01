@@ -468,7 +468,7 @@ func (s *Server) applyAnswers(r *http.Request, v viewer, submit, public bool) er
 		}
 	}
 	if at := r.PostFormValue("at_screen"); at != "" {
-		if _, err := s.c.DB.ExecContext(r.Context(), `UPDATE form_sends SET at_screen=$2 WHERE id=$1`, sendID, at); err != nil {
+		if _, err := s.c.DB.ExecContext(r.Context(), `INSERT INTO form_send_places (send_id,at_screen) VALUES ($1,$2) ON CONFLICT (send_id) DO UPDATE SET at_screen=EXCLUDED.at_screen`, sendID, at); err != nil {
 			return err
 		}
 	}

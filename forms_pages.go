@@ -378,7 +378,7 @@ func (s *Server) renderClientSend(w http.ResponseWriter, r *http.Request, v view
 		return
 	}
 	var state, matterID, contactID, at string
-	if err := s.c.DB.QueryRowContext(r.Context(), `SELECT state, matter_id, contact_id, at_screen FROM form_sends WHERE id=$1`, id).Scan(&state, &matterID, &contactID, &at); err != nil {
+	if err := s.c.DB.QueryRowContext(r.Context(), `SELECT state, matter_id, contact_id, COALESCE((SELECT at_screen FROM form_send_places WHERE send_id=form_sends.id),'') FROM form_sends WHERE id=$1`, id).Scan(&state, &matterID, &contactID, &at); err != nil {
 		s.fail(w, r, err)
 		return
 	}

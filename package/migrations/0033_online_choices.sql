@@ -12,4 +12,7 @@ CREATE TABLE online_choices (
 );
 CREATE INDEX online_choices_area_idx ON online_choices (practice_area_id, place);
 -- The part of a questionnaire the client was last on, so they can pick up there.
-ALTER TABLE form_sends ADD COLUMN at_screen TEXT NOT NULL DEFAULT '';
+CREATE TABLE form_send_places (
+  send_id TEXT PRIMARY KEY REFERENCES form_sends(id) ON DELETE RESTRICT,
+  at_screen TEXT NOT NULL
+);

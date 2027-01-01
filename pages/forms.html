@@ -102,7 +102,7 @@
 {{if .Problem}}<p class="problem" role="alert">{{.Problem}}</p>{{end}}
 <p>{{.W.pick_text}}</p>
 <form method="post" action="{{prefix}}/api/sends/{{.SendID}}/choice"><input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/client/questionnaire?send_id={{.SendID}}">
-{{template "pick_list" .Choosing}}
+{{template "pick_list" .}}
 <button type="submit">Start my questions</button></form>
 {{template "foot" .}}{{end}}
 

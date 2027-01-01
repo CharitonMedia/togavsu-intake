@@ -150,7 +150,7 @@
 {{if .Submitted}}<p class="note">We have your answers, thank you. To change one, just call us.</p><fieldset disabled>{{.Questions}}</fieldset>{{else if .Choosing}}
 <form method="post" action="/p/intake/api/public/questionnaire/choice">
 {{template "public_fields" .}}<h2>{{.W.pick_title}}</h2><p class="hint">{{.W.pick_text}}</p>
-{{template "pick_list" .Choosing}}
+{{template "pick_list" .}}
 <button type="submit">Start my questions</button>
 </form>{{else}}
 <form method="post" action="/p/intake/api/public/questionnaire" id="questionnaire-form" data-at="{{.At}}" data-steps="/p/intake/api/public/questionnaire/answers">
@@ -164,8 +164,9 @@
 {{template "foot" .}}{{end}}
 
 {{/* What a client needs, as cards to tick. Several kinds of help open one at a time. */}}
-{{define "pick_list"}}{{$many := gt (len .) 1}}{{range .}}{{if and $many .Name}}<details class="pick-area" name="pick-area"><summary>{{.Name}}</summary>{{template "pick_cards" .Choices}}</details>{{else}}{{template "pick_cards" .Choices}}{{end}}{{end}}{{end}}
-{{define "pick_cards"}}<div class="cards">{{range .}}<label><input type="checkbox" name="choice" value="{{.ID}}"> {{.Label}}{{with .About}} <small>{{.}}</small>{{end}}</label>{{end}}</div>{{end}}
+{{define "pick_list"}}{{with .Choosing}}{{$many := gt (len .) 1}}{{range .}}{{$folded := and $many .Name}}{{if $folded}}<details class="pick-area" name="pick-area"><summary>{{.Name}}</summary>{{end}}
+<div class="cards">{{range .Choices}}<label><input type="checkbox" name="choice" value="{{.ID}}"> {{.Label}}{{with .About}} <small>{{.}}</small>{{end}}</label>{{end}}</div>
+{{if $folded}}</details>{{end}}{{end}}{{end}}{{end}}
 
 {{/* One section at a time. steps.js shows this; with no scripts every section is on the page. */}}
 {{define "step_nav"}}<div class="step-nav" hidden><p class="step-problem problem" role="alert"></p><button type="button" class="quiet" data-go="back">Back</button> <button type="button" data-go="next">Save and continue</button></div>{{end}}
