@@ -128,7 +128,7 @@
 {{template "foot" .}}{{end}}
 
 {{define "public_questionnaire"}}{{template "head" .}}
-<p>Your appointment is confirmed. Please complete the questionnaire.</p>
+<p>Your appointment is confirmed. These questions help us get ready for it.</p>
 {{if .Submitted}}<p>These answers are already submitted. Call the firm to change them.</p><fieldset disabled>{{.Questions}}</fieldset>{{else}}
 <form method="post" action="/p/intake/api/public/questionnaire" id="questionnaire-form" data-steps="/p/intake/api/public/questionnaire/answers">
 {{template "public_fields" .}}
