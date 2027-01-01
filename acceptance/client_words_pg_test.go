@@ -20,12 +20,7 @@ func TestClientsReadTheFirmsWords(t *testing.T) {
 	read := func(path string, words ...string) string {
 		t.Helper()
 		p := k.public("words-browser")
-		page := k.want(p.browser("GET", "/p/intake/start", nil), http.StatusOK).Body
-		if path != "/p/intake/start" {
-			f := publicFormP2(t, page, path)
-			page = k.want(p.browser("GET", f.action+"?"+f.values.Encode(), nil), http.StatusOK).Body
-		}
-		page = html.UnescapeString(page)
+		page := html.UnescapeString(k.want(p.browser("GET", path, nil), http.StatusOK).Body)
 		for _, w := range words {
 			if !strings.Contains(page, w) {
 				t.Fatalf("%s: no %q in %s", path, w, page)
@@ -84,10 +79,8 @@ func TestVisitorGivesWhatTheFirmAsksFor(t *testing.T) {
 	k.want(k.do(coretest.Admin, "POST", "/api/client-words", "", map[string]any{"fee_note": "Non-refundable consultation fee", "video_name": "Zoom"}), http.StatusOK)
 	p := k.public("asks-browser")
 	name := k.str(k.Admin.Must(200, "GET", "/api/v1/practice-areas/"+k.PracticeArea, nil), "name")
-	start := k.want(p.browser("GET", "/p/intake/start?pa="+strings.ReplaceAll(strings.ToLower(name), " ", "-"), nil), http.StatusOK)
-	f := publicFormP2(t, start.Body, "/p/intake/triage")
-	page := k.want(p.browser("GET", f.action+"?"+f.values.Encode(), nil), http.StatusOK)
-	f = publicFormP2(t, page.Body, "/p/intake/api/public/lead")
+	page := k.want(p.browser("GET", "/p/intake/start?pa="+strings.ReplaceAll(strings.ToLower(name), " ", "-"), nil), http.StatusOK)
+	f := publicFormP2(t, page.Body, "/p/intake/api/public/lead")
 	if f.values.Get("practice_area_id") != k.PracticeArea || f.values.Get("region") != "MO" {
 		t.Fatal("the link's practice area or the firm's state was not filled in", f.values)
 	}

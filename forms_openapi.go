@@ -36,7 +36,6 @@ func questionnaireSchemas(rt route, op map[string]any) {
 			response = obj(map[string]any{"practice_area_id": area, "form_id": form})
 		}
 	}
-	choice := map[string]any{"label": str, "about": str, "form_id": map[string]any{"type": "string", "description": "A form that isn't archived."}}
 	if rt.Path == "/api/online-choices" {
 		if rt.Method == "GET" {
 			response = obj(map[string]any{"data": map[string]any{"type": "array", "items": obj(map[string]any{"id": str, "practice_area_id": str, "label": str, "about": str, "form_id": str, "form_name": str})}})
@@ -84,6 +83,12 @@ func questionnaireSchemas(rt route, op map[string]any) {
 			// Path parameters are added by routes.go; retain the header in that list there.
 			params, _ := op["parameters"].([]map[string]any)
 			op["parameters"] = append(params, map[string]any{"name": "Idempotency-Key", "in": "header", "required": false, "description": "Use this header or the idempotency_key body field. Reusing the key with the same details returns the original send.", "schema": str})
+		case rt.Op == "saveOnlineChoices":
+			request = obj(map[string]any{"practice_area_id": str, "choices": map[string]any{"type": "array", "description": "In the order clients read them. An empty list takes them all away.", "items": obj(map[string]any{"label": str, "about": str, "form_id": map[string]any{"type": "string", "description": "A form that isn't archived."}})}})
+			request["required"] = []string{"practice_area_id", "choices"}
+		case rt.Op == "chooseSendForm":
+			request = obj(map[string]any{"choice": map[string]any{"type": "array", "description": "The id of each choice. More than one gives one questionnaire with the questions of all of them.", "items": str}})
+			request["required"] = []string{"choice"}
 		case rt.Op == "startSendUpload":
 			request = obj(map[string]any{"question_id": str, "file_name": str, "size_bytes": integer})
 			request["required"] = []string{"question_id", "file_name", "size_bytes"}

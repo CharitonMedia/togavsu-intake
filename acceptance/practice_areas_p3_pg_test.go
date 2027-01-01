@@ -27,8 +27,6 @@ func publicAreaChoicesP3(body string) map[string]string {
 func (k *kit) publicLeadFormP3(p *pub) staffBrowserForm {
 	k.t.Helper()
 	page := k.want(p.browser("GET", "/p/intake/start", nil), http.StatusOK)
-	start := publicFormP2(k.t, page.Body, "/p/intake/triage")
-	page = k.want(p.browser("GET", start.action+"?"+start.values.Encode(), nil), http.StatusOK)
 	form := publicFormP2(k.t, page.Body, "/p/intake/api/public/lead")
 	for name, value := range map[string]string{"first_name": "Avery", "last_name": "Sample", "email": k.email("directory"), "phone": k.phone(), "situation": "A sample contract question.", "track": "something_else", "consent": "true"} {
 		form.set(k.t, name, value)

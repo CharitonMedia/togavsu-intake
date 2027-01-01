@@ -76,9 +76,7 @@ func TestPublicPreviewWalk(t *testing.T) {
 				return page
 			}
 			page := banner(p.browser("GET", first, nil))
-			f := publicFormP2(t, page.Body, "/p/intake/triage")
-			page = banner(p.browser("GET", f.action+"?"+f.values.Encode(), nil))
-			f = publicFormP2(t, page.Body, "/p/intake/api/public/lead")
+			f := publicFormP2(t, page.Body, "/p/intake/api/public/lead")
 			for name, value := range map[string]string{"first_name": "Avery", "last_name": "Sample", "email": k.email("preview"), "phone": k.phone(), "practice_area_id": k.PracticeArea, "situation": "A sample question.", "track": "something_else", "consent": "true"} {
 				f.set(t, name, value)
 			}
@@ -128,9 +126,7 @@ func bookPublic(k *kit, first, last, email, phone string) (*pub, string, coretes
 	k.t.Helper()
 	p := k.public("returning-browser")
 	page := k.want(p.browser("GET", "/p/intake/start", nil), 200)
-	f := publicFormP2(k.t, page.Body, "/p/intake/triage")
-	page = k.want(p.browser("GET", f.action+"?"+f.values.Encode(), nil), 200)
-	f = publicFormP2(k.t, page.Body, "/p/intake/api/public/lead")
+	f := publicFormP2(k.t, page.Body, "/p/intake/api/public/lead")
 	for name, value := range map[string]string{"first_name": first, "last_name": last, "email": email, "phone": phone, "practice_area_id": k.PracticeArea, "situation": "A sample question.", "track": "something_else", "consent": "true"} {
 		f.set(k.t, name, value)
 	}

@@ -24,4 +24,10 @@ func TestFillKnownAnswers(t *testing.T) {
 	if len(answers) != 1 || answers["client.full_name"].StringValue() != "Avery Sample" {
 		t.Error(answers)
 	}
+	parts := forms.Form{Tracks: []forms.Track{{Screens: []forms.Screen{{Fields: []forms.Field{{ID: "client.cell_phone", Type: forms.TypeTel}, {ID: "client.address.street", Type: forms.TypeText}, {ID: "client.state", Type: forms.TypeSelect, Options: []forms.Option{{Value: "MO"}}}, {ID: "address.state", Type: forms.TypeSelect, Options: []forms.Option{{Value: "IA"}}}}}}}}}
+	answers = forms.Answers{}
+	fillKnownAnswers(parts, answers, leadPayload{Phone: "+16605550142", StreetAddress: "1 Sample Street", Region: "mo"})
+	if len(answers) != 3 || answers["client.state"].StringValue() != "MO" || answers["client.address.street"].StringValue() != "1 Sample Street" {
+		t.Error(answers)
+	}
 }

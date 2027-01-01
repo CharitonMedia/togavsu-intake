@@ -22,9 +22,7 @@ func startPublicP4(k *kit, format string) (*pub, string, staffBrowserForm) {
 	k.t.Helper()
 	p := k.public("pass4-browser")
 	page := k.want(p.browser("GET", "/p/intake/start", nil), 200)
-	f := publicFormP2(k.t, page.Body, "/p/intake/triage")
-	page = k.want(p.browser("GET", f.action+"?"+f.values.Encode(), nil), 200)
-	f = publicFormP2(k.t, page.Body, "/p/intake/api/public/lead")
+	f := publicFormP2(k.t, page.Body, "/p/intake/api/public/lead")
 	choices := publicAreaChoicesP3(page.Body)
 	area := ""
 	for id := range choices {

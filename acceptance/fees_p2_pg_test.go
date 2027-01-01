@@ -179,9 +179,7 @@ func TestPass2PublicRenderedFlows(t *testing.T) {
 			if mode == "off" && mentionsFeeP2(page.Body) {
 				t.Fatal("off flow mentioned fees")
 			}
-			f := publicFormP2(t, page.Body, "/p/intake/triage")
-			page = k.want(p.browser("GET", f.action+"?"+f.values.Encode(), nil), 200)
-			f = publicFormP2(t, page.Body, "/p/intake/api/public/lead")
+			f := publicFormP2(t, page.Body, "/p/intake/api/public/lead")
 			choices := publicAreaChoicesP3(page.Body)
 			if len(choices) == 0 || choices[k.PracticeArea] == "" {
 				t.Fatalf("no named core practice-area choice: %v", choices)

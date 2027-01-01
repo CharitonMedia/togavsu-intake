@@ -190,7 +190,7 @@
       const choice = picked.starts_at + ' ' + format() + ' ' + tier();
       if (choice !== held) {
         const fields = {lead_id: about.elements.lead_id.value, starts_at: picked.starts_at, format: format(), emergency: tier() === 'emergency' ? 'true' : ''};
-        if (set.fees !== 'true') { window.location.assign((await send('book', fields, true)).url); return; }
+        if (set.enabled !== 'true') { window.location.assign((await send('book', fields, true)).url); return; }
         await send('book', fields);
         held = choice;
       }

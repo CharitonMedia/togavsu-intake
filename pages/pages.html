@@ -60,7 +60,7 @@
 <section><h2>What to expect</h2>
 <ol class="expect">{{range .Expect}}<li><p><strong>{{.Lead}}</strong> {{.Rest}}</p></li>{{end}}</ol></section>
 <section><h2>{{.W.about_title}}</h2>{{template "public_about" .}}</section>
-<div id="visit" hidden data-processor="{{.Processor}}" data-step="{{.PublicStep}}" data-fees="{{.Enabled}}" data-card="{{.Card}}" data-preview="{{if .Preview}}true{{end}}">
+<div id="visit" hidden data-processor="{{.Processor}}" data-step="{{.PublicStep}}" data-enabled="{{.Enabled}}" data-card="{{.Card}}" data-preview="{{if .Preview}}true{{end}}">
 <section id="visit-time"><h2>{{.W.time_title}}</h2><p class="hint">{{.W.time_text}}</p>
 <fieldset class="picks thirds"><legend>How would you like to meet?</legend><label><input type="radio" name="visit_format" value="in_person" checked> In person</label><label><input type="radio" name="visit_format" value="video"> {{.W.video_name}}</label><label><input type="radio" name="visit_format" value="telephone"> Telephone</label></fieldset>
 <p class="hint" id="visit-wait" role="status">Looking up open times...</p>
