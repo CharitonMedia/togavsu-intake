@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/pkg/modulekit"
+	"github.com/CharitonMedia/togavsu/pkg/modulekit/forms"
 )
 
 // viewer is the person (or agent) the core's context token names.
@@ -292,6 +293,12 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	if name == "module-card.js" {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		_, _ = w.Write([]byte(modulekit.CardCaptureJS))
+		return
+	}
+	if name == "form-kit.js" {
+		// The kit's scripts for Add, Remove and "I don't know".
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = io.WriteString(w, forms.RepeatingJS+"\n"+forms.UnknownToggleJS)
 		return
 	}
 	if name != "style.css" && name != "app.js" && name != "staff.js" && name != "forms.js" && name != "public.js" && name != "steps.js" {

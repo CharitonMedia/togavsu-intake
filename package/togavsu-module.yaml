@@ -106,6 +106,7 @@ public_pages:
   - path: /api/public/slots
   - path: /static/public.js
   - path: /static/steps.js
+  - path: /static/form-kit.js
   - path: /static/module-card.js
   - path: /static/style.css
   - path: /static/app.js

@@ -228,7 +228,6 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			}
 		}
 		data["Questions"] = template.HTML(b.String())
-		data["Repeat"], data["Unknown"] = template.JS(forms.RepeatingJS), template.JS(forms.UnknownToggleJS)
 	}
 	if step != "orientation" {
 		data["Steps"] = publicSteps(step, fees.Enabled)
