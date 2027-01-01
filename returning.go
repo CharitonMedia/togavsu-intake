@@ -12,6 +12,9 @@ import (
 // portalExisting marks a lead whose new matter went on a contact the firm already had.
 const portalExisting = "existing"
 
+// portalOff marks a client whose portal account the firm has turned off.
+const portalOff = "turned_off"
+
 // portalEmailInUse marks a lead whose email already signs in a different contact.
 const portalEmailInUse = "email_in_use"
 

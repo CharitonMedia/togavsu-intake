@@ -685,12 +685,11 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 	portalStatus := portalDeferred
 	portalMsg := ""
 	if eventID != "" || paymentID != "" || operatingPaymentID != "" {
-		portalStatus = portalMade
-		if err := s.grantPortal(ctx, v.Token, in.IdempotencyKey+":portal", contactID, in.Email); err != nil {
+		portalStatus, err = s.staffPortal(ctx, v.Token, in.IdempotencyKey+":portal", contactID, in.Email)
+		if err != nil {
 			if isInputCode(err, "idempotency_conflict") {
 				return nil, err
 			}
-			portalStatus = portalNotMade
 			portalMsg = portalMessage
 		}
 	}
@@ -839,11 +838,12 @@ func (s *Server) retryPortalAPI(w http.ResponseWriter, r *http.Request, v viewer
 		s.done(w, r, http.StatusOK, map[string]any{"id": id, "matter_id": matterID, "portal_status": portalNotMade, "message": portalMessage})
 		return
 	}
-	if status == portalMade {
-		s.done(w, r, http.StatusOK, map[string]any{"id": id, "matter_id": matterID, "portal_status": portalMade})
+	if status == portalMade || status == portalExisting || status == portalOff {
+		s.done(w, r, http.StatusOK, map[string]any{"id": id, "matter_id": matterID, "portal_status": status})
 		return
 	}
-	if err := s.grantPortal(r.Context(), v.Token, "portal-retry:"+id+":"+newID(), contactID, email); err != nil {
+	status, err = s.staffPortal(r.Context(), v.Token, "portal-retry:"+id+":"+newID(), contactID, email)
+	if err != nil {
 		if _, saveErr := s.c.DB.ExecContext(r.Context(), `UPDATE intake_calls SET portal_status=$2 WHERE id=$1`, id, portalNotMade); saveErr != nil {
 			s.fail(w, r, saveErr)
 			return
@@ -851,11 +851,11 @@ func (s *Server) retryPortalAPI(w http.ResponseWriter, r *http.Request, v viewer
 		s.done(w, r, http.StatusOK, map[string]any{"id": id, "matter_id": matterID, "portal_status": portalNotMade, "message": portalMessage})
 		return
 	}
-	if _, err := s.c.DB.ExecContext(r.Context(), `UPDATE intake_calls SET portal_status = $2 WHERE id = $1`, id, portalMade); err != nil {
+	if _, err := s.c.DB.ExecContext(r.Context(), `UPDATE intake_calls SET portal_status = $2 WHERE id = $1`, id, status); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	s.done(w, r, http.StatusOK, map[string]any{"id": id, "matter_id": matterID, "portal_status": portalMade})
+	s.done(w, r, http.StatusOK, map[string]any{"id": id, "matter_id": matterID, "portal_status": status})
 }
 
 type storedCall struct {

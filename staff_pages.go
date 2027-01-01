@@ -102,7 +102,7 @@ func (s *Server) phoneDetailPage(w http.ResponseWriter, r *http.Request, v viewe
 		return
 	}
 	view := s.callView(r.Context(), v, row, false)
-	data := map[string]any{"Title": "Intake call saved", "Context": contextToken(r), "CSRF": r.Header.Get(modulekit.FrameSessionCSRFHeader), "Call": view, "ID": row.ID, "Portal": view["message"], "Retry": view["retry"], "Deferred": row.Portal == portalDeferred, "Payment": paymentLabel(row.Method), "Paid": row.PaymentID.Valid, "Declined": row.Decline != ""}
+	data := map[string]any{"Title": "Intake call saved", "Context": contextToken(r), "CSRF": r.Header.Get(modulekit.FrameSessionCSRFHeader), "Call": view, "ID": row.ID, "Portal": view["message"], "Retry": view["retry"], "Deferred": row.Portal == portalDeferred, "Existing": row.Portal == portalExisting, "Off": row.Portal == portalOff, "Payment": paymentLabel(row.Method), "Paid": row.PaymentID.Valid, "Declined": row.Decline != ""}
 	var contact coreContact
 	if err := s.call(r.Context(), http.MethodGet, "/api/v1/contacts/"+url.PathEscape(row.ContactID), v.Token, nil, &contact); err != nil {
 		s.fail(w, r, err)

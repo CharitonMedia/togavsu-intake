@@ -534,10 +534,35 @@ func (s *Server) createConflictRecord(ctx context.Context, tok, idem, name, matt
 	return s.callIdem(ctx, http.MethodPost, "/api/v1/conflict-records", tok, idem, body, nil)
 }
 
-func (s *Server) grantPortal(ctx context.Context, tok, idem, contactID, email string) error {
-	return s.callIdem(ctx, http.MethodPost, "/api/v1/client-access", tok, idem, map[string]any{
+// staffPortal gives a client their portal account as the staff member whose work needs it,
+// and says how it stands after. The core reads a staff request for someone who has an
+// account as "set a new temporary password": it ends their sessions and emails them. So an
+// account that is there is left exactly as it is, turned off or not, and a check that fails
+// makes nothing.
+func (s *Server) staffPortal(ctx context.Context, tok, idem, contactID, email string) (string, error) {
+	// Two requests at once for one new client would both find no account.
+	s.portal.Lock()
+	defer s.portal.Unlock()
+	var have struct {
+		Active bool `json:"active"`
+	}
+	err := s.call(ctx, http.MethodGet, "/api/v1/client-access?contact_id="+url.QueryEscape(contactID), tok, nil, &have)
+	if err == nil && !have.Active {
+		return portalOff, nil
+	}
+	if err == nil {
+		return portalExisting, nil
+	}
+	if !isStatus(err, http.StatusNotFound) {
+		return portalNotMade, err
+	}
+	err = s.callIdem(ctx, http.MethodPost, "/api/v1/client-access", tok, idem, map[string]any{
 		"contact_id": contactID, "email": email,
 	}, nil)
+	if err != nil {
+		return portalNotMade, err
+	}
+	return portalMade, nil
 }
 
 func (s *Server) notifyAdmins(ctx context.Context, title, link string) error {

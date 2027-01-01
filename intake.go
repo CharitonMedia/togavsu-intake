@@ -26,7 +26,7 @@ import (
 const ID = "intake"
 
 // Version is the module version from the manifest.
-const Version = "1.0.12"
+const Version = "1.0.13"
 
 // Prefix is where the core serves the module's pages.
 const Prefix = "/m/" + ID
@@ -67,6 +67,8 @@ type Server struct {
 	// call_progress and intake_calls rows govern crash recovery.
 	calls  sync.Map
 	public publicCache
+	// One staff request at a time looks for a client's portal account and makes it.
+	portal sync.Mutex
 }
 
 // New returns the server.
