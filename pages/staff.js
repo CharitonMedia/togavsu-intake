@@ -84,8 +84,9 @@
     const query = new URLSearchParams({context:field('context').value,format:field('format').value,emergency:String(field('emergency').checked)});
     try {
       const response=await fetch(form.dataset.prefix+'/api/slots?'+query.toString(),{credentials:'include'});
-      if (!response.ok) throw new Error();
       const data=await response.json();if(n!==loadNumber)return;
+      if (response.status===503 && data.message) {slotMessage.textContent=data.message;return;}
+      if (!response.ok) throw new Error();
       slots=data.slots || [];zone=data.time_zone;
       slotMessage.textContent=slots.length ? 'Times are in '+zone+'. Video-only dates are available when Video is selected.' : 'No times are available for this format. Choose another format or save with no appointment yet.';
       showDates();

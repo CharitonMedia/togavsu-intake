@@ -139,7 +139,7 @@
       zone = found.time_zone;
       draw();
     } catch (_) {
-      if (mine === asked) wait.textContent = "We couldn't load our open times. Please wait a moment and choose how you'd like to meet again, or call us.";
+      if (mine === asked) wait.textContent = "We couldn't load our open times, and we're sorry. Please wait a minute and choose how you'd like to meet again, or call us and we'll find a time together.";
     }
   }
   async function send(path, fields, follow) {

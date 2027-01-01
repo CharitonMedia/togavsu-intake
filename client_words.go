@@ -424,6 +424,8 @@ func kindProblem(code, message string) string {
 		return "We're getting a lot of requests from your connection. Please wait a minute and try again."
 	case "slot_unavailable":
 		return "We're sorry, that time was just taken. Please pick another one that works for you."
+	case "calendar_unavailable":
+		return "We can't see our calendar right now, so we can't confirm a time, and we're sorry. Please try again in a few minutes, or call us and we'll find a time together."
 	case "step_claimed", "call_processing":
 		return "We're still working on your last click. Please give it a few seconds, then try again. You won't be charged twice."
 	case "card_declined":

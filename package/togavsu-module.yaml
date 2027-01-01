@@ -726,7 +726,7 @@ settings:
     type: bool
     default: "true"
   - key: video_day_title
-    label: All-day calendar title that marks a video-only day
+    label: Words in an all-day calendar entry's title that mark a video-only day
     type: string
     default: "Video only"
   - key: all_day_closes

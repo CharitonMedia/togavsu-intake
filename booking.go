@@ -78,7 +78,6 @@ func (s *Server) rules(ctx context.Context) (bookRules, error) {
 	if r.AllDayCloses, err = s.boolSetting(ctx, "all_day_closes"); err != nil {
 		return r, err
 	}
-	r.OpenTitles = []string{r.VideoTitle}
 	for _, title := range strings.Split(st["all_day_open_titles"], ",") {
 		r.OpenTitles = append(r.OpenTitles, title)
 	}
@@ -130,11 +129,13 @@ func (s *Server) offerSlots(ctx context.Context, tok string, emergency bool, att
 	startDay, endDay := s.window(now, rules, emergency)
 	from := time.Date(startDay.Year(), startDay.Month(), startDay.Day(), zero, zero, zero, zero, loc)
 	to := time.Date(endDay.Year(), endDay.Month(), endDay.Day(), rules.EndHour, zero, zero, zero, loc)
-	events, err := s.listCalendarEvents(withoutPublicStep(ctx), "", from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339))
+	// Busy times come first: the core reads connected outside calendars again for them, or
+	// refuses, and then no times are offered. The titles read next are then as new.
+	busy, err := s.calendarBusy(ctx, from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339))
 	if err != nil {
 		return nil, err
 	}
-	busy, err := s.calendarBusy(ctx, from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339))
+	events, err := s.listCalendarEvents(withoutPublicStep(ctx), "", from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339))
 	if err != nil {
 		return nil, err
 	}
@@ -288,7 +289,7 @@ func videoDay(events []coreEvent, day, title string, loc *time.Location) bool {
 		return false
 	}
 	for _, ev := range events {
-		if !ev.AllDay || !strings.EqualFold(strings.TrimSpace(ev.Title), title) {
+		if !ev.AllDay || !titleNames(ev.Title, title) {
 			continue
 		}
 		for _, covered := range eventDays(ev, loc) {
@@ -330,7 +331,7 @@ func closedDays(visible, occupancy []coreEvent, rules bookRules, loc *time.Locat
 	}
 	open := map[string]int{}
 	for _, ev := range visible {
-		if ev.AllDay && titleListed(rules.OpenTitles, ev.Title) {
+		if ev.AllDay && (titleNames(ev.Title, rules.VideoTitle) || titleListed(rules.OpenTitles, ev.Title)) {
 			open[ev.StartsAt+"/"+ev.EndsAt]++
 		}
 	}
@@ -347,6 +348,13 @@ func closedDays(visible, occupancy []coreEvent, rules bookRules, loc *time.Locat
 		}
 	}
 	return out
+}
+
+// titleNames reports whether an entry's title has the video-day words in it, so "Pat
+// available for Zoom" marks the day as plainly as the words alone.
+func titleNames(title, words string) bool {
+	words = strings.TrimSpace(words)
+	return words != "" && strings.Contains(strings.ToLower(title), strings.ToLower(words))
 }
 
 func titleListed(titles []string, title string) bool {

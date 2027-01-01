@@ -158,6 +158,9 @@ func statusOf(err error) (int, map[string]any) {
 		if ce.Code == "consult_fee_unset" {
 			return ce.Status, map[string]any{"code": ce.Code, "message": feeUnsetMessage}
 		}
+		if ce.Code == "calendar_unavailable" {
+			return http.StatusServiceUnavailable, map[string]any{"code": ce.Code, "message": "A connected calendar can't be read right now, so no times are shown. Try again in a minute, or ask an admin to check Connected calendars."}
+		}
 		switch ce.Status {
 		case http.StatusNotFound, http.StatusForbidden:
 			return http.StatusNotFound, map[string]any{"code": "not_found", "message": "This record is unavailable. Open Intake and choose another record."}
