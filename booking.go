@@ -434,8 +434,14 @@ func (s *Server) slotAllowed(ctx context.Context, tok, date, clock, format strin
 		if err != nil {
 			return err
 		}
-		if rules.SameDayApproval && date == firmDay(s.now(), s.location(ctx, tok)) {
-			return conflictErr("same_day_approval", sameDayRefused, nil)
+		if rules.SameDayApproval {
+			// Without the firm's zone nobody can say which day is today.
+			if _, err := s.firmZone(ctx, tok); err != nil {
+				return err
+			}
+			if date == firmDay(s.now(), s.location(ctx, tok)) {
+				return conflictErr("same_day_approval", sameDayRefused, nil)
+			}
 		}
 	}
 	slots, err := s.offerSlots(ctx, tok, emergency, attorney, format, true)

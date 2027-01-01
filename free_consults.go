@@ -57,6 +57,9 @@ func (s *Server) freeSlots(ctx context.Context, p leadPayload, slots []slot) ([]
 
 // freeDay refuses a day in a full week when it is booked.
 func (s *Server) freeDay(ctx context.Context, p leadPayload) error {
+	if !p.Free {
+		return nil
+	}
 	left, err := s.freeSlots(ctx, p, []slot{{Date: p.Date}})
 	if err == nil && len(left) == zero {
 		err = conflictErr("slot_unavailable", "That time is no longer available. Choose another time.", nil)
