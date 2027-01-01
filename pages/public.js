@@ -14,7 +14,7 @@
     event.preventDefault();
     if (saving) return;
     saving = true;
-    const button = form.querySelector('button[type=submit]');
+    const button = form.querySelector('button[type=submit]'), label = button.textContent;
     button.disabled = true;
     try {
       if (!form.elements.payment_token.value) {
@@ -25,6 +25,7 @@
           form.elements.payment_token.value = form.elements.processor_token.value;
         }
       }
+      button.textContent = 'Paying...';
       const body = new URLSearchParams(new FormData(form));
       body.set('answer', 'next');
       const response = await fetch(form.action, {method: 'POST', credentials: 'include', body: body});
@@ -40,6 +41,7 @@
     } catch (error) {
       saving = false;
       button.disabled = false;
+      button.textContent = label;
       document.getElementById('payment-problem').textContent = error.message;
     }
   });
@@ -223,6 +225,7 @@
     const label = button.textContent;
     const cost = price();
     const paying = !!cost && set.card === 'true' && !set.preview;
+    let charging = false;
     try {
       // The card window has to open from the press itself. Nothing is charged by it.
       if (paying && !card) {
@@ -233,7 +236,7 @@
           if (!card) throw new Error('Please enter your payment token.');
         }
       }
-      button.textContent = 'Just a moment...';
+      button.textContent = paying ? 'Booking your time...' : 'Just a moment...';
       await record();
       const choice = picked.starts_at + ' ' + format() + ' ' + tier();
       if (choice !== held) {
@@ -243,12 +246,14 @@
         held = choice;
       }
       const fee = paying ? {method: 'card', amount_cents: cost.dataset.cents, payment_token: card} : {};
+      if (paying) { button.textContent = 'Paying $' + (cost.dataset.cents / 100).toFixed(2) + '...'; charging = true; }
       window.location.assign(await send('pay', Object.assign({lead_id: about.elements.lead_id.value}, fee), true));
     } catch (error) {
       if (error.status === 402 || error.code === 'card_rejected') card = '';
       if (error.code === 'slot_unavailable' || error.code === 'same_day_approval') { held = ''; load(); }
       if (error.code === 'consult_fee_changed') { error.message += ' Please load this page again to see it.'; }
       problem.textContent = error.message === 'Failed to fetch' ? "We couldn't reach our site. Check your connection and press the button again. You won't be charged twice." : error.message;
+      if (paying && card && !charging) problem.textContent += ' Your card has not been charged.';
       problem.scrollIntoView({block: 'center', behavior: 'smooth'});
       button.textContent = label;
       button.disabled = false;

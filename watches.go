@@ -23,6 +23,28 @@ type pollSettings struct {
 	keyAt     time.Time
 	at        time.Time
 	values    map[string]string
+	zone      kept[string]
+	hosted    kept[hostedConfig]
+}
+
+// kept is one answer from the core, reused for a minute.
+type kept[T any] struct {
+	mu    sync.Mutex
+	at    time.Time
+	value T
+}
+
+func (k *kept[T]) get(now time.Time, read func() (T, error)) (T, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if !k.at.IsZero() && now.Sub(k.at) < durationMinutes(one) {
+		return k.value, nil
+	}
+	value, err := read()
+	if err == nil {
+		k.at, k.value = now, value
+	}
+	return value, err
 }
 
 type pollSettingsKey struct{}

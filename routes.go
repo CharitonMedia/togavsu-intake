@@ -55,6 +55,7 @@ func (s *Server) routes() []route {
 		{Method: "GET", Path: "/api/widget/week", Op: "getWeekCount", Summary: "Count new intake this week", h: s.widgetAPI},
 		{Method: "GET", Path: "/api/payment-methods", Op: "listPaymentMethods", Summary: "Payment methods; card is hidden when no processor is linked", h: s.paymentMethodsAPI},
 		{Method: "POST", Path: "/api/phone-intake", Op: "takePhoneIntake", Summary: "Take or retry a phone intake; a retry by another attorney, staff member or admin with the original details takes the unfinished intake over with an audit, for any payment method, unless a card attempt has no final answer", h: s.phoneIntakeAPI},
+		{Method: "POST", Path: "/api/phone-intake/check", Op: "checkPhoneIntake", Summary: "Ask what saving a phone intake would ask about the caller and their matter, before taking a card; saves nothing", h: s.phoneCheckAPI},
 		{Method: "GET", Path: "/api/phone-intake/unfinished", Op: "listUnfinishedPhoneIntakes", Summary: "List unfinished phone intakes the caller can see, with the saved details to finish each under its key", h: s.unfinishedAPI},
 		{Method: "GET", Path: "/api/phone-intake/unfinished/{id}", Op: "getUnfinishedPhoneIntake", Summary: "One unfinished phone intake and its saved details; the card token is never saved", h: s.unfinishedDetailAPI},
 		{Method: "POST", Path: "/api/phone-intake/unfinished/{id}/dismiss", Op: "dismissUnfinishedPhoneIntake", Summary: "Dismiss an unfinished phone intake that has no approved or pending card", Kind: audAdmin, h: s.dismissUnfinishedAPI},

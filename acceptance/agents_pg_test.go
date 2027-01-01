@@ -13,6 +13,7 @@ import (
 // each of them under /m/intake and lists them in its OpenAPI document and help guide.
 var screenActions = []struct{ method, path string }{
 	{"POST", "/api/phone-intake"},
+	{"POST", "/api/phone-intake/check"},
 	{"GET", "/api/phone-intake/options"},
 	{"GET", "/api/phone-intake/{id}"},
 	{"POST", "/api/phone-intake/{id}/portal-retry"},

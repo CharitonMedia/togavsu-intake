@@ -87,14 +87,10 @@ func New(c Config) *Server {
 func (s *Server) Handler() http.Handler {
 	m := http.NewServeMux()
 	for _, rt := range s.routes() {
-		if !rt.Public {
-			m.HandleFunc(rt.Method+" "+rt.Path, rt.handler)
-			continue
-		}
+		// A request reads the settings, the signing key, the firm's profile and the payment
+		// setup once. Each read is a call the core records and counts against a module's limit
+		// for the minute, and a page made a dozen of them to learn the same things.
 		m.HandleFunc(rt.Method+" "+rt.Path, func(w http.ResponseWriter, r *http.Request) {
-			// A public request reads the settings and the signing key once. The core allows
-			// a module a set number of calls a minute, and one online booking made over a
-			// hundred to read the same two things.
 			rt.handler(w, r.WithContext(context.WithValue(r.Context(), pollSettingsKey{}, &pollSettings{})))
 		})
 	}

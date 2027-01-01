@@ -110,6 +110,10 @@ func staffOperation(rt route, op map[string]any, params []map[string]any) {
 			"then": staffSchema{"if": staffObject(staffSchema{"emergency": staffSchema{"const": true}}, "emergency"), "then": staffSchema{"required": []string{"quoted_emergency_cents"}}, "else": staffSchema{"required": []string{"quoted_standard_cents"}}},
 		}}
 		params = append(params, staffParameter("Idempotency-Key", "header", "Required unless idempotency_key is supplied in the body.", text))
+	case "/api/phone-intake/check":
+		request = staffObject(staffSchema{"idempotency_key": text, "first_name": text, "last_name": text, "email": staffSchema{"type": "string", "format": "email"}, "phone": text, "practice_area_id": text, "contact_id": text, "new_contact": boolean, "attach_matter_id": text, "force_matter": boolean}, "first_name", "last_name", "email", "phone", "practice_area_id")
+		request["description"] = "The caller's details and the choices made so far, as POST /api/phone-intake takes them. 200 means a save has nothing left to ask. 409 ambiguous_contact lists contacts: send contact_id, or new_contact. 409 existing_matter lists matters: send attach_matter_id, or force_matter. Nothing is saved and no card is taken."
+		response = staffObject(staffSchema{"ready": boolean}, "ready")
 	case "/api/phone-intake/unfinished":
 		response = staffObject(staffSchema{"unfinished": staffArray(unfinished)}, "unfinished")
 	case "/api/phone-intake/unfinished/{id}":

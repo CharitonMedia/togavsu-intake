@@ -40,3 +40,42 @@ func TestPollReadsSettingsOnceAMinute(t *testing.T) {
 		t.Fatal("a screen was answered from the poll's settings")
 	}
 }
+
+// A page asks the core for the firm's setup once, however many parts of it need the answer.
+func TestRequestReadsTheFirmsSetupOnce(t *testing.T) {
+	reads := map[string]int{}
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reads[r.URL.Path]++
+		w.Header().Set("Content-Type", "application/json")
+		answer := `[{"key":"situation_length","value":"500"},{"key":"referral_sources_json","value":"[]"}]`
+		if r.URL.Path == "/api/v1/payments/hosted-fields" {
+			answer = `{"processor":"lawpay","public_key":"synthetic"}`
+		}
+		if r.URL.Path == "/api/v1/firm-profile" {
+			answer = `{"time_zone":"America/Chicago"}`
+		}
+		_, _ = w.Write([]byte(answer))
+	}))
+	defer core.Close()
+	s := New(Config{Core: core.URL, Token: "synthetic", HTTP: core.Client(), Now: time.Now})
+	page := context.WithValue(context.Background(), pollSettingsKey{}, &pollSettings{})
+	for range 4 {
+		if _, err := s.intSetting(page, "situation_length"); err != nil {
+			t.Fatal(err)
+		}
+		if zone, err := s.firmZone(page, "token"); err != nil || zone != "America/Chicago" {
+			t.Fatal(zone, err)
+		}
+		if name, ok := s.cardProcessor(page, "token"); !ok || name != coreLawPay {
+			t.Fatal(name, ok)
+		}
+	}
+	for path, n := range reads {
+		if n != 1 {
+			t.Errorf("one page read %s %d times", path, n)
+		}
+	}
+	if len(reads) != 3 {
+		t.Errorf("reads %v", reads)
+	}
+}

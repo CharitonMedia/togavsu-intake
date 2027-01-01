@@ -215,6 +215,9 @@ type coreContact struct {
 	FamilyName string `json:"family_name"`
 	FullName   string `json:"full_name"`
 	Archived   bool   `json:"archived"`
+	// What the contact shares with a caller, set by matchContacts.
+	SameEmail bool `json:"-"`
+	SamePhone bool `json:"-"`
 }
 
 func (c coreContact) label() string {
@@ -342,7 +345,16 @@ func (s *Server) boolSetting(ctx context.Context, key string) (bool, error) {
 	}
 }
 
+// firmZone is the firm's time zone, read once a request.
 func (s *Server) firmZone(ctx context.Context, tok string) (string, error) {
+	poll, _ := ctx.Value(pollSettingsKey{}).(*pollSettings)
+	if poll == nil {
+		return s.readFirmZone(ctx, tok)
+	}
+	return poll.zone.get(s.now(), func() (string, error) { return s.readFirmZone(ctx, tok) })
+}
+
+func (s *Server) readFirmZone(ctx context.Context, tok string) (string, error) {
 	ctx = withoutPublicStep(ctx)
 	var f firmProfile
 	if err := s.call(ctx, http.MethodGet, "/api/v1/firm-profile", tok, nil, &f); err == nil {

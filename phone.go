@@ -434,44 +434,8 @@ func (s *Server) takeCall(ctx context.Context, v viewer, in phoneRequest) (out m
 			return nil, err
 		}
 	}
-	matches, err := s.matchContacts(ctx, v.Token, in.Email, in.Phone)
-	if err != nil {
+	if err := s.knowCaller(ctx, v.Token, &in, resuming); err != nil {
 		return nil, err
-	}
-	if !in.NewContact && in.ContactID == "" {
-		switch len(matches) {
-		case zero:
-		case one:
-			row := matches[0]
-			emails, err := s.listContactsByEmail(ctx, v.Token, in.Email)
-			if err != nil {
-				return nil, err
-			}
-			if pickListed(emails, row.ID) || strings.EqualFold(strings.Join(strings.Fields(row.label()), " "), strings.Join(strings.Fields(in.First+" "+in.Last), " ")) {
-				in.ContactID = row.ID
-			} else {
-				return nil, conflictErr("ambiguous_contact", "This phone number belongs to a different name. Pick the caller or make a new person.", map[string]any{"contacts": contactPicks(matches)})
-			}
-		default:
-			return nil, conflictErr("ambiguous_contact", "Pick the caller or make a new person.", map[string]any{"contacts": contactPicks(matches)})
-		}
-	} else if !in.NewContact && len(matches) > one && !pickListed(matches, in.ContactID) && !resuming {
-		return nil, conflictErr("ambiguous_contact", "Pick one of the matching contacts.", map[string]any{"contacts": contactPicks(matches)})
-	}
-	if in.NewContact {
-		in.ContactID = ""
-	}
-
-	if in.ContactID != "" && in.AttachMatterID == "" && !resuming {
-		hit, err := s.existingMatter(ctx, v.Token, in.ContactID, in.PracticeAreaID)
-		if err != nil {
-			return nil, err
-		}
-		if hit != nil && !in.Force {
-			return nil, conflictErr("existing_matter", "This caller has a matter in this practice area. Add to it or choose to open a new matter.", map[string]any{
-				"matters": []map[string]any{{"id": hit.ID, "number": hit.Number, "name": hit.Name, "status": hit.Status, "closed_on": hit.ClosedOn}},
-			})
-		}
 	}
 
 	if resumeContact.Valid {
@@ -980,16 +944,113 @@ func (s *Server) callView(ctx context.Context, v viewer, c storedCall, fresh boo
 	return out
 }
 
+// knowCaller settles who is calling and which matter the call belongs to, or asks: it
+// answers 409 with the possible people or the matter. It writes nothing, so the form asks
+// before it takes a card, and a save asks again in case something changed since.
+func (s *Server) knowCaller(ctx context.Context, tok string, in *phoneRequest, resuming bool) error {
+	matches, err := s.matchContacts(ctx, tok, in.Email, in.Phone)
+	if err != nil {
+		return err
+	}
+	ask := func(message string) error {
+		return conflictErr("ambiguous_contact", message, map[string]any{"contacts": contactPicks(matches)})
+	}
+	if in.NewContact {
+		in.ContactID = ""
+	} else if in.ContactID == "" && len(matches) > zero {
+		// One contact with this email, or one with this name among those who share the email
+		// or phone, such as a husband and wife, is the caller.
+		var named []coreContact
+		for _, row := range matches {
+			if sameName(row.label(), in.First+" "+in.Last) {
+				named = append(named, row)
+			}
+		}
+		switch {
+		case len(matches) == one && matches[zero].SameEmail:
+			in.ContactID = matches[zero].ID
+		case len(named) == one:
+			in.ContactID = named[zero].ID
+		case len(matches) == one:
+			return ask("This phone number belongs to a different name. Pick the caller or make a new person.")
+		default:
+			return ask("Pick the caller or make a new person.")
+		}
+	} else if len(matches) > one && !pickListed(matches, in.ContactID) && !resuming {
+		return ask("Pick one of the matching contacts.")
+	}
+	if in.ContactID != "" && in.AttachMatterID == "" && !resuming {
+		hit, err := s.existingMatter(ctx, tok, in.ContactID, in.PracticeAreaID)
+		if err != nil {
+			return err
+		}
+		if hit != nil && !in.Force {
+			return conflictErr("existing_matter", "This caller has a matter in this practice area. Add to it or choose to open a new matter.", map[string]any{
+				"matters": []map[string]any{{"id": hit.ID, "number": hit.Number, "name": hit.Name, "status": hit.Status, "closed_on": hit.ClosedOn}},
+			})
+		}
+	}
+	return nil
+}
+
+func sameName(a, b string) bool {
+	return strings.EqualFold(strings.Join(strings.Fields(a), " "), strings.Join(strings.Fields(b), " "))
+}
+
+// phoneCheckAPI asks what a save would ask, before the form takes a card. Nothing is saved.
+func (s *Server) phoneCheckAPI(w http.ResponseWriter, r *http.Request, v viewer) {
+	m, err := formOrJSON(r)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	in := parsePhone(m)
+	if err := s.checkCall(r.Context(), v, in); err != nil {
+		status, body := statusOf(err)
+		writeJSON(w, status, body)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ready": true})
+}
+
+func (s *Server) checkCall(ctx context.Context, v viewer, in phoneRequest) error {
+	if in.First == "" || in.Last == "" || in.Email == "" || in.Phone == "" {
+		return unprocessable("Enter the caller's first name, last name, email and phone.", nil)
+	}
+	phone, err := s.staffPhone(ctx, in.Phone)
+	if err != nil {
+		return err
+	}
+	in.Phone = phone
+	if in.PracticeAreaID == "" {
+		return unprocessable("Choose a practice area.", nil)
+	}
+	// A call already under way keeps the person and matter it started with.
+	var started bool
+	if in.IdempotencyKey != "" && s.c.DB != nil {
+		if err := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM call_progress WHERE idempotency_key=$1)`, in.IdempotencyKey).Scan(&started); err != nil {
+			return err
+		}
+	}
+	return s.knowCaller(ctx, v.Token, &in, started)
+}
+
+// matchContacts lists the contacts with this email or this phone, and which they share.
 func (s *Server) matchContacts(ctx context.Context, tok, email, phone string) ([]coreContact, error) {
 	var all []coreContact
-	seen := map[string]bool{}
-	add := func(rows []coreContact) {
+	at := map[string]int{}
+	add := func(rows []coreContact, mark func(*coreContact)) {
 		for _, row := range rows {
-			if row.ID == "" || seen[row.ID] {
+			if row.ID == "" {
 				continue
 			}
-			seen[row.ID] = true
-			all = append(all, row)
+			i, seen := at[row.ID]
+			if !seen {
+				i = len(all)
+				at[row.ID] = i
+				all = append(all, row)
+			}
+			mark(&all[i])
 		}
 	}
 	if email != "" {
@@ -997,14 +1058,14 @@ func (s *Server) matchContacts(ctx context.Context, tok, email, phone string) ([
 		if err != nil {
 			return nil, err
 		}
-		add(rows)
+		add(rows, func(c *coreContact) { c.SameEmail = true })
 	}
 	if phone != "" {
 		rows, err := s.listContactsByPhone(ctx, tok, phone)
 		if err != nil {
 			return nil, err
 		}
-		add(rows)
+		add(rows, func(c *coreContact) { c.SamePhone = true })
 	}
 	return all, nil
 }
@@ -1012,7 +1073,13 @@ func (s *Server) matchContacts(ctx context.Context, tok, email, phone string) ([
 func contactPicks(rows []coreContact) []map[string]string {
 	out := make([]map[string]string, zero, len(rows))
 	for _, row := range rows {
-		out = append(out, map[string]string{"id": row.ID, "name": row.label()})
+		shares := "Same phone"
+		if row.SameEmail && row.SamePhone {
+			shares = "Same email and phone"
+		} else if row.SameEmail {
+			shares = "Same email"
+		}
+		out = append(out, map[string]string{"id": row.ID, "name": row.label(), "shares": shares})
 	}
 	return out
 }

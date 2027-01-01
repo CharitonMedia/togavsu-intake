@@ -109,6 +109,11 @@ func (s *Server) phoneDetailPage(w http.ResponseWriter, r *http.Request, v viewe
 		return
 	}
 	data["Caller"] = contact.label()
+	if row.Method == "card" && row.PaymentID.Valid && row.Decline == "" {
+		if terms, ok, err := s.loadTerms(r.Context(), row.Key); err == nil && ok && terms.Fee > zero {
+			data["PaidAmount"] = money(terms.Fee)
+		}
+	}
 	if row.MatterID.Valid {
 		var matter coreMatter
 		if err := s.call(r.Context(), http.MethodGet, "/api/v1/matters/"+url.PathEscape(row.MatterID.String), v.Token, nil, &matter); err != nil {

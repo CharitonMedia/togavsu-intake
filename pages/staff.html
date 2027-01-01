@@ -60,12 +60,13 @@
 {{if .Input.AttachMatterID}}<input type="hidden" name="attach_matter_id" value="{{.Input.AttachMatterID}}">{{end}}
 {{if .Input.Force}}<input type="hidden" name="force_matter" value="true">{{end}}
 {{if eq .Code "ambiguous_contact"}}<fieldset class="guard"><legend>Pick the caller</legend>
-{{range .Contacts}}<p>{{.name}} <button name="contact_id" value="{{.id}}" type="submit">Use this person</button></p>{{end}}
+{{range .Contacts}}<p>{{.name}} <button name="contact_id" value="{{.id}}" type="submit">Use this person</button> {{.shares}}</p>{{end}}
 <button name="new_contact" value="true" type="submit">New person</button></fieldset>{{end}}
 {{if eq .Code "existing_matter"}}<fieldset class="guard"><legend>This caller has a matter here</legend>
 {{range .Matters}}<p>{{.number}} {{.name}} <button name="attach_matter_id" value="{{.id}}" type="submit">Add to this matter</button></p>{{end}}
 <button name="force_matter" value="true" type="submit">Open a new matter anyway</button></fieldset>{{end}}
 {{template "layout_grid" .Layout}}
+<fieldset id="caller-question" class="guard" hidden></fieldset>
 <p id="submit-message" class="problem" hidden role="alert"></p>
 <button type="submit" id="save-call">Save the call</button>
 </form>
@@ -111,7 +112,7 @@
 {{define "phone_detail.summary"}}<p>Caller: {{.Caller}}</p>
 {{with .Matter}}<p>Matter: <a href="/matters/{{.ID}}" target="_top">{{.Number}} {{.Name}}</a></p>{{end}}
 {{if .Appointment}}<p>Appointment: {{.Appointment}} ({{.Format}})</p>{{else}}<p>No appointment yet.</p>{{end}}
-<p>Payment: {{.Payment}}{{if .Paid}} recorded{{end}}{{if .Declined}} declined{{end}}.</p>
+<p>{{if .PaidAmount}}<strong>Paid {{.PaidAmount}}</strong> by card.{{else}}Payment: {{.Payment}}{{if .Paid}} recorded{{end}}{{if .Declined}} declined{{end}}.{{end}}</p>
 {{with index .Call "video_join_url"}}<p><a href="{{.}}">Join video consult</a></p>{{end}}
 {{with index .Call "video_message"}}<p class="problem">{{.}}</p>{{end}}{{end}}
 {{define "phone_detail.portal"}}{{if .Portal}}<p>{{.Portal}}</p><form method="post" action="{{prefix}}{{.Retry}}"><input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/phone-intake/{{.ID}}"><button type="submit">{{if .Deferred}}Make it now{{else}}Retry{{end}}</button></form>{{else if not .Declined}}<p>Portal account made.</p>{{end}}
