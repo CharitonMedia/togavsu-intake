@@ -49,7 +49,7 @@ func (s *Server) releaseSlot(ctx context.Context, owner string) error {
 }
 
 func (s *Server) releaseInvalidSlot(ctx context.Context, owner string, err error) error {
-	if isInputCode(err, "slot_unavailable") || isInputCode(err, "validation_failed") || isStatus(err, http.StatusUnprocessableEntity) {
+	if isInputCode(err, "slot_unavailable") || isInputCode(err, "same_day_approval") || isInputCode(err, "validation_failed") || isStatus(err, http.StatusUnprocessableEntity) {
 		return errors.Join(err, s.releaseSlot(context.WithoutCancel(ctx), owner))
 	}
 	return err

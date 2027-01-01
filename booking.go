@@ -3,6 +3,7 @@ package intake
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -23,6 +24,8 @@ type slot struct {
 	Format   string   `json:"format"`
 	Formats  []string `json:"formats,omitempty"`
 	VideoDay bool     `json:"video_only_day"`
+	// held marks a time today that waits for the firm's approval. It is never offered.
+	held bool
 }
 
 type bookRules struct {
@@ -37,6 +40,7 @@ type bookRules struct {
 	EndHour          int
 	EmergencyNotice  int
 	AllDayCloses     bool
+	SameDayApproval  bool
 	OpenTitles       []string
 }
 
@@ -78,6 +82,9 @@ func (s *Server) rules(ctx context.Context) (bookRules, error) {
 	if r.AllDayCloses, err = s.boolSetting(ctx, "all_day_closes"); err != nil {
 		return r, err
 	}
+	if r.SameDayApproval, err = s.boolSetting(ctx, "same_day_approval"); err != nil {
+		return r, err
+	}
 	for _, title := range strings.Split(st["all_day_open_titles"], ",") {
 		r.OpenTitles = append(r.OpenTitles, title)
 	}
@@ -103,6 +110,15 @@ func (s *Server) slotsAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 }
 
 func (s *Server) offerSlots(ctx context.Context, tok string, emergency bool, attorneyID, format string, ignoreHolds ...bool) ([]slot, error) {
+	slots, err := s.openSlots(ctx, tok, emergency, attorneyID, format, ignoreHolds...)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(slots, func(sl slot) bool { return sl.held }), nil
+}
+
+// openSlots is every open time, those today that wait for the firm's approval included.
+func (s *Server) openSlots(ctx context.Context, tok string, emergency bool, attorneyID, format string, ignoreHolds ...bool) ([]slot, error) {
 	// Only video availability belongs to one attorney. Client-supplied ids on
 	// other formats must not hide another active user's appointments.
 	if format != "video" {
@@ -126,6 +142,7 @@ func (s *Server) offerSlots(ctx context.Context, tok string, emergency bool, att
 	if tok == "" {
 		soonest = now.Add(durationMinutes(rules.EmergencyNotice * sixty))
 	}
+	holdToday := tok == "" && rules.SameDayApproval && !todayOpen(ctx)
 	startDay, endDay := s.window(now, rules, emergency)
 	from := time.Date(startDay.Year(), startDay.Month(), startDay.Day(), zero, zero, zero, zero, loc)
 	to := time.Date(endDay.Year(), endDay.Month(), endDay.Day(), rules.EndHour, zero, zero, zero, loc)
@@ -211,7 +228,9 @@ func (s *Server) offerSlots(ctx context.Context, tok string, emergency bool, att
 		}
 		for mins := rules.StartHour * sixty; mins+slotDur(rules, emergency) <= rules.EndHour*sixty; mins += rules.Grid {
 			at := time.Date(day.Year(), day.Month(), day.Day(), mins/sixty, mins%sixty, zero, zero, loc)
-			if emergency && at.Before(soonest) {
+			// The firm decides about today itself, so its own hours of notice don't.
+			today := rules.SameDayApproval && sameDay(day, now)
+			if emergency && (today && at.Before(now) || !today && at.Before(soonest)) {
 				continue
 			}
 			if !emergency && businessDaysBetween(now, day) < rules.StandardFirst {
@@ -233,7 +252,7 @@ func (s *Server) offerSlots(ctx context.Context, tok string, emergency bool, att
 			}
 			out = append(out, slot{
 				Date: key, Time: at.Format("15:04"), Start: at.Format(time.RFC3339),
-				Duration: slotDur(rules, emergency), Format: primary, Formats: formats, VideoDay: videoOnly,
+				Duration: slotDur(rules, emergency), Format: primary, Formats: formats, VideoDay: videoOnly, held: today && holdToday,
 			})
 		}
 	}
@@ -410,6 +429,15 @@ func (s *Server) slotInstant(ctx context.Context, tok, date, clock string, emerg
 }
 
 func (s *Server) slotAllowed(ctx context.Context, tok, date, clock, format string, emergency bool, attorney string) error {
+	if tok == "" && !todayOpen(ctx) {
+		rules, err := s.rules(ctx)
+		if err != nil {
+			return err
+		}
+		if rules.SameDayApproval && date == firmDay(s.now(), s.location(ctx, tok)) {
+			return conflictErr("same_day_approval", sameDayRefused, nil)
+		}
+	}
 	slots, err := s.offerSlots(ctx, tok, emergency, attorney, format, true)
 	if err != nil {
 		return err

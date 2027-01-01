@@ -46,6 +46,11 @@ func (s *Server) homePage(w http.ResponseWriter, r *http.Request, v viewer) {
 		s.fail(w, r, err)
 		return
 	}
+	today, err := s.sameDayWaiting(r.Context(), v)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	reviews, err := s.waitingReviews(r.Context(), v)
 	if err != nil {
 		s.fail(w, r, err)
@@ -54,7 +59,7 @@ func (s *Server) homePage(w http.ResponseWriter, r *http.Request, v viewer) {
 
 	s.renderScreen(w, r, v, http.StatusOK, "home", layoutHome, r.URL.Path, map[string]any{
 		"Title": "Intake", "Context": contextToken(r), "CSRF": r.Header.Get(modulekit.FrameSessionCSRFHeader), "Message": r.URL.Query().Get("message"),
-		"Leads": leads, "Next": staffHomeURL(v.Token, next), "Submitted": submitted, "Flags": flags, "Unfinished": unfinished, "Abandoned": abandoned, "LeadCards": leadCards, "Reviews": reviews, "Admin": v.admin(),
+		"Leads": leads, "Next": staffHomeURL(v.Token, next), "Submitted": submitted, "Flags": flags, "Unfinished": unfinished, "Abandoned": abandoned, "LeadCards": leadCards, "Reviews": reviews, "Today": today, "Admin": v.admin(),
 	}, false)
 }
 

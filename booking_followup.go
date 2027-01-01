@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -43,22 +44,23 @@ func followupReason(err error) string {
 
 // The caller holds the public workflow claim. Use this request's renewed core
 // step, and only retry invitations whose core outcome is still unavailable.
-func (s *Server) publicPortalInvitation(ctx context.Context, lead leadRow) (status, reason, mail string) {
+func (s *Server) publicPortalInvitation(ctx context.Context, lead leadRow) (status, reason, mail, choose string) {
 	status = portalDeferred
 	err := s.c.DB.QueryRowContext(ctx, `SELECT p.portal_status,p.portal_reason,COALESCE(d.mail_status,'') FROM lead_portal_access p LEFT JOIN lead_portal_delivery d ON d.lead_id=p.lead_id WHERE p.lead_id=$1`, lead.ID).Scan(&status, &reason, &mail)
 	if err != nil && err != sql.ErrNoRows {
 		s.c.Log.Print("intake: public portal outcome could not be read")
-		return "core_unavailable", "Portal outcome unavailable. Check the contact before giving access.", ""
+		return "core_unavailable", "Portal outcome unavailable. Check the contact before giving access.", "", ""
 	}
 	if status == portalDeferred || status == "core_unavailable" {
 		var out struct {
 			Created    bool   `json:"created"`
 			MailStatus string `json:"mail_status"`
+			Choose     string `json:"choose_password_path"`
 		}
 		err = s.call(ctx, http.MethodPost, "/api/v1/client-access", "", map[string]string{"contact_id": lead.ContactID.String}, &out)
 		status, reason, mail = "core_unavailable", "Core could not create portal access. Give portal access from the contact.", ""
 		if err == nil && out.Created {
-			status, mail = "created", out.MailStatus
+			status, mail, choose = "created", out.MailStatus, out.Choose
 			reason = "Portal account created."
 			if mail == "sent" {
 				reason += " Sign-in details sent by the firm."
@@ -106,7 +108,7 @@ func (s *Server) publicPortalInvitation(ctx context.Context, lead leadRow) (stat
 }
 
 func (s *Server) publicBookingFollowup(ctx context.Context, lead leadRow, p leadPayload) map[string]any {
-	status, reason, mail := s.publicPortalInvitation(ctx, lead)
+	status, reason, mail, choose := s.publicPortalInvitation(ctx, lead)
 	link := "/modules/intake/tabs/start?lead=" + lead.ID
 	var event, method string
 	var fee int
@@ -126,7 +128,36 @@ func (s *Server) publicBookingFollowup(ctx context.Context, lead leadRow, p lead
 	} else {
 		s.c.Log.Print("intake: booked consultation follow-up lookup failed")
 	}
-	return map[string]any{"portal_status": status, "portal_reason": reason, "portal_mail_status": mail, "confirmation_status": mailStatus, "confirmation_reason": mailReason}
+	out := map[string]any{"portal_status": status, "portal_reason": reason, "portal_mail_status": mail, "confirmation_status": mailStatus, "confirmation_reason": mailReason}
+	if to := s.choosePassword(ctx, lead, p, choose); to != "" {
+		out["choose_password_path"] = to
+	}
+	return out
+}
+
+// choosePassword is where a client the core just gave access goes next: to choose their own
+// password, and from there to their questionnaire in the portal, which takes documents. It
+// is empty for a returning client, for a firm that turned this off, and on a core that has
+// no such page; they answer on the website. The address works once and is never saved.
+func (s *Server) choosePassword(ctx context.Context, lead leadRow, p leadPayload, path string) string {
+	// Only a page of the core's own.
+	if on, err := s.boolSetting(ctx, "password_after_booking"); err != nil || !on || !strings.HasPrefix(path, "/choose-password?") {
+		return ""
+	}
+	if err := s.ensurePublicQuestionnaire(ctx, lead, p); err != nil {
+		s.c.Log.Print("intake: the questionnaire for the portal was not ready; the client answers on the website")
+		return ""
+	}
+	return path + "&" + url.Values{"next": {"/portal/intake/questionnaire?" + url.Values{"matter_id": {p.MatterID}}.Encode()}}.Encode()
+}
+
+// publicBooked sends a visitor whose visit is booked to their questions.
+func (s *Server) publicBooked(w http.ResponseWriter, r *http.Request, lead, token string, out map[string]any) {
+	if to := str(out, "choose_password_path"); to != "" {
+		publicGo(w, r, to)
+		return
+	}
+	s.publicRedirect(w, r, "questionnaire", lead, token)
 }
 
 func (s *Server) consultationConfirmation(ctx context.Context, tok, event, contact, matter, method string, fee int, portal, staffLink string, portalMail ...string) (status, reason string) {

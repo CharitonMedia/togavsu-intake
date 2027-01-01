@@ -100,6 +100,9 @@ public_pages:
   - path: /case
   - path: /api/public/case
   - path: /api/public/case/answers
+  - path: /today
+  - path: /api/public/today
+  - path: /api/public/same-day
   - path: /schedule
   - path: /api/public/schedule
   - path: /api/public/questionnaire
@@ -220,7 +223,7 @@ layout_pages:
       - id: unfinished
         title: Unfinished
       - id: reviews
-        title: Cases to read
+        title: Waiting for your answer
       - id: leads
         title: Calls and leads
       - id: submitted
@@ -488,6 +491,15 @@ help:
 
         To have every other all-day entry close its day, such as a vacation or a trial, turn on **An all-day calendar entry closes the day to new consults**. List entries that shouldn't, such as a birthday, under **All-day entries that don't close the day**. To keep a client from booking an emergency an hour from now, set **Hours of notice for an emergency consult booked online**. Staff on the phone can still book sooner.
 
+        ### Approve same-day visits yourself
+
+        Turn on **No one books today online until the firm approves it** on the Intake card. No time today is then shown or taken online, emergencies included, and it's checked again before the card is charged. Staff can still book today by phone.
+
+        Someone who needs to meet soon sees your phone number and an **Ask for today** button when today has an open time. Asking costs them nothing. Admins get a notice and an email at once, and the request shows on Intake home under **Waiting for your answer**.
+
+        - **Approve and send the link** opens a matter and emails them a link to pick a time today and pay. It stops working at midnight.
+        - **Decline** sends nothing, so let them know yourself. They can still pick another day online.
+
         ### Deal with a web booking that wasn't finished
 
         When someone books a time and stops before finishing, the consult is on the calendar but not confirmed. After 30 minutes with no activity, admins get one notice, and it shows under **Unfinished** on Intake home and on the lead.
@@ -725,6 +737,10 @@ settings:
     label: Hours of notice for an emergency consult booked online
     type: int
     default: "0"
+  - key: same_day_approval
+    label: No one books today online until the firm approves it. People who need today ask first
+    type: bool
+    default: "false"
   - key: emergency_duration_minutes
     label: Emergency consult length (minutes)
     type: int
@@ -745,6 +761,14 @@ settings:
     label: Ask people booking online who else is involved
     type: bool
     default: "true"
+  - key: password_after_booking
+    label: New clients choose a portal password right after booking online, then answer your questions and add documents in the portal
+    type: bool
+    default: "true"
+  - key: area_when_unsure
+    label: Practice area, by name, for people booking online who don't say what they need. Empty means everyone has to choose
+    type: string
+    default: ""
   - key: offer_general_questions
     label: When people booking online pick from your questionnaires, also offer None of these, with the general questionnaire
     type: bool

@@ -427,7 +427,7 @@ func (s *Server) publicScheduleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var lead, step string
-	err = s.c.DB.QueryRowContext(r.Context(), `SELECT l.id,l.step_reached FROM case_reviews c JOIN leads l ON l.id=c.lead_id WHERE c.link_hash=$1 AND c.link_expires_at>$2 AND c.state=$3`, linkHash(str(m, "code")), s.now(), reviewAccepted).Scan(&lead, &step)
+	err = s.c.DB.QueryRowContext(r.Context(), `SELECT l.id,l.step_reached FROM (SELECT lead_id,link_hash,link_expires_at,state FROM case_reviews UNION ALL SELECT lead_id,link_hash,link_expires_at,state FROM same_day_requests) c JOIN leads l ON l.id=c.lead_id WHERE c.link_hash=$1 AND c.link_expires_at>$2 AND c.state=$3`, linkHash(str(m, "code")), s.now(), reviewAccepted).Scan(&lead, &step)
 	if errors.Is(err, sql.ErrNoRows) {
 		s.fail(w, r, &inputError{Status: http.StatusNotFound, Code: "link_expired", Msg: linkGone})
 		return
@@ -579,6 +579,13 @@ func (s *Server) decidable(ctx context.Context, id string, states ...string) (le
 	return leadRow{}, c, conflictErr("already_decided", "This case was already decided, or the person is still writing it. Open Intake to see where it stands.", nil)
 }
 
+// linkCode is the secret in a link the firm emails.
+func linkCode() (string, error) {
+	random := make([]byte, idempotencyKeyBytes*two)
+	_, err := rand.Read(random)
+	return base64.RawURLEncoding.EncodeToString(random), err
+}
+
 // reviewLink accepts the case and makes its link. An older link stops working.
 func (s *Server) reviewLink(ctx context.Context, r *http.Request, v viewer, lead leadRow, p leadPayload) (string, error) {
 	days, err := s.intSetting(ctx, "review_link_days")
@@ -588,11 +595,10 @@ func (s *Server) reviewLink(ctx context.Context, r *http.Request, v viewer, lead
 	if days < one {
 		return "", unprocessable("Set how many days a link to pick a time lasts in Intake settings.", nil)
 	}
-	random := make([]byte, idempotencyKeyBytes*two)
-	if _, err := rand.Read(random); err != nil {
+	code, err := linkCode()
+	if err != nil {
 		return "", err
 	}
-	code := base64.RawURLEncoding.EncodeToString(random)
 	tx, err := s.c.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
@@ -618,14 +624,26 @@ func (s *Server) reviewLink(ctx context.Context, r *http.Request, v viewer, lead
 	return "https://" + firmHost(r) + "/p/intake/schedule?" + url.Values{"code": {code}}.Encode(), nil
 }
 
-// mailReviewLink reports whether the core says the email went.
+// mailReviewLink reports whether the email went.
 func (s *Server) mailReviewLink(ctx context.Context, v viewer, lead leadRow, p leadPayload, contact, link string) bool {
 	area, err := s.reviewAreaFor(ctx, areaOf(lead))
 	if err != nil || area == nil {
 		area = &reviewArea{}
 	}
+	if !s.mailLink(ctx, v, p, contact, link, s.publicFirmDetails(ctx).Name+": pick a time to talk", firstNonEmpty(area.Invitation, reviewInvitation)) {
+		return false
+	}
+	if _, err := s.c.DB.ExecContext(ctx, `UPDATE case_reviews SET mail_status='sent' WHERE lead_id=$1`, lead.ID); err != nil {
+		s.c.Log.Print("intake: the email's outcome was not saved")
+	}
+	return true
+}
+
+// mailLink emails a person the link that lets them pick a time, and reports whether the
+// core says it went.
+func (s *Server) mailLink(ctx context.Context, v viewer, p leadPayload, contact, link, subject, opening string) bool {
 	firm := s.publicFirmDetails(ctx)
-	text := p.First + ",\n\n" + firstNonEmpty(area.Invitation, reviewInvitation) + "\n\n" + link + "\n\n" + firm.Name
+	text := p.First + ",\n\n" + opening + "\n\n" + link + "\n\n" + firm.Name
 	if firm.Phone != "" {
 		text += "\n" + showPhone(firm.Phone)
 	}
@@ -634,16 +652,13 @@ func (s *Server) mailReviewLink(ctx context.Context, v viewer, lead leadRow, p l
 			Status string `json:"status"`
 		} `json:"results"`
 	}
-	err = s.callIdem(ctx, http.MethodPost, "/api/v1/mail/messages", v.Token, "intake-review:"+linkHash(link), map[string]any{"subject": firm.Name + ": pick a time to talk", "text": text, "matter_id": p.MatterID, "to_contact_ids": []string{contact}}, &out)
+	err := s.callIdem(ctx, http.MethodPost, "/api/v1/mail/messages", v.Token, "intake-review:"+linkHash(link), map[string]any{"subject": subject, "text": text, "matter_id": p.MatterID, "to_contact_ids": []string{contact}}, &out)
 	if err != nil {
 		s.c.Log.Printf("intake: the link to pick a time was not emailed: %v", err)
 		return false
 	}
 	for _, res := range out.Results {
 		if res.Status == "sent" {
-			if _, err := s.c.DB.ExecContext(ctx, `UPDATE case_reviews SET mail_status='sent' WHERE lead_id=$1`, lead.ID); err != nil {
-				s.c.Log.Print("intake: the email's outcome was not saved")
-			}
 			return true
 		}
 	}

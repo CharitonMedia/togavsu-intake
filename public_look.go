@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -35,28 +36,36 @@ type publicCache struct {
 type cachedSlots struct {
 	at    time.Time
 	slots []slot
+	held  bool
 }
 
 // visitorSlots serves a visitor moving from day to day from the times they were just shown.
-// Booking always checks the calendar itself, so an old list can't double-book.
-func (s *Server) visitorSlots(ctx context.Context, emergency bool, format string, moving bool) ([]slot, error) {
+// Booking always checks the calendar itself, so an old list can't double-book. The second
+// answer says that today has an open time, and that it waits for the firm's approval.
+func (s *Server) visitorSlots(ctx context.Context, emergency bool, format string, moving bool) ([]slot, bool, error) {
 	key := format
 	if emergency {
 		key += " emergency"
+	}
+	if todayOpen(ctx) {
+		key += " today"
 	}
 	s.public.mu.Lock()
 	kept, ok := s.public.slots[key]
 	s.public.mu.Unlock()
 	if moving && ok && time.Since(kept.at) < durationMinutes(one) {
-		return kept.slots, nil
+		return kept.slots, kept.held, nil
 	}
-	slots, err := s.offerSlots(ctx, "", emergency, "", format)
+	slots, err := s.openSlots(ctx, "", emergency, "", format)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	all := len(slots)
+	slots = slices.DeleteFunc(slots, func(sl slot) bool { return sl.held })
+	held := len(slots) < all
 	apart, err := s.boolSetting(ctx, "times_back_to_back")
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if apart {
 		slots = backToBack(slots)
@@ -66,8 +75,8 @@ func (s *Server) visitorSlots(ctx context.Context, emergency bool, format string
 	if s.public.slots == nil {
 		s.public.slots = map[string]cachedSlots{}
 	}
-	s.public.slots[key] = cachedSlots{at: time.Now(), slots: slots}
-	return slots, nil
+	s.public.slots[key] = cachedSlots{at: time.Now(), slots: slots, held: held}
+	return slots, held, nil
 }
 
 // backToBack keeps the open times a visitor can choose between, one consult after another
@@ -146,7 +155,7 @@ func (s *Server) pageWords(ctx context.Context, data map[string]any, step string
 		}
 	}
 	words := s.clientWords(ctx, blanks)
-	page := map[string]string{"orientation": "welcome", "triage": "about", "booking": "time", "payment": "pay", "questionnaire": "questions", "done": "done", "case": "case", "schedule": "schedule"}[step]
+	page := map[string]string{"orientation": "welcome", "triage": "about", "booking": "time", "payment": "pay", "questionnaire": "questions", "done": "done", "case": "case", "schedule": "schedule", "today": "today"}[step]
 	if step == "payment" && !fees.Enabled {
 		page = "confirm"
 	}

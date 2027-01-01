@@ -80,6 +80,8 @@ form:has([data-read-first]:checked) .urgent { display: none; }
 .box { background: var(--paper); border: 1px solid var(--hair); border-radius: .5rem; padding: 1rem 1.1rem; margin-bottom: 1.3rem; }
 .box legend { float: left; width: 100%; margin: 0; }
 .box p { clear: both; margin: 0; color: var(--soft); font-size: .93rem; }
+.box p + p { margin-top: .6rem; }
+#visit-asked:empty { display: none; }
 .box.check span { font-weight: 400; color: var(--soft); font-size: .93rem; }
 .price { display: flex; justify-content: space-between; align-items: center; background: #fff; }
 .price strong { color: var(--ink); font-size: 1rem; }
@@ -93,7 +95,7 @@ form:has([data-read-first]:checked) .urgent { display: none; }
 button, .button { display: block; width: 100%; padding: .85rem 1.2rem; font: inherit; font-weight: 600; text-align: center; text-decoration: none; color: #fff; background: var(--firm); border: 0; border-radius: .5rem; cursor: pointer; }
 button:hover, .button:hover { background: var(--deep); }
 button:disabled { opacity: .6; cursor: wait; }
-button.quiet { color: var(--text); background: #fff; border: 1px solid var(--line); }
+button.quiet, .button.quiet { color: var(--text); background: #fff; border: 1px solid var(--line); }
 .note, .problem, .preview { max-width: 39.5rem; margin: 1.25rem auto; padding: .85rem 1.1rem; border-radius: .5rem; background: #fff; border: 1px solid var(--hair); }
 main .note, main .problem, main .preview { margin: 0 0 1.1rem; max-width: none; }
 .problem { background: #fdf3e7; border-color: #d9a566; color: #5b3a10; }

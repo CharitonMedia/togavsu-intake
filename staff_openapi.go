@@ -78,6 +78,14 @@ func staffOperation(rt route, op map[string]any, params []map[string]any) {
 		}
 	case "/api/case-reviews":
 		response = staffObject(staffSchema{"data": staffArray(staffObject(staffSchema{"lead_id": text, "name": text, "practice_area": text, "submitted_at": stamp, "date": text, "url": text}, "lead_id", "name", "submitted_at", "url"))}, "data")
+	case "/api/same-day-requests":
+		response = staffObject(staffSchema{"data": staffArray(staffObject(staffSchema{"lead_id": text, "name": text, "phone": text, "email": text, "situation": text, "others": staffArray(text), "asked_at": stamp, "date": text}, "lead_id", "name", "asked_at"))}, "data")
+	case "/api/same-day-requests/{id}/approve":
+		request = staffObject(staffSchema{})
+		response = staffObject(staffSchema{"lead_id": text, "state": text, "sent": boolean, "link": staffSchema{"type": "string", "description": "The link that was emailed, good until midnight. It lets its holder book today, so give it to no one else."}, "matter_id": text, "message": text}, "lead_id", "state", "sent", "message")
+	case "/api/same-day-requests/{id}/decline":
+		request = staffObject(staffSchema{})
+		response = staffObject(staffSchema{"lead_id": text, "state": text, "message": text}, "lead_id", "state", "message")
 	case "/api/case-reviews/{id}":
 		response = staffObject(staffSchema{"lead_id": text, "state": staffSchema{"type": "string", "enum": []string{reviewOpen, reviewWaiting, reviewAccepted, reviewDeclined}}, "name": text, "email": text, "phone": text, "situation": text, "others": staffArray(text), "note": text, "matter_id": text, "mail_status": text, "booked": boolean, "submitted_at": stamp, "link_expires_at": stamp, "decline_text": text, "conflict_hits": staffArray(conflict), "sections": staffArray(staffObject(staffSchema{"title": text, "answers": staffArray(staffObject(staffSchema{"question_id": text, "label": text, "answer": text}))}))}, "lead_id", "state", "name")
 	case "/api/case-reviews/{id}/accept":

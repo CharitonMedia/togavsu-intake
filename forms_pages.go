@@ -393,6 +393,9 @@ func (s *Server) renderClientSend(w http.ResponseWriter, r *http.Request, v view
 			s.fail(w, r, err)
 			return
 		}
+		if _, p, err := s.bookedOnline(r.Context(), id); err == nil && state == "sent" {
+			fillKnownAnswers(def, ans, p)
+		}
 	}
 	errors := map[string]string{}
 	for _, issue := range issues {

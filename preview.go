@@ -126,7 +126,7 @@ func (s *Server) previewBook(w http.ResponseWriter, r *http.Request, m map[strin
 	p.Emergency = truth(m, "emergency") && !p.Free
 	p.Format, p.Attorney, err = s.bookingChoice(ctx, "", p.Date, str(m, "format"), str(m, "attorney_user_id"))
 	if err == nil {
-		err = s.slotAllowed(ctx, "", p.Date, p.Time, p.Format, p.Emergency, p.Attorney)
+		err = s.slotAllowed(s.withApprovedDay(ctx, p), "", p.Date, p.Time, p.Format, p.Emergency, p.Attorney)
 	}
 	if err != nil {
 		s.fail(w, r, err)

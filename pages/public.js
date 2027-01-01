@@ -25,8 +25,10 @@
           form.elements.payment_token.value = form.elements.processor_token.value;
         }
       }
-      const response = await fetch(form.action, {method: 'POST', credentials: 'include', body: new URLSearchParams(new FormData(form))});
-      if (response.ok) { window.location.assign(response.url); return; }
+      const body = new URLSearchParams(new FormData(form));
+      body.set('answer', 'next');
+      const response = await fetch(form.action, {method: 'POST', credentials: 'include', body: body});
+      if (response.ok) { window.location.assign(new URL((await response.json()).next, document.baseURI)); return; }
       if (response.status === 402) {form.elements.payment_token.value = '';if(form.elements.processor_token)form.elements.processor_token.value = '';}
       const markup = await response.text();
       const result = new DOMParser().parseFromString(markup, 'text/html');
@@ -67,6 +69,7 @@
   const times = open.querySelector('fieldset');
   const when = document.getElementById('visit-when');
   const problem = document.getElementById('visit-problem');
+  const today = document.getElementById('visit-today');
   const button = document.getElementById('visit-go');
   const site = new URL('/p/intake/', document.baseURI).href;
   let slots = [], zone = 'UTC', day = '', picked = null, asked = 0;
@@ -144,6 +147,7 @@
       if (mine !== asked) return;
       slots = found.slots;
       zone = found.time_zone;
+      today.hidden = !found.ask_for_today && !today.firstElementChild.hidden;
       draw();
     } catch (_) {
       if (mine === asked) wait.textContent = "We couldn't load our open times, and we're sorry. Please wait a minute and choose how you'd like to meet again, or call us and we'll find a time together.";
@@ -152,7 +156,9 @@
   async function send(path, fields, follow) {
     const body = new URLSearchParams(fields);
     ['step_token', 'csrf', 'module_csrf'].forEach(function (name) { body.set(name, about.elements[name].value); });
-    if (follow) body.set('_return', '/start'); else body.delete('_return');
+    // The next page may be the firm's own site, which this page can't read, so the answer
+    // is its address.
+    if (follow) { body.set('_return', '/start'); body.set('answer', 'next'); } else body.delete('_return');
     const response = await fetch(site + 'api/public/' + path, {method: 'POST', credentials: 'include', body: body});
     if (!response.ok) {
       const page = new DOMParser().parseFromString(await response.text(), 'text/html');
@@ -162,8 +168,9 @@
       error.status = response.status;
       throw error;
     }
-    if (follow) return response;
     const next = await response.json();
+    if (follow) return new URL(next.next, document.baseURI);
+    if (!next.step_token) return next;
     about.elements.step_token.value = next.step_token;
     about.elements.module_csrf.value = next.csrf;
     about.elements.lead_id.value = next.lead_id;
@@ -173,6 +180,33 @@
     const body = new URLSearchParams(new FormData(about));
     ['step_token', 'csrf', 'module_csrf', 'lead_id', '_return'].forEach(function (name) { body.delete(name); });
     return body.toString();
+  }
+
+  async function record() {
+    const typed = details();
+    if (typed === saved) return;
+    await send('lead', new FormData(about));
+    saved = typed;
+    held = '';
+  }
+
+  // Asking for today records the details and costs nothing. Every other day stays open.
+  async function ask() {
+    if (working) return;
+    const said = today.querySelector('.problem');
+    said.textContent = '';
+    if (!about.reportValidity()) return;
+    working = true;
+    document.getElementById('visit-ask').disabled = true;
+    try {
+      await record();
+      document.getElementById('visit-asked').textContent = (await send('same-day', {lead_id: about.elements.lead_id.value})).message;
+      today.firstElementChild.hidden = true;
+    } catch (error) {
+      said.textContent = error.message === 'Failed to fetch' ? "We couldn't reach our site. Check your connection and press the button again." : error.message;
+      document.getElementById('visit-ask').disabled = false;
+    }
+    working = false;
   }
 
   async function confirm() {
@@ -200,24 +234,19 @@
         }
       }
       button.textContent = 'Just a moment...';
-      const typed = details();
-      if (typed !== saved) {
-        await send('lead', new FormData(about));
-        saved = typed;
-        held = '';
-      }
+      await record();
       const choice = picked.starts_at + ' ' + format() + ' ' + tier();
       if (choice !== held) {
         const fields = {lead_id: about.elements.lead_id.value, starts_at: picked.starts_at, format: format(), emergency: tier() === 'emergency' ? 'true' : ''};
-        if (set.enabled !== 'true') { window.location.assign((await send('book', fields, true)).url); return; }
+        if (set.enabled !== 'true') { window.location.assign(await send('book', fields, true)); return; }
         await send('book', fields);
         held = choice;
       }
       const fee = paying ? {method: 'card', amount_cents: cost.dataset.cents, payment_token: card} : {};
-      window.location.assign((await send('pay', Object.assign({lead_id: about.elements.lead_id.value}, fee), true)).url);
+      window.location.assign(await send('pay', Object.assign({lead_id: about.elements.lead_id.value}, fee), true));
     } catch (error) {
       if (error.status === 402 || error.code === 'card_rejected') card = '';
-      if (error.code === 'slot_unavailable') { held = ''; load(); }
+      if (error.code === 'slot_unavailable' || error.code === 'same_day_approval') { held = ''; load(); }
       if (error.code === 'consult_fee_changed') { error.message += ' Please load this page again to see it.'; }
       problem.textContent = error.message === 'Failed to fetch' ? "We couldn't reach our site. Check your connection and press the button again. You won't be charged twice." : error.message;
       problem.scrollIntoView({block: 'center', behavior: 'smooth'});
@@ -231,6 +260,7 @@
   about.addEventListener('change', function (event) { arrange(); if (event.target.name === 'emergency') { card = ''; price(); load(); } });
   visit.addEventListener('change', function (event) { if (event.target.name === 'visit_format') load(); });
   button.addEventListener('click', confirm);
+  document.getElementById('visit-ask').addEventListener('click', ask);
   window.addEventListener('pageshow', function (event) { if (event.persisted) window.location.reload(); });
   arrange();
   price();

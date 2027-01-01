@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 // Directory calls keep the core public step. Staff status checks use the module
@@ -27,6 +28,29 @@ func (s *Server) validatePublicPracticeArea(ctx context.Context, id string) erro
 		return unprocessable("We can't take that one online right now. Please choose another, or call us.", nil)
 	}
 	return nil
+}
+
+// unsureArea is where a visitor who doesn't say what they need help with goes. It is empty
+// when the firm asks everyone to choose.
+func (s *Server) unsureArea(ctx context.Context) (string, error) {
+	st, err := s.settings(ctx)
+	if err != nil {
+		return "", err
+	}
+	name := strings.TrimSpace(st["area_when_unsure"])
+	if name == "" {
+		return "", nil
+	}
+	areas, err := s.activePracticeAreas(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, a := range areas {
+		if strings.EqualFold(a.Name, name) {
+			return a.ID, nil
+		}
+	}
+	return "", nil
 }
 
 type intakeSettingsStatus struct {

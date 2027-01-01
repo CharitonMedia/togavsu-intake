@@ -151,7 +151,7 @@ func (s *Server) publicChooseForm(w http.ResponseWriter, r *http.Request) {
 			p.FormID = form
 			if previewNonce(r.Context()) != "" {
 				err = s.savePreview(r.Context(), lead.ID, lead.Step, areaOf(lead), p)
-			} else if err = s.ensurePublicQuestionnaire(r, lead, p); err == nil {
+			} else if err = s.ensurePublicQuestionnaire(r.Context(), lead, p); err == nil {
 				err = s.keepChoice(r.Context(), lead.ID, form)
 			}
 		}
@@ -199,18 +199,25 @@ func (s *Server) keepChoice(ctx context.Context, lead, form string) error {
 // portalChoices is the same pick for a client who left the website before making it and
 // opens the questionnaire in the portal.
 func (s *Server) portalChoices(ctx context.Context, send string) ([]choiceGroup, error) {
-	lead, err := s.loadLead(ctx, send)
-	if isInputCode(err, "not_found") {
-		return nil, nil
-	}
-	var p leadPayload
-	if err == nil {
-		err = json.Unmarshal([]byte(lead.Payload), &p)
-	}
-	if err != nil || lead.Source != "public" {
+	lead, p, err := s.bookedOnline(ctx, send)
+	if err != nil || lead.ID == "" {
 		return nil, err
 	}
 	return s.sendChoices(ctx, lead, p)
+}
+
+// bookedOnline is what a client told the firm when they booked online, for the
+// questionnaire that came with it. Any other questionnaire answers an empty lead.
+func (s *Server) bookedOnline(ctx context.Context, send string) (leadRow, leadPayload, error) {
+	var p leadPayload
+	lead, err := s.loadLead(ctx, send)
+	if isInputCode(err, "not_found") || err == nil && lead.Source != "public" {
+		return leadRow{}, p, nil
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(lead.Payload), &p)
+	}
+	return lead, p, err
 }
 
 func (s *Server) chooseSendFormAPI(w http.ResponseWriter, r *http.Request, v viewer) {

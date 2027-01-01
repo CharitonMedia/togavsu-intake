@@ -101,6 +101,9 @@ func (s *Server) routes() []route {
 		{Method: "GET", Path: "/api/case-reviews/{id}", Op: "getCaseReview", Summary: "One case: who sent it, their answers, and where it stands", h: s.reviewAPI},
 		{Method: "POST", Path: "/api/case-reviews/{id}/accept", Op: "acceptCaseReview", Summary: "Accept a case: open its matter, run the conflict check and email the person a link to pick a free consultation time; on an accepted case, send a new link", h: s.acceptReviewAPI},
 		{Method: "POST", Path: "/api/case-reviews/{id}/decline", Op: "declineCaseReview", Summary: "Decline a case and delete its sealed answers; nothing is sent", h: s.declineReviewAPI},
+		{Method: "GET", Path: "/api/same-day-requests", Op: "listSameDayRequests", Summary: "List people who asked to meet today and wait for an answer, the longest wait first", h: s.sameDayAPI},
+		{Method: "POST", Path: "/api/same-day-requests/{id}/approve", Op: "approveSameDayRequest", Summary: "Approve a same-day visit: open the person's matter and email them a link to pick a time today and pay; sent again, it sends a new link", h: s.approveSameDayAPI},
+		{Method: "POST", Path: "/api/same-day-requests/{id}/decline", Op: "declineSameDayRequest", Summary: "Decline a same-day visit; nothing is sent, and the person can still book another day", h: s.declineSameDayAPI},
 		{Method: "POST", Path: "/api/forms", Op: "createForm", Summary: "Create a form", Kind: audAdmin, h: s.createFormAPI},
 		{Method: "GET", Path: "/api/forms/{id}", Op: "getForm", Summary: "Get a form and its current version", h: s.formAPI},
 		{Method: "POST", Path: "/api/forms/{id}", Op: "saveForm", Summary: "Save a new form version; older answers keep their version", Kind: audAdmin, h: s.saveFormAPI},
@@ -124,6 +127,9 @@ func (s *Server) routes() []route {
 		{Method: "POST", Path: "/api/public/lead", Op: "publicCreateLead", Summary: "Record the public lead before payment", Public: true, public: s.publicLead},
 		{Method: "POST", Path: "/api/public/book", Op: "publicBookSlot", Summary: "Hold a consult slot on the public flow", Public: true, public: s.publicBook},
 		{Method: "POST", Path: "/api/public/pay", Op: "publicPay", Summary: "Pay the server-set consult amount", Public: true, public: s.publicPay},
+		{Method: "GET", Path: "/today", Summary: "Where the link in a same-day approval lands", Public: true, public: s.publicToday},
+		{Method: "POST", Path: "/api/public/today", Op: "publicOpenToday", Summary: "Open today for the person the firm approved, with the code from their email", Public: true, public: s.publicScheduleStart},
+		{Method: "POST", Path: "/api/public/same-day", Op: "publicAskForToday", Summary: "Ask the firm for a visit today. Nothing is booked or charged", Public: true, public: s.sameDayRequest},
 		{Method: "GET", Path: "/api/public/slots", Op: "publicListSlots", Summary: "Public consult slots", Public: true, public: s.publicSlots},
 	}
 	rs = append(rs, s.layoutRoutes()...)

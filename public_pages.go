@@ -16,7 +16,17 @@ import (
 
 func (s *Server) publicRedirect(w http.ResponseWriter, r *http.Request, page, lead, token string) {
 	q := url.Values{"lead": {lead}, "step_token": {token}}
-	http.Redirect(w, r, "/p/intake/"+page+"?"+q.Encode(), http.StatusSeeOther)
+	publicGo(w, r, "/p/intake/"+page+"?"+q.Encode())
+}
+
+// publicGo sends the visitor on. The page's own script asks for the address instead and
+// goes there itself, since a script on a public page can't follow the visitor off it.
+func publicGo(w http.ResponseWriter, r *http.Request, to string) {
+	if r.PostFormValue("answer") == "next" {
+		writeJSON(w, http.StatusOK, map[string]string{"next": to})
+		return
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
 type publicFormProblem struct {
@@ -147,12 +157,18 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			return
 		}
 		data["Limit"] = limit
+		unsure, err := s.unsureArea(ctx)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		data["AreaOptional"] = unsure != ""
 	case "case":
 		if err := s.reviewPageData(r, data, lead, p, status, missed); err != nil {
 			s.fail(w, r, err)
 			return
 		}
-	case "schedule":
+	case "schedule", "today":
 		data["LinkCode"] = firstNonEmpty(r.URL.Query().Get("code"), r.PostFormValue("code"))
 	case "booking":
 		var booked bool
@@ -165,11 +181,19 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			break
 		}
 		format := firstNonEmpty(r.FormValue("format"), r.URL.Query().Get("format"), "in_person")
-		slots, err := s.visitorSlots(ctx, p.Emergency, format, r.Method == http.MethodGet && r.URL.Query().Get("day") != "")
+		slots, today, err := s.visitorSlots(s.withApprovedDay(ctx, p), p.Emergency, format, r.Method == http.MethodGet && r.URL.Query().Get("day") != "")
 		if err != nil {
 			s.fail(w, r, err)
 			return
 		}
+		if today && !preview {
+			if today, err = s.askToday(ctx, lead.ID); err != nil {
+				s.fail(w, r, err)
+				return
+			}
+		}
+		asked := r.URL.Query().Get("asked") == "true"
+		data["AskToday"], data["AskedToday"] = today && !asked, asked
 		data["Format"] = format
 		data["Picker"] = newTimePicker(slots, firm.zone, r.URL.Query().Get("day"), r.PostFormValue("starts_at"), func(day string) string {
 			return "/p/intake/booking?" + url.Values{"lead": {lead.ID}, "step_token": {token}, "format": {format}, "day": {day}}.Encode() + "#times"
@@ -207,6 +231,11 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 				data["Message"] = "No charge was made."
 			}
 		}
+		if preview {
+			if inPortal, err := s.boolSetting(ctx, "password_after_booking"); err == nil && inPortal {
+				data["Preview"] = previewNotice + " A new client chooses a password first and answers these in your client portal, where they can add documents too."
+			}
+		}
 		if !preview {
 			if err := s.matterVisible(ctx, "", p.MatterID); err != nil {
 				s.fail(w, r, err)
@@ -221,7 +250,7 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		var err error
 		if preview {
 			saved, err = s.publicDefinition(ctx, areaOf(lead), p.FormID)
-		} else if err = s.ensurePublicQuestionnaire(r, lead, p); err == nil {
+		} else if err = s.ensurePublicQuestionnaire(ctx, lead, p); err == nil {
 			saved, _, err = s.sendForm(ctx, lead.ID)
 		}
 		var choosing []choiceGroup
@@ -366,19 +395,19 @@ func withoutFileFields(fields []forms.Field) ([]forms.Field, bool) {
 }
 
 // The lead's random id is also its send id. Concurrent page loads reuse one send.
-func (s *Server) ensurePublicQuestionnaire(r *http.Request, lead leadRow, p leadPayload) error {
-	if err := s.ensureSeed(r.Context()); err != nil {
+func (s *Server) ensurePublicQuestionnaire(ctx context.Context, lead leadRow, p leadPayload) error {
+	if err := s.ensureSeed(ctx); err != nil {
 		return err
 	}
-	id, err := s.onlineFormID(r.Context(), areaOf(lead))
+	id, err := s.onlineFormID(ctx, areaOf(lead))
 	if err != nil {
 		return err
 	}
-	_, ver, err := s.formHead(r.Context(), firstNonEmpty(p.FormID, id))
+	_, ver, err := s.formHead(ctx, firstNonEmpty(p.FormID, id))
 	if err != nil {
 		return err
 	}
-	_, err = s.c.DB.ExecContext(r.Context(), `INSERT INTO form_sends(id,matter_id,contact_id,form_version_id,state,track_id,created_at,updated_at) VALUES($1,$2,$3,$4,'sent','',$5,$5) ON CONFLICT(id) DO NOTHING`, lead.ID, p.MatterID, lead.ContactID.String, ver.ID, s.now())
+	_, err = s.c.DB.ExecContext(ctx, `INSERT INTO form_sends(id,matter_id,contact_id,form_version_id,state,track_id,created_at,updated_at) VALUES($1,$2,$3,$4,'sent','',$5,$5) ON CONFLICT(id) DO NOTHING`, lead.ID, p.MatterID, lead.ContactID.String, ver.ID, s.now())
 	return err
 }
 
@@ -426,7 +455,7 @@ func (s *Server) publicQuestionnairePost(w http.ResponseWriter, r *http.Request,
 		s.fail(w, r, err)
 		return
 	}
-	if err := s.ensurePublicQuestionnaire(r, lead, p); err != nil {
+	if err := s.ensurePublicQuestionnaire(r.Context(), lead, p); err != nil {
 		s.fail(w, r, err)
 		return
 	}
