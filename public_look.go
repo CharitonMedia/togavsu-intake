@@ -2,7 +2,9 @@ package intake
 
 import (
 	"context"
+	"encoding/base64"
 	"html/template"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -81,10 +83,12 @@ func (s *Server) publicFirmDetails(ctx context.Context) publicFirm {
 	if zone, err := time.LoadLocation(strings.TrimSpace(f.TimeZone)); err == nil && f.TimeZone != "" {
 		out.zone = zone
 	}
-	if hexColor.MatchString(f.ClientPortal.Header) {
-		out.Color = template.CSS("--firm:" + f.ClientPortal.Header)
-	}
 	if st, err := s.settings(ctx); err == nil {
+		for _, color := range []string{st["client_page_color"], f.ClientPortal.Header} {
+			if color = strings.TrimSpace(color); out.Color == "" && hexColor.MatchString(color) {
+				out.Color = template.CSS("--firm:" + color)
+			}
+		}
 		out.Terms, out.Privacy = webAddress(st["terms_url"]), webAddress(st["privacy_url"])
 	}
 	if err == nil {
@@ -101,13 +105,70 @@ func webAddress(raw string) string {
 	return u.String()
 }
 
-// The names of the public steps, in the order a visitor meets them.
-var publicTitles = map[string]string{
-	"orientation":   "Request a consultation",
-	"triage":        "Tell us about your matter",
-	"booking":       "Choose a time",
-	"payment":       "Pay and confirm",
-	"questionnaire": "A few questions",
+// pageWords puts the firm's words on a client's page: its heading, what is under it, and
+// the questions whose wording is the firm's.
+func (s *Server) pageWords(ctx context.Context, data map[string]any, step string, firm publicFirm, fees consultFees, p leadPayload) {
+	zone := firm.zone
+	if zone == nil {
+		zone = time.UTC
+	}
+	blanks := map[string]string{"firm": firstNonEmpty(firm.Name, "us"), "first": p.First, "zone": zoneWord(s.now().In(zone).Format("MST")), "fee": "", "emergency_fee": ""}
+	if fees.Enabled {
+		if cents, err := fees.amount(false); err == nil {
+			blanks["fee"] = moneyShort(cents)
+		}
+		if cents, err := fees.amount(true); err == nil {
+			blanks["emergency_fee"] = moneyShort(cents)
+		}
+	}
+	words := s.clientWords(ctx, blanks)
+	page := map[string]string{"orientation": "welcome", "triage": "about", "booking": "time", "payment": "pay", "questionnaire": "questions", "done": "done"}[step]
+	if step == "payment" && !fees.Enabled {
+		page = "confirm"
+	}
+	data["W"], data["Title"], data["Intro"] = words, words[page+"_title"], paragraphs(words[page+"_text"])
+	if step == "orientation" {
+		data["Tag"], data["Expect"] = words["welcome_tag"], expectSteps(words["expect"])
+	}
+}
+
+// publicClosed tells a visitor that online booking is off, and how to reach the firm.
+func (s *Server) publicClosed(w http.ResponseWriter, r *http.Request, status int) {
+	data := map[string]any{"Title": "Let's talk", "Public": true}
+	if s.c.DB == nil {
+		data["Intro"] = []string{"We aren't booking online right now. Please call us."}
+	} else {
+		firm := s.publicFirmDetails(r.Context())
+		data["Firm"], data["Intro"] = firm, paragraphs(s.clientWords(r.Context(), map[string]string{"firm": firm.Name})["closed_text"])
+	}
+	s.render(w, status, "public_off", data)
+}
+
+// paragraphs splits a firm's own text where it left an empty line.
+func paragraphs(text string) []string {
+	out := []string{}
+	for _, p := range strings.Split(text, "\n\n") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// urgentCost says what meeting soon costs, beside the question that asks about it.
+func urgentCost(fees consultFees) string {
+	if !fees.Enabled {
+		return ""
+	}
+	urgent, err := fees.amount(true)
+	if err != nil {
+		return ""
+	}
+	said := "An emergency consultation is " + moneyShort(urgent)
+	if usual, err := fees.amount(false); err == nil {
+		said += ", instead of our usual " + moneyShort(usual)
+	}
+	return said + "."
 }
 
 type publicStepMark struct {
@@ -116,7 +177,7 @@ type publicStepMark struct {
 }
 
 func publicSteps(step string, fees bool) []publicStepMark {
-	names := []struct{ step, name string }{{"triage", "Your details"}, {"booking", "Time"}, {"payment", "Payment"}, {"questionnaire", "Questions"}}
+	names := []struct{ step, name string }{{"triage", "About you"}, {"booking", "Time"}, {"payment", "Confirm"}, {"questionnaire", "Questions"}}
 	out, before := []publicStepMark{}, true
 	for _, n := range names {
 		if n.step == "payment" && !fees {
@@ -132,39 +193,6 @@ func publicSteps(step string, fees bool) []publicStepMark {
 		return nil
 	}
 	return out
-}
-
-// consultChoice describes one kind of consultation the way a visitor compares them.
-type consultChoice struct {
-	Name, Price, When string
-	Minutes           int
-	Emergency         bool
-}
-
-func (s *Server) consultChoices(ctx context.Context, zone *time.Location, fees consultFees) ([]consultChoice, error) {
-	rules, err := s.rules(ctx)
-	if err != nil {
-		return nil, err
-	}
-	now := s.now().In(zone)
-	first := now
-	for businessDaysBetween(now, first) < rules.StandardFirst {
-		first = first.AddDate(zero, zero, one)
-	}
-	price := func(emergency bool) string {
-		if !fees.Enabled {
-			return ""
-		}
-		cents, err := fees.amount(emergency)
-		if err != nil {
-			return ""
-		}
-		return moneyShort(cents)
-	}
-	return []consultChoice{
-		{Name: "Standard consultation", Price: price(false), When: "From " + first.Format("Monday, January 2"), Minutes: rules.StandardDuration},
-		{Name: "Emergency consultation", Price: price(true), When: "Within " + strconvI(rules.EmergencyWindow) + " days", Minutes: rules.EmergencyDur, Emergency: true},
-	}, nil
 }
 
 // moneyShort drops the cents from a whole-dollar price.
@@ -237,3 +265,26 @@ func showPhone(raw string) string {
 	}
 	return national[:three] + "-" + national[three:six] + "-" + national[six:]
 }
+
+// clientCSS is the look of every public page, fonts included, written into the page. A
+// public page can't keep a file for the next one, and each file counts against the core's
+// limit of requests a minute, so a page that brings everything lets more visitors through.
+var clientCSS = sync.OnceValues(func() (template.CSS, error) {
+	root, err := pagesRoot()
+	if err != nil {
+		return "", err
+	}
+	css, err := fs.ReadFile(root, "client.css")
+	if err != nil {
+		return "", err
+	}
+	text := string(css)
+	for _, font := range []string{"serif.woff2", "sans.woff2"} {
+		raw, err := fs.ReadFile(root, font)
+		if err != nil {
+			return "", err
+		}
+		text = strings.ReplaceAll(text, "url("+font+")", "url(data:font/woff2;base64,"+base64.StdEncoding.EncodeToString(raw)+")")
+	}
+	return template.CSS(text), nil
+})

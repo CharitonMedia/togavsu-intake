@@ -140,6 +140,15 @@
 <p><a href="{{link .Context "/home"}}">Back to Intake</a></p>
 {{template "foot" .}}{{end}}
 {{define "settings.online"}}<p>{{.DirectoryMessage}}</p>{{if .Admin}}{{template "preview_button" .}}{{end}}{{end}}
+{{define "settings.areas"}}<p>People booking online choose from this list. Your practice areas themselves don't change.</p>
+{{range .ClientAreas}}<details><summary><strong>{{.Name}}</strong>{{if .Hidden}}: not offered online{{else}}: {{if ne .Shown .Name}}{{.Shown}}. {{end}}{{.Says}}{{end}}</summary>{{if $.Admin}}<form method="post" action="{{prefix}}/api/client-areas"><input type="hidden" name="context" value="{{$.Context}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="_return" value="/settings"><input type="hidden" name="practice_area_id" value="{{.ID}}">
+<label>Name <input name="title" value="{{.Title}}" placeholder="{{.Shown}}"></label><label>A few words about it <input name="about" value="{{.About}}" placeholder="{{.Suggest}}"></label>
+<label>Place in the list <input name="place" type="number" min="0" value="{{if .Place}}{{.Place}}{{end}}" placeholder="By name"></label><label><input type="checkbox" name="hidden" value="true" {{if .Hidden}}checked{{end}}> Leave it off the list</label>
+<button type="submit">Save</button></form>{{end}}</details>{{end}}{{end}}
+{{define "settings.words"}}<p>Everything here is yours to write. An empty box uses the words shown in gray. {firm}, {first}, {fee}, {emergency_fee} and {zone} are filled in for you.</p>
+{{if .Admin}}<form method="post" action="{{prefix}}/api/client-words"><input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/settings">{{end}}
+{{range .ClientWords}}<details><summary>{{.Page}}</summary>{{range .Words}}<label>{{.Label}} {{if .Long}}<textarea name="{{.Key}}" rows="4" placeholder="{{.Default}}"{{if not $.Admin}} readonly{{end}}>{{.Words}}</textarea>{{else}}<input name="{{.Key}}" value="{{.Words}}" placeholder="{{.Default}}"{{if not $.Admin}} readonly{{end}}>{{end}}</label>{{end}}</details>{{end}}
+{{if .Admin}}<button type="submit">Save the words</button></form>{{end}}{{end}}
 {{define "settings.fees"}}{{if .FeesAvailable}}<p>Consultation charging: {{if .ChargingEnabled}}on{{else}}off{{end}}.</p>{{else}}<p>{{.FeesMessage}}</p>{{end}}
 <dl><dt>Standard consultation</dt><dd>{{.StandardFee}}</dd><dt>Emergency consultation</dt><dd>{{.EmergencyFee}}</dd></dl>
 <p>Change the public intake switch and booking rules in Admin &gt; Modules. Change consultation fees in Admin &gt; Payments.</p>{{end}}

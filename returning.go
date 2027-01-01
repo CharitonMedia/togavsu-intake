@@ -24,10 +24,10 @@ const returningReason = "Returning client, matched by email and name: the new ma
 // visitor picks a time or pays. It stores the phone with its country code.
 func (s *Server) checkPublicContact(ctx context.Context, p *leadPayload) error {
 	if strings.TrimSpace(p.First) == "" || strings.TrimSpace(p.Last) == "" {
-		return unprocessable("Enter your first and last name.", nil)
+		return unprocessable("Please enter your first and last name.", nil)
 	}
 	if addr, err := mail.ParseAddress(p.Email); err != nil || addr.Address != p.Email {
-		return unprocessable("Enter your email address, like name@example.com.", nil)
+		return unprocessable("Please enter your email address, like name@example.com.", nil)
 	}
 	phone, err := s.staffPhone(ctx, p.Phone)
 	if err != nil {

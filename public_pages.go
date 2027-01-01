@@ -7,7 +7,6 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/pkg/modulekit"
@@ -29,7 +28,7 @@ type publicProblemKey struct{}
 type publicBrowserKey struct{}
 type publicFeeDueKey struct{}
 
-const publicFeeDueMessage = "We couldn't take payment online. The firm will contact you about the consultation fee."
+const publicFeeDueMessage = "We couldn't take your payment online, and that's all right. Your time is yours, and we'll contact you about the consultation fee."
 
 // coreCSRF is the core's form token for the next post. The core hands it over on a page
 // load. A post from a browser that holds back cookies has none, so a page drawn again
@@ -38,8 +37,8 @@ func coreCSRF(r *http.Request) string {
 	return firstNonEmpty(r.Header.Get(modulekit.PublicCSRFPassHeader), r.PostFormValue("csrf"))
 }
 
-func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, title, step, token, csrf string) {
-	data := map[string]any{"Title": title, "Public": true, "Step": step, "Token": token, "CSRF": csrf, "CoreCSRF": coreCSRF(r), "PublicStep": r.Header.Get(modulekit.PublicStepHeader)}
+func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, step, token, csrf string) {
+	data := map[string]any{"Public": true, "Step": step, "Token": token, "CSRF": csrf, "CoreCSRF": coreCSRF(r), "PublicStep": r.Header.Get(modulekit.PublicStepHeader)}
 	firm := s.publicFirmDetails(r.Context())
 	data["Firm"] = firm
 	fees, err := s.consultFees(r.Context(), "")
@@ -88,16 +87,16 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 	}
 	switch step {
 	case "orientation", "triage":
-		areas, err := s.activePracticeAreas(ctx)
+		areas, err := s.offeredAreas(ctx)
 		if err != nil {
 			s.fail(w, r, err)
 			return
 		}
 		if len(areas) == zero {
-			s.render(w, status, "public_off", map[string]any{"Title": title, "Public": true, "Firm": data["Firm"], "Message": publicNoAreasMessage})
+			s.publicClosed(w, r, status)
 			return
 		}
-		data["Areas"] = areas
+		data["Areas"], data["UrgentCost"] = areas, urgentCost(fees)
 		st, err := s.settings(ctx)
 		if err != nil {
 			s.fail(w, r, err)
@@ -115,10 +114,6 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			return
 		}
 		data["Limit"] = limit
-		if data["Consults"], err = s.consultChoices(ctx, firm.zone, fees); err != nil {
-			s.fail(w, r, err)
-			return
-		}
 	case "booking":
 		var booked bool
 		if err := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bookings WHERE lead_id=$1)`, lead.ID).Scan(&booked); err != nil {
@@ -147,10 +142,10 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		data["Enabled"] = fees.Enabled
 		if at, err := time.ParseInLocation("2006-01-02 15:04", p.Date+" "+p.Time, firm.zone); err == nil {
 			data["When"] = at.Format("Monday, January 2 at 3:04 PM MST")
-			data["FormatName"] = strings.ReplaceAll(p.Format, "_", " ")
+			data["FormatName"] = map[string]string{"in_person": "in person", "telephone": "by telephone", "video": "by video"}[p.Format]
 		}
 		if !fees.Enabled {
-			data["Message"] = "No charge will be made. Confirm your appointment to continue."
+			data["Message"] = "No charge will be made."
 		}
 		if fees.Enabled {
 			amount, err := fees.amount(p.Emergency)
@@ -229,6 +224,7 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		}
 		data["Questions"] = template.HTML(b.String())
 	}
+	s.pageWords(ctx, data, step, firm, fees, p)
 	if step != "orientation" {
 		data["Steps"] = publicSteps(step, fees.Enabled)
 	}
@@ -237,7 +233,7 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 
 // publicDocumentsNote tells a website visitor what to do with documents, since the
 // public questionnaire leaves document questions out.
-const publicDocumentsNote = "Have documents for us? Bring them to your consultation, or call the firm to ask how to send them."
+const publicDocumentsNote = "Have documents for us? Bring them when we meet, or call us and we'll help you send them."
 
 // publicForm returns a copy of def as a website visitor answers it, and whether
 // anything was left out. Visitors aren't signed in, so they can't upload: every
@@ -391,7 +387,8 @@ func (s *Server) publicQuestionnairePost(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if wantsPage(r) != "" {
-		data := map[string]any{"Title": "Thank you", "Public": true, "Firm": s.publicFirmDetails(r.Context()), "Token": stepString(r), "Lead": lead.ID}
+		data := map[string]any{"Public": true, "Firm": s.publicFirmDetails(r.Context()), "Token": stepString(r), "Lead": lead.ID}
+		s.pageWords(r.Context(), data, "done", data["Firm"].(publicFirm), consultFees{}, p)
 		if saved, _, err := s.sendForm(r.Context(), lead.ID); err == nil {
 			if _, left := publicForm(saved); left {
 				data["DocumentsNote"] = publicDocumentsNote

@@ -64,32 +64,30 @@ type leadPayload struct {
 	Others        []string `json:"others"`
 }
 
-const publicOffMessage = "Online intake isn't open right now. Please call the firm to arrange a consultation."
-
 func (s *Server) publicStart(w http.ResponseWriter, r *http.Request) {
-	s.publicPage(w, r, "public_start", publicTitles["orientation"], "orientation")
+	s.publicPage(w, r, "public_start", "orientation")
 }
 
 func (s *Server) publicTriage(w http.ResponseWriter, r *http.Request) {
-	s.publicPage(w, r, "public_triage", publicTitles["triage"], "triage")
+	s.publicPage(w, r, "public_triage", "triage")
 }
 
 func (s *Server) publicBooking(w http.ResponseWriter, r *http.Request) {
-	s.publicPage(w, r, "public_booking", publicTitles["booking"], "booking")
+	s.publicPage(w, r, "public_booking", "booking")
 }
 
 func (s *Server) publicPayment(w http.ResponseWriter, r *http.Request) {
-	s.publicPage(w, r, "public_payment", publicTitles["payment"], "payment")
+	s.publicPage(w, r, "public_payment", "payment")
 }
 
 func (s *Server) publicQuestionnaire(w http.ResponseWriter, r *http.Request) {
-	s.publicPage(w, r, "public_questionnaire", publicTitles["questionnaire"], "questionnaire")
+	s.publicPage(w, r, "public_questionnaire", "questionnaire")
 }
 
-func (s *Server) publicPage(w http.ResponseWriter, r *http.Request, tmpl, title, step string) {
+func (s *Server) publicPage(w http.ResponseWriter, r *http.Request, tmpl, step string) {
 	r = r.WithContext(withPublicStep(r.Context(), r.Header.Get(modulekit.PublicStepHeader)))
 	if s.c.DB == nil {
-		s.render(w, http.StatusOK, "public_off", map[string]any{"Title": title, "Public": true, "Message": "Public intake is not available right now."})
+		s.publicClosed(w, r, http.StatusOK)
 		return
 	}
 	r, preview := s.withPreview(r)
@@ -97,7 +95,7 @@ func (s *Server) publicPage(w http.ResponseWriter, r *http.Request, tmpl, title,
 	if !preview {
 		on, err := s.publicOn(r.Context())
 		if err != nil || !on {
-			s.render(w, http.StatusOK, "public_off", map[string]any{"Title": "Online intake", "Public": true, "Firm": s.publicFirmDetails(r.Context()), "Message": publicOffMessage})
+			s.publicClosed(w, r, http.StatusOK)
 			return
 		}
 		if s.limited(w, r) {
@@ -119,7 +117,7 @@ func (s *Server) publicPage(w http.ResponseWriter, r *http.Request, tmpl, title,
 		s.fail(w, r, err)
 		return
 	}
-	s.renderPublicStep(w, r, tmpl, title, step, tok, csrf)
+	s.renderPublicStep(w, r, tmpl, step, tok, csrf)
 
 }
 
@@ -151,7 +149,7 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !truth(m, "consent") {
-		s.fail(w, r, unprocessable("Check the consent box to continue.", nil))
+		s.fail(w, r, unprocessable("Please read the note beside the last box, then check it to continue.", nil))
 		return
 	}
 	stg, err := s.settings(r.Context())
@@ -170,7 +168,7 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len([]rune(str(m, "situation"))) > limit {
-		s.fail(w, r, unprocessable("Your description is too long. Shorten it and try again.", nil))
+		s.fail(w, r, unprocessable("That's a little more than we can take here. Please shorten it. You can tell us the rest when we meet.", nil))
 		return
 	}
 	if err := s.validatePublicPracticeArea(r.Context(), str(m, "practice_area_id")); err != nil {
@@ -179,7 +177,7 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 	}
 	if dob := str(m, "other_party_date_of_birth"); dob != "" {
 		if _, err := time.Parse(time.DateOnly, dob); err != nil {
-			s.fail(w, r, unprocessable("Enter the other party's date of birth as a valid date.", nil))
+			s.fail(w, r, unprocessable("Please check their date of birth, or leave it empty.", nil))
 			return
 		}
 	}
@@ -445,7 +443,7 @@ func (s *Server) publicPay(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if lead.ConsentV == "" {
-		s.fail(w, r, unprocessable("Check the consent box to continue.", nil))
+		s.fail(w, r, unprocessable("Please read the note beside the last box, then check it to continue.", nil))
 		return
 	}
 	var p leadPayload
@@ -675,7 +673,7 @@ func (s *Server) payPublic(ctx context.Context, lead leadRow, p leadPayload, m m
 		}
 		if receipt.Status == "declined" {
 			approved = false
-			return nil, &inputError{Status: http.StatusPaymentRequired, Code: "card_declined", Msg: "The card was declined. Please contact the firm."}
+			return nil, &inputError{Status: http.StatusPaymentRequired, Code: "card_declined", Msg: "Your card wasn't approved. Please call us and we'll work it out with you."}
 		}
 		if receipt.Status != "approved" {
 			return nil, conflictErr("payment_pending", "The processor is confirming this card attempt. Retry with the same key; do not pay again.", nil)
@@ -876,7 +874,7 @@ func (s *Server) publicPost(w http.ResponseWriter, r *http.Request) bool {
 	} else {
 		on, err := s.publicOn(r.Context())
 		if err != nil || !on {
-			s.fail(w, r, &inputError{Status: http.StatusForbidden, Code: "public_off", Msg: "Public intake is unavailable. Call the firm to arrange a consultation."})
+			s.fail(w, r, &inputError{Status: http.StatusForbidden, Code: "public_off", Msg: "We aren't booking online right now. Please call us and we'll find a time together."})
 			return false
 		}
 		if s.limited(w, r) {

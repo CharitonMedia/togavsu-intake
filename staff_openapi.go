@@ -45,6 +45,26 @@ func staffOperation(rt route, op map[string]any, params []map[string]any) {
 	switch rt.Path {
 	case "/api/settings/status":
 		response = staffObject(staffSchema{"practice_areas_available": boolean, "message": text, "consult_fees_available": boolean, "consult_fees_message": text, "consult_fees": staffObject(staffSchema{"enabled": boolean, "standard_cents": staffSchema{"type": []string{"integer", "null"}}, "emergency_cents": staffSchema{"type": []string{"integer", "null"}}, "currency": text})}, "practice_areas_available", "message", "consult_fees")
+	case "/api/client-words":
+		word := staffObject(staffSchema{"key": text, "page": text, "label": text, "default": text, "words": staffSchema{"type": "string", "description": "What the firm wrote. Empty means clients read the default."}, "long": boolean}, "key", "page", "label", "default", "words")
+		response = staffObject(staffSchema{"data": staffArray(word)}, "data")
+		if rt.Method == "POST" {
+			texts := staffSchema{}
+			for _, w := range clientWordList {
+				texts[w.Key] = staffSchema{"type": "string", "description": w.Page + ": " + w.Label}
+			}
+			request = staffObject(texts)
+			response = staffObject(staffSchema{"saved": boolean, "message": text}, "saved")
+		}
+	case "/api/client-areas":
+		fields := staffSchema{"practice_area_id": text, "title": text, "about": text, "place": integer, "hidden": boolean}
+		if rt.Method == "POST" {
+			request = staffObject(fields, "practice_area_id")
+			response = staffObject(staffSchema{"practice_area_id": text, "saved": boolean}, "practice_area_id", "saved")
+			break
+		}
+		fields["practice_area"], fields["suggested_about"] = text, text
+		response = staffObject(staffSchema{"data": staffArray(staffObject(fields, "practice_area_id", "practice_area"))}, "data")
 	case "/api/public-preview":
 		request = staffObject(staffSchema{})
 		response = staffObject(staffSchema{"url": text, "expires_at": stamp}, "url", "expires_at")

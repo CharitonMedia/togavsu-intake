@@ -90,7 +90,7 @@ func TestLayoutCustomizeSkipsPanelsNotDrawn(t *testing.T) {
 	core := arrangementCore(t, layoutSettings, nil)
 	defer core.Close()
 	body := draw(core)
-	if got := strings.Join(panelOrder(body), " "); got != "online fees" {
+	if got := strings.Join(panelOrder(body), " "); got != "online areas words fees" {
 		t.Fatalf("staff settings panels %q", got)
 	}
 	fees := panelHTML(body, "fees")

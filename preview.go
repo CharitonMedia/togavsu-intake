@@ -175,7 +175,7 @@ func (s *Server) previewState(ctx context.Context) (leadRow, leadPayload, error)
 
 // previewQuestionnaire checks the answers as a client's are checked and keeps none of them.
 func (s *Server) previewQuestionnaire(w http.ResponseWriter, r *http.Request, st modulekit.StepToken, submit bool) {
-	lead, _, err := s.previewState(r.Context())
+	lead, p, err := s.previewState(r.Context())
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -208,7 +208,8 @@ func (s *Server) previewQuestionnaire(w http.ResponseWriter, r *http.Request, st
 		writeJSON(w, http.StatusOK, map[string]any{"lead_id": lead.ID, "state": "preview"})
 		return
 	}
-	data := map[string]any{"Title": "Thank you", "Public": true, "Firm": s.publicFirmDetails(r.Context()), "Token": stepString(r), "Lead": lead.ID, "Preview": previewNotice}
+	data := map[string]any{"Public": true, "Firm": s.publicFirmDetails(r.Context()), "Token": stepString(r), "Lead": lead.ID, "Preview": previewNotice}
+	s.pageWords(r.Context(), data, "done", data["Firm"].(publicFirm), consultFees{}, p)
 	if left {
 		data["DocumentsNote"] = publicDocumentsNote
 	}

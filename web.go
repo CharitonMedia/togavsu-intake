@@ -207,17 +207,22 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		_ = r.ParseForm()
 		pages := map[string]string{"/api/public/lead": "triage", "/api/public/book": "booking", "/api/public/pay": "payment", "/api/public/questionnaire": "questionnaire", "/api/public/questionnaire/answers": "questionnaire"}
 		if page := pages[r.URL.Path]; page != "" && s.tokenOK(r) {
-			ctx := context.WithValue(r.Context(), publicProblemKey{}, publicFormProblem{Status: status, Message: fmt.Sprint(body["message"]), Code: str(body, "code"), Issues: body["issues"]})
+			ctx := context.WithValue(r.Context(), publicProblemKey{}, publicFormProblem{Status: status, Message: kindProblem(str(body, "code"), fmt.Sprint(body["message"])), Code: str(body, "code"), Issues: body["issues"]})
 			ctx = withPublicStep(ctx, r.Header.Get(modulekit.PublicStepHeader))
 			csrf, csrfErr := s.csrfFor(ctx, stepString(r))
 			if csrfErr == nil {
-				s.renderPublicStep(w, r.WithContext(ctx), "public_"+page, publicTitles[page], page, stepString(r), csrf)
+				s.renderPublicStep(w, r.WithContext(ctx), "public_"+page, page, stepString(r), csrf)
 				return
 			}
 		}
 	}
 	if public && browserForm || wantsPage(r) != "" || (r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/")) {
-		s.render(w, status, "error", map[string]any{"Status": status, "Body": body, "Context": contextToken(r), "Public": public})
+		data := map[string]any{"Status": status, "Body": body, "Context": contextToken(r), "Public": public}
+		if public {
+			data["Title"], data["Firm"] = "Let's try that again", s.publicFirmDetails(r.Context())
+			data["Problem"], data["Code"] = kindProblem(str(body, "code"), fmt.Sprint(body["message"])), str(body, "code")
+		}
+		s.render(w, status, "error", data)
 		return
 	}
 	writeJSON(w, status, body)
@@ -335,12 +340,7 @@ func pageTemplates() (*template.Template, error) {
 		"statusLabel":  intakeStatusLabel,
 		"money":        money,
 		"phone":        showPhone,
-		"emergencyValue": func(on bool) string {
-			if on {
-				return "true"
-			}
-			return ""
-		},
+		"clientCSS":    clientCSS,
 		"link": func(ctx, p string) string {
 			u, _ := url.Parse(p)
 			q := u.Query()

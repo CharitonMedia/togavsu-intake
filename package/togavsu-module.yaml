@@ -293,6 +293,10 @@ layout_pages:
     panels:
       - id: online
         title: Online intake
+      - id: areas
+        title: What clients can ask for help with
+      - id: words
+        title: Words clients read
       - id: fees
         title: Consultation fees
       - id: module
@@ -427,9 +431,19 @@ help:
 
         An admin clicks **See what clients see** on Intake home or in Intake settings. Your online intake opens in a new tab, from the first page to the questionnaire, whether or not it's turned on. It shows your real practice areas, fees, and open times. Type made-up details. No card is charged, no time is booked, no one is emailed, and what you typed is deleted within a day. The yellow bar at the top of each page says it's a preview.
 
+        ### Put the pages in your own words
+
+        An admin opens **Intake settings**. **Words clients read** has every heading, introduction, and question on the pages clients see, and the opening and closing of the confirmation email. Write over any of them and press **Save the words**. Clear a box to go back to the words Intake came with.
+
+        Write `{firm}` for your firm's name, `{first}` for the client's first name, `{fee}` and `{emergency_fee}` for your prices, and `{zone}` for your time zone, and Intake fills them in. In **What to expect**, each line is one step, and a step that names a price is left out when you don't charge.
+
+        **What clients can ask for help with** is your practice areas as clients read them. Give one a plainer name or a few words about it, put the ones you want first at the top, or leave one off. Your practice areas themselves don't change.
+
+        The color of the buttons is **Color of the buttons and marks on the pages clients see**, under Settings on the Intake card in [Administrative > Modules and marketplace](/admin?tab=modules).
+
         ### What a visitor does in online intake
 
-        They give their name, email, phone, and address, pick a practice area, and say what happened. Then they choose in person, telephone, or video, pick a time, and pay by card if the firm charges a fee. Last, they answer the general questionnaire.
+        They give their name, email, phone, and address, pick what they want help with, and can say what happened. Then they choose in person, telephone, or video, pick a time, and pay by card if the firm charges a fee. Last, they answer the general questionnaire.
 
         If they miss a required question, the page comes back with their answers kept and the missed question marked.
 
@@ -465,9 +479,9 @@ help:
 
         ### If online intake or payment stops working
 
-        - "Public intake is unavailable. Call the firm to arrange a consultation.": **Public intake flow on** isn't ticked, or no practice area is active. **Intake settings** says which.
+        - "We aren't booking online right now.": **Public intake flow on** isn't ticked, or no practice area is active. **Intake settings** says which.
         - "No times available. Choose another format.": the calendar is full, or the booking days and hours are too tight.
-        - "This page expired. Go back to the start and try again.": the visitor waited too long between steps, 30 minutes by default.
+        - "This page was open for a while": the visitor waited too long between steps, 30 minutes by default.
         - Cards keep failing: admins get a payment outage notice. Check LawPay in [Administrative > Payments](/admin?tab=payments).
 
         A visitor told "do not pay again" may or may not have been charged. Don't take another card. Look at the entry under **Unfinished**: if the card was approved, finish the booking for them. If it has no final answer, an admin checks LawPay first, as in "When a card has no final answer".
@@ -563,7 +577,7 @@ help:
       keywords: [intake settings, consultation length, default attorney, referral source list, country code, billing type, booking rules, office hours, video host, page size, set up intake, hourly or flat]
       covers: [/modules/intake/tabs/settings]
       body: |
-        **Intake settings**, linked from Intake home, shows how intake is set up: whether online intake is ready, whether consultation fees are on, and the two prices. You can't change anything on that page. An admin changes the numbers in two places.
+        **Intake settings**, linked from Intake home, shows how intake is set up: whether online intake is ready, whether consultation fees are on, and the two prices. An admin also writes the words clients read there, and the list of what they can ask for help with. The numbers are changed in two places.
 
         ### Change consultation fees
 
@@ -746,6 +760,10 @@ settings:
     label: Privacy policy web address (https; shown on the public pages and beside the consent box)
     type: string
     default: ""
+  - key: client_page_color
+    label: Color of the buttons and marks on the pages clients see, such as #9b5530. Leave it empty to use your client portal's color
+    type: string
+    default: "#9b5530"
 notifications:
   - kind: followup
     label: Intake follow-up

@@ -217,7 +217,7 @@ func TestStaffFix1FormMessages(t *testing.T) {
 	f.set(t, "first_name", "Avery")
 	f.set(t, "phone", "bad")
 	bad := k.want(k.submitStaffForm(f), http.StatusUnprocessableEntity)
-	if !strings.Contains(bad.Body, "Enter the phone number with area code, like 660-555-0123.") {
+	if !strings.Contains(bad.Body, "Please enter the phone number with its area code, like 660-555-0123.") {
 		t.Fatal("missing phone instruction")
 	}
 	f.set(t, "phone", k.phone())

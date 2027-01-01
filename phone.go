@@ -130,7 +130,7 @@ func normalizeE164(raw string) (string, error) {
 
 func normalizePhone(raw, country string) (string, error) {
 	raw = strings.TrimSpace(raw)
-	message := "Enter the phone number with area code, like 660-555-0123."
+	message := "Please enter the phone number with its area code, like 660-555-0123."
 	var b strings.Builder
 	for i, r := range raw {
 		switch {

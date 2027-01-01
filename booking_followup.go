@@ -240,9 +240,17 @@ func (s *Server) confirmationRequest(ctx context.Context, tok, event, contact, m
 	}
 	var start time.Time
 	var format string
-	if err := s.c.DB.QueryRowContext(ctx, `SELECT starts_at,format FROM bookings WHERE calendar_event_id=$1`, event).Scan(&start, &format); err != nil {
+	var payload sql.NullString
+	if err := s.c.DB.QueryRowContext(ctx, `SELECT b.starts_at,b.format,l.payload_json FROM bookings b LEFT JOIN leads l ON l.id=b.lead_id WHERE b.calendar_event_id=$1`, event).Scan(&start, &format, &payload); err != nil {
 		return "", err
 	}
+	var person leadPayload
+	if payload.Valid {
+		if err := json.Unmarshal([]byte(payload.String), &person); err != nil {
+			return "", err
+		}
+	}
+	words := s.clientWords(ctx, map[string]string{"firm": firm.Name, "first": person.First})
 	location, _, err := s.calendarVideoLink(ctx, tok, event)
 	if err != nil {
 		return "", err
@@ -250,11 +258,11 @@ func (s *Server) confirmationRequest(ctx context.Context, tok, event, contact, m
 	if location == "" {
 		switch format {
 		case "in_person":
-			location = firstNonEmpty(firm.Address, "The firm will confirm the location.")
+			location = firstNonEmpty(firm.Address, "We'll confirm where with you.")
 		case "telephone":
-			location = "The firm will call you."
+			location = "We'll call you."
 		case "video":
-			location = firstNonEmpty(location, "The firm will send the video link.")
+			location = firstNonEmpty(location, "We'll send you the video link.")
 		}
 	}
 	paid := "no charge"
@@ -264,24 +272,29 @@ func (s *Server) confirmationRequest(ctx context.Context, tok, event, contact, m
 	if method == "card" || method == "check" || method == "cash" {
 		paid = money(fee)
 	}
-	text := firm.Name + "\nConsultation Confirmed\nDate and time: " + start.In(loc).Format("Monday, January 2, 2006 at 3:04 PM MST") + " (" + loc.String() + ")\nFormat: " + strings.ReplaceAll(format, "_", " ") + "\nLocation: " + location + "\nAmount paid: " + paid + "."
+	greeting := "Hello,"
+	if person.First != "" {
+		greeting = "Hi " + person.First + ","
+	}
+	text := greeting + "\n\n" + words["mail_opening"] + "\n\nDate and time: " + start.In(loc).Format("Monday, January 2, 2006 at 3:04 PM MST") + " (" + loc.String() + ")\nFormat: " + strings.ReplaceAll(format, "_", " ") + "\nLocation: " + location + "\nAmount paid: " + paid + "."
 	if method == "unpaid" {
-		text += "\nThe consultation fee is due. The firm will contact you."
+		text += "\nThe consultation fee is due. We'll contact you about it."
+	}
+	switch {
+	case portal == "created" && portalMail == "sent":
+		text += "\n\nYour sign-in details arrive in a separate email from the firm."
+	case portal == "created":
+		text += "\n\nWe'll help you sign in to our client portal."
+	case portal == portalExisting:
+		text += "\n\nYou can see this matter in our client portal. Sign in with your usual email. If you haven't signed in before, we'll help you."
+	case portal == portalEmailInUse:
+		text += "\n\nWe'll contact you about signing in to our client portal."
+	}
+	text += "\n\n" + words["mail_closing"] + "\n\n" + firm.Name
+	if firm.Phone != "" {
+		text += "\n" + showPhone(firm.Phone)
 	}
 	body := map[string]any{"subject": firm.Name + ": Consultation Confirmed", "text": text, "matter_id": matter, "to_contact_ids": []string{contact}}
-	if portal == "created" {
-		if portalMail == "sent" {
-			body["text"] = text + "\nYour sign-in details arrive in a separate email from the firm."
-		} else {
-			body["text"] = text + "\nThe firm will help you sign in."
-		}
-	}
-	if portal == portalExisting {
-		body["text"] = text + "\nSign in to your client portal with your usual email to see this matter. If you haven't signed in before, the firm will help you."
-	}
-	if portal == portalEmailInUse {
-		body["text"] = text + "\nThe firm will contact you about signing in to the client portal."
-	}
 	if portal == portalMade || portal == "created" || portal == "conflict" || portal == portalExisting {
 		body["link_path"] = "/portal/intake/questionnaire?matter_id=" + matter
 	}

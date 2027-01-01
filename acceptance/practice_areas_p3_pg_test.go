@@ -47,7 +47,7 @@ func TestPass3NoActivePracticeAreas(t *testing.T) {
 	p := k.public("pass3-no-areas")
 	for _, path := range []string{"/p/intake/start", "/p/intake/triage"} {
 		page := k.want(p.browser("GET", path, nil), http.StatusOK)
-		if !strings.Contains(html.UnescapeString(page.Body), "Online intake isn't available right now. Please call the firm.") || len(staffForms(page.Body)) != 0 {
+		if !strings.Contains(html.UnescapeString(page.Body), "We aren't booking online right now, but we'd still like to hear from you.") || len(staffForms(page.Body)) != 0 {
 			t.Fatal(page.Body)
 		}
 	}
@@ -83,7 +83,7 @@ func TestPass3InactivePracticeAreaRefused(t *testing.T) {
 	k.Admin.Must(http.StatusOK, "PATCH", "/api/v1/practice-areas/"+other, map[string]any{"active": false})
 	beforeM, beforeP := k.matters(), k.payments()
 	page := k.want(p.browser("POST", "", &form), http.StatusUnprocessableEntity)
-	if !strings.Contains(html.UnescapeString(page.Body), "That practice area isn't available. Choose another area or call the firm.") || !strings.Contains(page.Body, form.values.Get("email")) {
+	if !strings.Contains(html.UnescapeString(page.Body), "We can't take that one online right now. Please choose another, or call us.") || !strings.Contains(page.Body, form.values.Get("email")) {
 		t.Fatal(page.Body)
 	}
 	choices := publicAreaChoicesP3(page.Body)

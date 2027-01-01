@@ -53,7 +53,7 @@ func TestPackageCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pkg.Manifest.ID != ID || pkg.Manifest.Version != Version || len(ms) != 31 {
+	if pkg.Manifest.ID != ID || pkg.Manifest.Version != Version || len(ms) != 32 {
 		t.Fatalf("checked %s %s with %d migrations", pkg.Manifest.ID, pkg.Manifest.Version, len(ms))
 	}
 	entries, err := modulekit.ParsePending(f[modulekit.PendingFile])
@@ -71,7 +71,7 @@ func TestBuildSignVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ms, err := modulekit.CheckPackage(raw); err != nil || len(ms) != 31 {
+	if _, ms, err := modulekit.CheckPackage(raw); err != nil || len(ms) != 32 {
 		t.Fatalf("check package: %d migrations, %v", len(ms), err)
 	}
 	pub, priv, err := ed25519.GenerateKey(nil)

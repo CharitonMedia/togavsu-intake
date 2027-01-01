@@ -195,7 +195,7 @@ func TestPass4PublicDetailsPortalAndConfirmation(t *testing.T) {
 		}
 	}
 	mails := confirmationMailsP4(k)
-	if len(mails) != 1 {
+	if len(mails) != 1 || !strings.Contains(mails[0], "Hi Avery,") {
 		t.Fatal(mails)
 	}
 	var at time.Time
@@ -222,7 +222,7 @@ func TestPass4PublicOptionalScopes(t *testing.T) {
 	page := k.want(p.browser("POST", "", &f), 200)
 	f = publicFormP2(t, page.Body, "/p/intake/api/public/pay")
 	page = k.want(p.browser("POST", "", &f), 200)
-	if !strings.Contains(page.Body, "appointment is confirmed") || k.moduleString(`SELECT step_reached FROM leads WHERE id=$1`, lead) != "booked" {
+	if !strings.Contains(page.Body, "on our calendar") || k.moduleString(`SELECT step_reached FROM leads WHERE id=$1`, lead) != "booked" {
 		t.Fatal(page.Body)
 	}
 	if k.moduleString(`SELECT fee_status FROM leads WHERE id=$1`, lead) != "fee due" || k.moduleString(`SELECT status FROM booking_confirmations`) != "not_sent" {
@@ -281,7 +281,7 @@ func TestPass4StaffConfirmation(t *testing.T) {
 				if scenario == "no charge" {
 					paid = "no charge"
 				}
-				for _, v := range []string{"Example Law LLC", "telephone", "The firm will call you.", paid, "/portal/intake/questionnaire?matter_id="} {
+				for _, v := range []string{"Example Law LLC", "we look forward to meeting you", "telephone", "We'll call you.", paid, "/portal/intake/questionnaire?matter_id="} {
 					if !strings.Contains(mails[0], v) {
 						t.Fatal(v, mails[0])
 					}

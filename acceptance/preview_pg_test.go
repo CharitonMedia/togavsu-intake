@@ -55,7 +55,7 @@ func TestPublicPreviewWalk(t *testing.T) {
 			k.coreFees(mode == "fees", 16300, 42700)
 			p := k.public("preview-browser")
 			off := k.want(p.browser("GET", "/p/intake/start", nil), 200)
-			if !strings.Contains(off.Body, "Online intake isn&#39;t open right now") {
+			if !strings.Contains(off.Body, "We aren&#39;t booking online right now") {
 				t.Fatal(off.Body)
 			}
 			if r := k.do(coretest.Staff, "POST", "/api/public-preview", "", map[string]any{}); r.Code != 403 {

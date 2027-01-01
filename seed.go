@@ -25,7 +25,7 @@ func SeedForm() forms.Form {
 					{ID: "first_name", Type: forms.TypeText, Label: "First name", Required: req},
 					{ID: "last_name", Type: forms.TypeText, Label: "Last name", Required: req},
 					{ID: "date_of_birth", Type: forms.TypeDate, Label: "Date of birth", AllowUnknown: unknown},
-					{ID: "ssn", Type: forms.TypeMasked, Label: "Social Security number", Help: "Optional. Stored sealed.", SecretKey: "intake-ssn"},
+					{ID: "ssn", Type: forms.TypeMasked, Label: "Social Security number", Help: "Only if you'd like to share it now. We store it locked.", SecretKey: "intake-ssn"},
 					{ID: "already_represented", Type: forms.TypeBoolean, Label: "Do you already have a lawyer for this?"},
 				}},
 				{ID: "contact", Title: "Contact details", Fields: []forms.Field{
@@ -34,17 +34,17 @@ func SeedForm() forms.Form {
 					{ID: "address", Type: forms.TypeAddress, Label: "Mailing address"},
 				}},
 				{ID: "other_people", Title: "Other people involved", Fields: []forms.Field{
-					{ID: "others", Type: forms.TypeRepeating, Label: "Anyone else involved, for a conflict check", Fields: []forms.Field{
+					{ID: "others", Type: forms.TypeRepeating, Label: "Anyone else involved, for a conflict check", Help: "Naming someone here doesn't contact them.", Fields: []forms.Field{
 						{ID: "name", Type: forms.TypeText, Label: "Name"},
 						{ID: "relationship", Type: forms.TypeText, Label: "How they are involved"},
 					}},
 				}},
 				{ID: "what_happened", Title: "What happened", Fields: []forms.Field{
-					{ID: "situation", Type: forms.TypeTextarea, Label: "What happened, in your own words", Required: req},
+					{ID: "situation", Type: forms.TypeTextarea, Label: "What happened, in your own words", Help: "There's no wrong way to tell it. Start wherever makes sense to you.", Required: req},
 					{ID: "when_happened", Type: forms.TypeDate, Label: "When did it happen?", AllowUnknown: unknown},
 				}},
 				{ID: "deadlines", Title: "Deadlines and court dates", Fields: []forms.Field{
-					{ID: "deadline", Type: forms.TypeTextarea, Label: "Deadlines you know about", AllowUnknown: unknown},
+					{ID: "deadline", Type: forms.TypeTextarea, Label: "Deadlines you know about", Help: "If a letter or court paper gave you a date, put it here.", AllowUnknown: unknown},
 					{ID: "court_date", Type: forms.TypeDate, Label: "A court date you know about", AllowUnknown: unknown},
 				}},
 				{ID: "documents", Title: "Documents you have", Fields: []forms.Field{
