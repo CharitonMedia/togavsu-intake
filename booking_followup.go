@@ -180,13 +180,12 @@ func (s *Server) publicBookingFollowup(ctx context.Context, lead leadRow, p lead
 		s.c.Log.Print("intake: booked consultation follow-up lookup failed")
 	}
 	out := map[string]any{"portal_status": status, "portal_reason": reason, "portal_mail_status": mail, "confirmation_status": mailStatus, "confirmation_reason": mailReason}
-	inPortal := p.Again != "" && status == portalExisting
 	if choose == "" && status == "created" && (p.Free || p.SameDay != "") {
-		choose, inPortal = s.passwordLink(ctx, lead)
+		choose = s.passwordLink(ctx, lead.ID)
 	}
 	if to := s.choosePassword(ctx, lead, p, choose); to != "" {
 		out["choose_password_path"] = to
-	} else if inPortal {
+	} else if p.Again != "" && status == portalExisting {
 		if err := s.ensurePublicQuestionnaire(ctx, lead, p); err != nil {
 			s.c.Log.Print("intake: the questionnaire for the portal was not ready; the client answers on the website")
 		} else {
