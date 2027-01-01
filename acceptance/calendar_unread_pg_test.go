@@ -31,7 +31,7 @@ func TestNoTimesAndNoChargeWhileACalendarCantBeRead(t *testing.T) {
 	k.Install(k.signed)
 	k.ApproveAll("intake")
 	k.firm()
-	k.setFee()
+	k.enablePublic()
 	ctl := &payCtl{}
 	k.installProcessor(ctl)
 	p := k.public("SyntheticUnread/2027")
