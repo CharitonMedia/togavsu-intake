@@ -474,7 +474,9 @@ help:
 
         They give their name, email, phone, and address, pick what they want help with, and can say what happened. Then they choose in person, telephone, or video, pick a time, and pay by card if the firm charges a fee, all on one page. Last, they answer your questionnaire, one part at a time. A follow-up question shows when an answer calls for it. They can go to any part, answers are saved as they type, and they look everything over before sending it.
 
-        Once they book, a new client chooses a password for your client portal and answers the questionnaire there, with their details filled in and boxes for their documents. To keep everyone on the website instead, turn off **New clients choose a portal password right after booking online** on the Intake card. A returning client, and anyone who booked from a link you emailed, answers on the website.
+        Once they book, a new client chooses a password for your client portal and answers the questionnaire there, with their details filled in and boxes for their documents. To keep everyone on the website instead, turn off **New clients choose a portal password right after booking online** on the Intake card. Someone you approved for a same-day visit or after reading their case gets the same page once they pick a time. A returning client answers on the website, or in the portal if that's where they came from.
+
+        A client signed in to the portal can book another visit from **Your questionnaire**. The booking page opens with their name, email, phone, and address filled in, and the new matter goes on the contact they already have. If they type someone else's name, it's treated as a new person. The link shows only while online booking is on.
 
         To leave out the question about who else is involved, turn off **Ask people booking online who else is involved** on the Intake card. To let people skip what they need help with, name a practice area under **Practice area, by name, for people booking online who don't say what they need**.
 
@@ -598,6 +600,12 @@ help:
         One kind of help can mean several forms: a business client may be starting an LLC or a nonprofit. Under **Choices before the questions**, open the practice area and write what the client reads, a few more words if you like, and the form each one leads to. After booking, the client ticks what they need and gets the questions for it. Someone who ticks two gets one questionnaire with the questions of both, and anything the two share is asked once. Staff see it under both names, and it is listed with your archived forms. Someone whose kind of help has neither a form nor choices picks from every choice you offer, or **None of these**, which leads to the general questionnaire. To leave **None of these** out, turn off **also offer None of these** on the Intake card. A client who closes the page before choosing is asked again in the portal.
 
         To see it as a client does, press **See what clients see** on the Intake home page.
+
+        ### Read a case before you offer a time
+
+        For some kinds of help you may want to read the case first. On **Intake forms**, open the practice area under the part about reading cases first and pick the form people fill in. They send their case, get an email that it arrived, and wait. You accept or decline from Intake home. Someone you accept gets a link to pick a time for a free consultation.
+
+        If those people have a deadline, such as time to appeal a decision, save the form first, then pick the date question it runs from. Under **How long they have**, write `120 days`, or one answer on each line, such as `Regional Office = 1 year`, and pick the question those answers belong to. Cases that run out first go to the top of your list, marked **Deadline passed**, **Critical**, **Urgent**, **Soon**, or **In time**. **Check the deadline** means their answers don't say. It's an estimate from what they typed, so check it against their papers. They never see it. The Intake card sets how many days count as critical, urgent, and soon.
 
         Forms are for information a person can give on a website. Document questions are left out online, because visitors aren't signed in.
 
