@@ -1,6 +1,7 @@
 package acceptance
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -73,11 +74,8 @@ func TestOnlineChoicesPickTheForm(t *testing.T) {
 	q.values.Set("at_screen", "charity-1")
 	q.values.Del("_return")
 	q.action = savePath
-	kept := k.want(p.postNoCookies(q), http.StatusOK)
-	if k.str(kept, "step_token") == "" {
-		t.Fatal(kept.Body)
-	}
-	again := k.want(p.browser("GET", "/p/intake/questionnaire?"+url.Values{"lead": {lead}, "step_token": {k.str(kept, "step_token")}}.Encode(), nil), http.StatusOK)
+	next := answered(t, k.want(p.postNoCookies(q), http.StatusOK))["step_token"]
+	again := k.want(p.browser("GET", "/p/intake/questionnaire?"+url.Values{"lead": {lead}, "step_token": {next}}.Encode(), nil), http.StatusOK)
 	if !strings.Contains(again.Body, `value="Kept as typed"`) || !strings.Contains(again.Body, `data-at="charity-1"`) {
 		t.Fatal(again.Body)
 	}
@@ -122,20 +120,34 @@ func TestVisitCorrectsItsLead(t *testing.T) {
 		f.set(t, name, value)
 	}
 	f.values.Del("_return")
-	first := k.want(p.postNoCookies(f), http.StatusCreated)
-	lead := k.str(first, "lead_id")
+	first := answered(t, k.want(p.postNoCookies(f), http.StatusCreated))
+	lead := first["lead_id"]
 	f.set(t, "first_name", "Aubrey")
 	f.values.Set("lead_id", lead)
 	if code := p.postNoCookies(f).Code; code != http.StatusUnauthorized {
 		t.Fatal("another visit's token corrected the lead", code)
 	}
-	f.values.Set("step_token", k.str(first, "step_token"))
-	f.values.Set("module_csrf", k.str(first, "csrf"))
-	second := k.want(p.postNoCookies(f), http.StatusCreated)
-	if k.str(second, "lead_id") != lead || !strings.Contains(k.moduleString(`SELECT payload_json FROM leads WHERE id=$1`, lead), `"first":"Aubrey"`) {
-		t.Fatal(second.Body)
+	f.values.Set("step_token", first["step_token"])
+	f.values.Set("module_csrf", first["csrf"])
+	second := answered(t, k.want(p.postNoCookies(f), http.StatusCreated))
+	if second["lead_id"] != lead || !strings.Contains(k.moduleString(`SELECT payload_json FROM leads WHERE id=$1`, lead), `"first":"Aubrey"`) {
+		t.Fatal(second)
 	}
 	if n := k.moduleString(`SELECT count(*)::text FROM leads`); n != "1" {
 		t.Fatal(n)
 	}
+}
+
+// answered reads a browser script's answer, leaving out what isn't text.
+func answered(t *testing.T, r coretest.Resp) map[string]string {
+	t.Helper()
+	var all map[string]any
+	if err := json.Unmarshal([]byte(r.Body), &all); err != nil {
+		t.Fatal(err, r.Body)
+	}
+	out := map[string]string{}
+	for key, value := range all {
+		out[key], _ = value.(string)
+	}
+	return out
 }

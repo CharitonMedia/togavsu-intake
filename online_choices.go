@@ -200,7 +200,7 @@ func (s *Server) keepChoice(ctx context.Context, lead, form string) error {
 // opens the questionnaire in the portal.
 func (s *Server) portalChoices(ctx context.Context, send string) ([]choiceGroup, error) {
 	lead, err := s.loadLead(ctx, send)
-	if isCode(err, "not_found") {
+	if isInputCode(err, "not_found") {
 		return nil, nil
 	}
 	var p leadPayload
