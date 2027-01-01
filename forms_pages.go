@@ -140,6 +140,10 @@ func (s *Server) formsPage(w http.ResponseWriter, r *http.Request, v viewer) {
 		}
 		d["Settings"] = settings
 	}
+	if d["Online"], err = s.onlineForms(r.Context()); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	// The fresh general questionnaire is also available for firms to inspect before copying.
 	d["Seed"] = template.HTML(renderDef(SeedForm(), forms.AudienceStaff))
 	s.renderScreen(w, r, v, http.StatusOK, "forms", layoutForms, r.URL.Path, d, false)

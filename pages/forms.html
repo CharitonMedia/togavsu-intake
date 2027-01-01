@@ -38,6 +38,10 @@
 <table><thead><tr><th>Form</th><th>Current version</th><th>Created</th><th>Updated</th><th>State</th></tr></thead><tbody>
 {{range .Forms}}<tr><td><a href="{{link $.Context (printf "/forms/%s" .id)}}">{{.title}}</a></td><td>{{.version}}</td><td>{{.created_at}}</td><td>{{.updated_at}}</td><td>{{if .archived}}Archived{{else}}Active{{end}}</td></tr>{{end}}
 </tbody></table>{{end}}
+{{define "forms.online"}}<p>People who book online answer the form picked here for the help they asked for. With none picked, they answer the general questionnaire.</p>
+<table><thead><tr><th>Practice area</th><th>Form they answer</th></tr></thead><tbody>
+{{range $area := .Online}}<tr><td>{{.AreaName}}</td><td>{{if $.Admin}}<form method="post" action="{{prefix}}/api/online-forms" class="inline"><input type="hidden" name="context" value="{{$.Context}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="_return" value="/forms"><input type="hidden" name="practice_area_id" value="{{.AreaID}}"><select name="form_id" aria-label="Form for {{.AreaName}}"><option value="">{{if .AreaID}}Same as any other area{{else}}General questionnaire{{end}}</option>{{range $.Forms}}{{if not .archived}}<option value="{{.id}}" {{if eq .id $area.FormID}}selected{{end}}>{{.title}}</option>{{end}}{{end}}</select> <button type="submit">Save</button></form>{{else if .FormName}}{{.FormName}}{{else if .AreaID}}Same as any other area{{else}}General questionnaire{{end}}</td></tr>{{end}}
+</tbody></table>{{end}}
 {{define "forms.seed"}}<details><summary>General intake questionnaire</summary>{{.Seed}}</details>{{end}}
 {{define "forms.module"}}{{if .Admin}}<details><summary>Current module settings</summary><dl>{{range $key, $value := .Settings}}<dt>{{$key}}</dt><dd>{{$value}}</dd>{{end}}</dl></details>{{end}}{{end}}
 

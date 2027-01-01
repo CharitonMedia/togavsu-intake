@@ -1,7 +1,7 @@
 # Intake: staff phone intake, public intake flow, and questionnaires with uploads.
 id: intake
 name: Intake
-version: "1.0.8"
+version: "1.0.9"
 author: Chariton Media
 homepage: https://github.com/CharitonMedia/togavsu-intake
 license: Same as Togavsu
@@ -264,6 +264,8 @@ layout_pages:
     panels:
       - id: list
         title: Forms
+      - id: online
+        title: Forms used online
       - id: seed
         title: General intake questionnaire
       - id: module
@@ -519,7 +521,7 @@ help:
       keywords: [form, questionnaire, upload, SSN, form builder, edit questions, custom form, new form, add question, change intake form, conditional question, copy form, archive form, flag rule, required question, track, screen]
       covers: [/modules/intake/tabs/forms]
       body: |
-        **Intake forms** is where an admin builds the firm's questionnaires. Attorneys and staff can read and preview forms, but only admins can change them. Intake comes with one general intake questionnaire, which online intake also uses. A form is made of tracks, each track has screens, and each screen has questions.
+        **Intake forms** is where an admin builds the firm's questionnaires. Attorneys and staff can read and preview forms, but only admins can change them. Intake comes with one general intake questionnaire, which online intake uses until you pick your own. A form is made of tracks, each track has screens, and each screen has questions.
 
         ### Make or change a questionnaire form
 
@@ -530,6 +532,12 @@ help:
         5. Press **Create form** or **Save new version**.
 
         Nothing is saved until you press that last button. Check it with the **Staff**, **Client**, and **Public** previews. Answers you type in a preview aren't saved.
+
+        ### Pick the form people answer online
+
+        On **Intake forms**, **Forms used online** lists your practice areas. Pick a form beside each one and press **Save**. Someone who books online and asks for that kind of help answers that form, one section at a time. **Any other area** covers the areas with no form of their own. To see it as a client does, press **See what clients see** on the Intake home page.
+
+        Forms are for information a person can give on a website. Document questions are left out online, because visitors aren't signed in.
 
         ### What happens to questionnaires already sent
 

@@ -27,6 +27,15 @@ func questionnaireSchemas(rt route, op map[string]any) {
 	if rt.Method == "GET" && strings.Contains(rt.Path, "/answers/{question_id}") {
 		response = obj(map[string]any{"value": map[string]any{"description": "The answer. For an SSN, the full number for attorneys, staff and admins, and ***-**-**** for a client."}, "unknown": boolean, "sealed": boolean, "masked": map[string]any{"type": "string", "description": "An SSN with only its last four digits shown. Attorneys, staff and admins only."}})
 	}
+	if rt.Path == "/api/online-forms" {
+		area := map[string]any{"type": "string", "description": "A core practice area. Empty means any area without a form of its own."}
+		form := map[string]any{"type": "string", "description": "A form that isn't archived. Empty means the general questionnaire Intake comes with."}
+		if rt.Method == "GET" {
+			response = obj(map[string]any{"data": map[string]any{"type": "array", "items": obj(map[string]any{"practice_area_id": area, "practice_area": str, "form_id": form, "form_name": str})}})
+		} else {
+			response = obj(map[string]any{"practice_area_id": area, "form_id": form})
+		}
+	}
 	if rt.Method == "DELETE" {
 		response = obj(map[string]any{"deleted": boolean})
 	}

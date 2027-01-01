@@ -85,6 +85,8 @@ func (s *Server) routes() []route {
 
 		{Method: "POST", Path: "/api/questionnaire-history", Op: "importQuestionnaireHistory", Summary: "Bring over questionnaires clients filled in at the portal the firm used before, finished or not. Nobody is told.", Kind: audAdmin, h: s.historyAPI},
 		{Method: "GET", Path: "/api/forms", Op: "listForms", Summary: "List intake forms", h: s.formsAPI},
+		{Method: "GET", Path: "/api/online-forms", Op: "listOnlineForms", Summary: "The form online visitors answer, by practice area", h: s.onlineFormsAPI},
+		{Method: "POST", Path: "/api/online-forms", Op: "saveOnlineForm", Summary: "Pick the form online visitors answer for one practice area, or for any other area", Kind: audAdmin, h: s.saveOnlineFormAPI},
 		{Method: "POST", Path: "/api/forms", Op: "createForm", Summary: "Create a form", Kind: audAdmin, h: s.createFormAPI},
 		{Method: "GET", Path: "/api/forms/{id}", Op: "getForm", Summary: "Get a form and its current version", h: s.formAPI},
 		{Method: "POST", Path: "/api/forms/{id}", Op: "saveForm", Summary: "Save a new form version; older answers keep their version", Kind: audAdmin, h: s.saveFormAPI},

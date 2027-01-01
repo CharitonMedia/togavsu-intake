@@ -184,7 +184,7 @@ func (s *Server) previewQuestionnaire(w http.ResponseWriter, r *http.Request, st
 		s.fail(w, r, unprocessable("Confirm your appointment first.", nil))
 		return
 	}
-	saved, err := s.publicDefinition(r.Context())
+	saved, err := s.publicDefinition(r.Context(), areaOf(lead))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -215,12 +215,16 @@ func (s *Server) previewQuestionnaire(w http.ResponseWriter, r *http.Request, st
 	s.render(w, http.StatusOK, "public_submitted", data)
 }
 
-// publicDefinition is the questionnaire website visitors answer.
-func (s *Server) publicDefinition(ctx context.Context) (forms.Form, error) {
+// publicDefinition is the questionnaire a website visitor with this practice area answers.
+func (s *Server) publicDefinition(ctx context.Context, area string) (forms.Form, error) {
 	if err := s.ensureSeed(ctx); err != nil {
 		return forms.Form{}, err
 	}
-	_, ver, err := s.formHead(ctx, SeedForm().ID)
+	id, err := s.onlineFormID(ctx, area)
+	if err != nil {
+		return forms.Form{}, err
+	}
+	_, ver, err := s.formHead(ctx, id)
 	if err != nil {
 		return forms.Form{}, err
 	}

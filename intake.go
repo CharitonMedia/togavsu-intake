@@ -26,7 +26,7 @@ import (
 const ID = "intake"
 
 // Version is the module version from the manifest.
-const Version = "1.0.8"
+const Version = "1.0.9"
 
 // Prefix is where the core serves the module's pages.
 const Prefix = "/m/" + ID

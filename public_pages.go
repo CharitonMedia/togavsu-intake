@@ -185,7 +185,7 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		var saved forms.Form
 		var err error
 		if preview {
-			saved, err = s.publicDefinition(ctx)
+			saved, err = s.publicDefinition(ctx, areaOf(lead))
 		} else if err = s.ensurePublicQuestionnaire(r, lead, p); err == nil {
 			saved, _, err = s.sendForm(ctx, lead.ID)
 		}
@@ -290,7 +290,11 @@ func (s *Server) ensurePublicQuestionnaire(r *http.Request, lead leadRow, p lead
 	if err := s.ensureSeed(r.Context()); err != nil {
 		return err
 	}
-	_, ver, err := s.formHead(r.Context(), SeedForm().ID)
+	id, err := s.onlineFormID(r.Context(), areaOf(lead))
+	if err != nil {
+		return err
+	}
+	_, ver, err := s.formHead(r.Context(), id)
 	if err != nil {
 		return err
 	}
