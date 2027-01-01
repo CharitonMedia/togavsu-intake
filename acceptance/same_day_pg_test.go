@@ -98,7 +98,7 @@ func TestSameDayNeedsApproval(t *testing.T) {
 	if strings.Count(home, `data-today="`+lead+`"`) != 1 || !strings.Contains(home, "Approve and send the link") {
 		t.Fatal("the request isn't on Intake home")
 	}
-	if r = k.do(coretest.Client, "POST", "/api/same-day-requests/"+lead+"/approve", "", map[string]any{}); r.Code < 400 {
+	if r = k.do(coretest.ClientRole, "POST", "/api/same-day-requests/"+lead+"/approve", k.Open, map[string]any{}); r.Code < 400 {
 		t.Fatal("a client approved a visit", r.Code)
 	}
 
