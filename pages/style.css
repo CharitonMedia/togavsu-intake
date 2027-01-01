@@ -36,3 +36,4 @@ main:has(.matter-grid), main:has(.page-setups) { max-width: 72rem; }
 .layout-held > summary { cursor: pointer; font-weight: bold; }
 
 .preview { padding: .6rem .8rem; background: #fef3c7; border: 1px solid #b45309; }
+.problem:empty { display: none; }

@@ -13,7 +13,7 @@
 {{if and .Public .Preview}}<p class="preview" role="status">{{.Preview}}</p>{{end}}
 <h1>{{.Title}}</h1>
 {{if .Message}}<p class="note">{{.Message}}</p>{{end}}
-{{if and .Public .Problem}}<p class="problem" data-code="{{.Code}}" role="alert">{{.Problem}}</p><p><a href="/p/intake/start">Go back to the start</a></p>{{end}}
+{{if and .Public .Problem}}<p class="problem" data-code="{{.Code}}" role="alert">{{.Problem}}</p>{{end}}
 {{end}}
 
 {{define "foot"}}</main>
