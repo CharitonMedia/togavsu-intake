@@ -160,7 +160,7 @@ func TestCaseReviewDeclined(t *testing.T) {
 		t.Fatal("declining", raw)
 	}
 	page := k.want(k.do(coretest.Staff, "GET", "/review?lead="+lead, "", nil), 200)
-	if !strings.Contains(page.Body, "Outside what we do") || !strings.Contains(page.Body, "can&#39;t take it on") {
+	if !strings.Contains(page.Body, "Outside what we do") || !strings.Contains(page.Body, "aren&#39;t able to take it on") {
 		t.Fatal(page.Body)
 	}
 	if r := k.do(coretest.Staff, "POST", "/api/case-reviews/"+lead+"/accept", "", map[string]any{}); r.Code != http.StatusConflict {
