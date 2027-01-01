@@ -993,10 +993,6 @@ func (s *Server) knowCaller(ctx context.Context, tok string, in *phoneRequest, r
 	return nil
 }
 
-func sameName(a, b string) bool {
-	return strings.EqualFold(strings.Join(strings.Fields(a), " "), strings.Join(strings.Fields(b), " "))
-}
-
 // phoneCheckAPI asks what a save would ask, before the form takes a card. Nothing is saved.
 func (s *Server) phoneCheckAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 	m, err := formOrJSON(r)
