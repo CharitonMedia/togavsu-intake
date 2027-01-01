@@ -34,6 +34,7 @@ const (
 	layoutForms          = "forms"
 	layoutForm           = "form"
 	layoutAnswers        = "answers"
+	layoutReview         = "review"
 	layoutSettings       = "settings"
 )
 

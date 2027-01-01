@@ -144,6 +144,27 @@
 {{/* One section at a time. steps.js shows this; with no scripts every section is on the page. */}}
 {{define "step_nav"}}<div class="step-nav" hidden><p class="step-problem problem" role="alert"></p><button type="button" class="quiet" data-go="back">Back</button> <button type="button" data-go="next">Save and continue</button></div>{{end}}
 
+{{define "public_case"}}{{template "head" .}}
+{{if .Received}}
+{{with .NextURL}}<div class="preview"><p>A real client stops here until you accept the case. Togavsu then emails them a link to pick a time.</p><p><a href="{{.}}">See what they see after you accept</a></p></div>{{end}}{{else}}
+<form method="post" action="/p/intake/api/public/case" id="questionnaire-form" data-steps="/p/intake/api/public/case/answers">
+{{template "public_fields" .}}
+{{.Questions}}
+{{if .DocumentsNote}}<p class="note" id="documents-note" data-last>{{.DocumentsNote}}</p>{{end}}
+{{template "step_nav"}}
+<div data-last><button type="submit">Send my case</button></div>
+</form>
+<script src="/p/intake/static/form-kit.js" defer></script><script src="/p/intake/static/steps.js" defer></script>{{end}}
+{{template "foot" .}}{{end}}
+
+{{define "public_schedule"}}{{template "head" .}}
+<form method="post" action="/p/intake/api/public/schedule">
+{{template "public_fields" .}}
+<input type="hidden" name="code" value="{{.LinkCode}}">
+<button type="submit">Pick a time</button>
+</form>
+{{template "foot" .}}{{end}}
+
 {{define "public_submitted"}}{{template "head" .}}
 {{if .Preview}}<div class="preview"><p>That is the whole visit. For a real client, Togavsu also:</p><ul><li>adds the client and opens a matter</li><li>puts the consultation on the calendar</li><li>records the payment</li><li>emails the client a confirmation and, for a new client, portal sign-in details</li><li>saves these answers on the matter</li></ul><p>You can close this tab.</p></div>{{end}}
 {{if .DocumentsNote}}<p class="note" id="documents-note">{{.DocumentsNote}}</p>{{end}}

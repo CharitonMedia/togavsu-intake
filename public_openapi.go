@@ -18,6 +18,7 @@ func publicOperation(rt route, op map[string]any) {
 		props["practice_area_id"] = staffSchema{"type": "string", "description": "An active core practice-area id selected from the public form. Missing, inactive and unavailable areas are refused before saving the lead."}
 		props["emergency"], props["consent"], props["others"] = boolean, boolean, staffArray(text)
 		response["properties"].(staffSchema)["recorded_before_payment"] = boolean
+		response["properties"].(staffSchema)["next"] = staffSchema{"type": "string", "enum": []string{"booking", "case"}, "description": "case when the firm reads this kind of case before it sets a time."}
 	case "/api/public/book":
 		for _, k := range []string{"date", "time", "starts_at", "format", "attorney_user_id", "track", "practice_area_id"} {
 			props[k] = text
@@ -26,10 +27,13 @@ func publicOperation(rt route, op map[string]any) {
 	case "/api/public/pay":
 		props["method"], props["payment_token"], props["amount_cents"] = text, staffSchema{"type": "string", "writeOnly": true}, integer
 		response = staffObject(staffSchema{"lead_id": text, "matter_id": text, "contact_id": text, "paid": boolean, "fee_status": text, "amount_cents": integer, "payment_method": text, "payment_id": text, "portal_status": text, "portal_reason": text, "portal_mail_status": text, "confirmation_status": text, "confirmation_reason": text, "replayed": boolean})
-	case "/api/public/questionnaire":
+	case "/api/public/schedule":
+		props["code"] = staffSchema{"type": "string", "description": "The code in the link the firm emailed."}
+		response["properties"].(staffSchema)["next"] = staffSchema{"type": "string", "enum": []string{"booking", "questionnaire"}}
+	case "/api/public/questionnaire", "/api/public/case":
 		props["answers"] = staffSchema{"type": "object", "additionalProperties": staffObject(staffSchema{"value": staffSchema{}, "unknown": boolean})}
 		response = staffObject(staffSchema{"lead_id": text, "state": text})
-	case "/api/public/questionnaire/answers":
+	case "/api/public/questionnaire/answers", "/api/public/case/answers":
 		props["answers"] = staffSchema{"type": "object", "additionalProperties": staffObject(staffSchema{"value": staffSchema{}, "unknown": boolean})}
 		props["screen"] = staffSchema{"type": "string", "description": "The section to check, by its id. A required question it holds without an answer comes back as an issue. Every answer sent is kept either way."}
 		response = staffObject(staffSchema{"lead_id": text, "state": text, "step_token": text, "csrf": text})

@@ -42,6 +42,15 @@
 <table><thead><tr><th>Practice area</th><th>Form they answer</th></tr></thead><tbody>
 {{range $area := .Online}}<tr><td>{{.AreaName}}</td><td>{{if $.Admin}}<form method="post" action="{{prefix}}/api/online-forms" class="inline"><input type="hidden" name="context" value="{{$.Context}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="_return" value="/forms"><input type="hidden" name="practice_area_id" value="{{.AreaID}}"><select name="form_id" aria-label="Form for {{.AreaName}}"><option value="">{{if .AreaID}}Same as any other area{{else}}General questionnaire{{end}}</option>{{range $.Forms}}{{if not .archived}}<option value="{{.id}}" {{if eq .id $area.FormID}}selected{{end}}>{{.title}}</option>{{end}}{{end}}</select> <button type="submit">Save</button></form>{{else if .FormName}}{{.FormName}}{{else if .AreaID}}Same as any other area{{else}}General questionnaire{{end}}</td></tr>{{end}}
 </tbody></table>{{end}}
+{{define "forms.review"}}<p>For some kinds of help you may want to read the case before you offer a time. People who ask for one of these fill in the form you pick, and you accept or decline from Intake home. Someone you accept picks a time for a free consultation.</p>
+{{range $area := .ReviewAreas}}<details{{if .FormID}} open{{end}}><summary>{{.AreaName}}: {{if .FormID}}you read the case first{{else}}people pick a time straight away{{end}}</summary>{{if $.Admin}}
+<form method="post" action="{{prefix}}/api/review-areas"><input type="hidden" name="context" value="{{$.Context}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="_return" value="/forms"><input type="hidden" name="practice_area_id" value="{{.AreaID}}">
+<label>Form about their case <select name="form_id"><option value="">None. People pick a time straight away</option>{{range $.Forms}}{{if not .archived}}<option value="{{.id}}" {{if eq .id $area.FormID}}selected{{end}}>{{.title}}</option>{{end}}{{end}}</select></label>
+<label>Above the form <textarea name="intro" rows="4" placeholder="{{index $.ReviewText "intro"}}">{{.Intro}}</textarea></label>
+<label>After they send it <textarea name="received" rows="4" placeholder="{{index $.ReviewText "received"}}">{{.Received}}</textarea></label>
+<label>In the email when you accept, above the link <textarea name="invitation" rows="4" placeholder="{{index $.ReviewText "invitation"}}">{{.Invitation}}</textarea></label>
+<label>Words to send when you decline <textarea name="decline" rows="4" placeholder="{{index $.ReviewText "decline"}}">{{.Decline}}</textarea></label>
+<p class="hint">Leave a box empty to use the words shown in gray.</p><button type="submit">Save</button></form>{{else if .FormName}}<p>Form: {{.FormName}}</p>{{end}}</details>{{end}}{{end}}
 {{define "forms.seed"}}<details><summary>General intake questionnaire</summary>{{.Seed}}</details>{{end}}
 {{define "forms.module"}}{{if .Admin}}<details><summary>Current module settings</summary><dl>{{range $key, $value := .Settings}}<dt>{{$key}}</dt><dd>{{$value}}</dd>{{end}}</dl></details>{{end}}{{end}}
 

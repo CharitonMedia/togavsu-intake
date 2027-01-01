@@ -41,11 +41,6 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 	data := map[string]any{"Public": true, "Step": step, "Token": token, "CSRF": csrf, "CoreCSRF": coreCSRF(r), "PublicStep": r.Header.Get(modulekit.PublicStepHeader)}
 	firm := s.publicFirmDetails(r.Context())
 	data["Firm"] = firm
-	fees, err := s.consultFees(r.Context(), "")
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
 	preview := previewNonce(r.Context()) != ""
 	if preview {
 		data["Preview"] = previewNotice
@@ -68,7 +63,7 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 	ctx := r.Context()
 	var lead leadRow
 	var p leadPayload
-	if step == "booking" || step == "payment" || step == "questionnaire" {
+	if step == "booking" || step == "payment" || step == "questionnaire" || step == "case" {
 		var err error
 		lead, err = s.leadForStep(r, firstNonEmpty(r.URL.Query().Get("lead"), r.FormValue("lead_id")))
 		if err != nil {
@@ -83,7 +78,16 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			s.fail(w, r, err)
 			return
 		}
+		if withFirm(lead.Step) && step != "case" {
+			s.publicRedirect(w, r, "case", lead.ID, token)
+			return
+		}
 		data["Lead"], data["Emergency"] = lead.ID, p.Emergency
+	}
+	fees, err := s.publicFees(ctx, p)
+	if err != nil {
+		s.fail(w, r, err)
+		return
 	}
 	switch step {
 	case "orientation", "triage":
@@ -114,6 +118,13 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			return
 		}
 		data["Limit"] = limit
+	case "case":
+		if err := s.reviewPageData(r, data, lead, p, status, missed); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	case "schedule":
+		data["LinkCode"] = firstNonEmpty(r.URL.Query().Get("code"), r.PostFormValue("code"))
 	case "booking":
 		var booked bool
 		if err := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bookings WHERE lead_id=$1)`, lead.ID).Scan(&booked); err != nil {
@@ -209,26 +220,35 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		if (status != http.StatusOK || preview) && state != "submitted" {
 			answers = forms.MergeFormSubmit(answers, forms.ParseFormAnswers(def, r.Form), def)
 		}
-		var b bytes.Buffer
-		for _, track := range def.Tracks {
-			for _, screen := range track.Screens {
-				if forms.Eval(track.When, answers) && forms.Eval(screen.When, answers) {
-					b.WriteString(sectionOpen(screen))
-					if err := forms.RenderScreen(&b, markRequired(screen), answers, forms.AudiencePublic, forms.RenderOptions{Errors: missed}); err != nil {
-						s.fail(w, r, err)
-						return
-					}
-					b.WriteString("</section>\n")
-				}
-			}
+		if data["Questions"], err = publicQuestions(def, answers, missed); err != nil {
+			s.fail(w, r, err)
+			return
 		}
-		data["Questions"] = template.HTML(b.String())
 	}
 	s.pageWords(ctx, data, step, firm, fees, p)
-	if step != "orientation" {
+	if step == "case" {
+		data["Steps"] = reviewSteps(lead.Step)
+	} else if step != "orientation" {
 		data["Steps"] = publicSteps(step, fees.Enabled)
 	}
 	s.render(w, status, tmpl, data)
+}
+
+// publicQuestions draws the sections that apply to the answers so far.
+func publicQuestions(def forms.Form, answers forms.Answers, missed map[string]string) (template.HTML, error) {
+	var b bytes.Buffer
+	for _, track := range def.Tracks {
+		for _, screen := range track.Screens {
+			if forms.Eval(track.When, answers) && forms.Eval(screen.When, answers) {
+				b.WriteString(sectionOpen(screen))
+				if err := forms.RenderScreen(&b, markRequired(screen), answers, forms.AudiencePublic, forms.RenderOptions{Errors: missed}); err != nil {
+					return "", err
+				}
+				b.WriteString("</section>\n")
+			}
+		}
+	}
+	return template.HTML(b.String()), nil
 }
 
 // publicDocumentsNote tells a website visitor what to do with documents, since the

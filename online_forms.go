@@ -91,13 +91,8 @@ func (s *Server) saveOnlineFormAPI(w http.ResponseWriter, r *http.Request, v vie
 		s.done(w, r, http.StatusOK, map[string]any{"practice_area_id": area, "form_id": ""})
 		return
 	}
-	var active bool
-	if err := s.c.DB.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM forms f WHERE f.id=$1 AND NOT EXISTS (SELECT 1 FROM form_archives a WHERE a.form_id=f.id))`, form).Scan(&active); err != nil {
+	if err := s.activeForm(r.Context(), form); err != nil {
 		s.fail(w, r, err)
-		return
-	}
-	if !active {
-		s.fail(w, r, unprocessable("Choose a form from the list. An archived form can't be used online.", nil))
 		return
 	}
 	if _, err := s.c.DB.ExecContext(r.Context(), `INSERT INTO online_forms(practice_area_id,form_id,updated_by,updated_at) VALUES($1,$2,$3,$4)

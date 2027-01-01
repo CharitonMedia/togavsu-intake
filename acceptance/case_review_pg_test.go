@@ -1,0 +1,201 @@
+package acceptance
+
+import (
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/CharitonMedia/togavsu/pkg/modulekit/coretest"
+)
+
+func (k *kit) reviewArea() string {
+	k.t.Helper()
+	form := k.str(k.wantOne(k.do(coretest.Admin, "POST", "/api/forms", "", map[string]any{"title": "Sample case form", "definition": map[string]any{"tracks": []any{map[string]any{"id": "main", "title": "Main", "screens": []any{
+		map[string]any{"id": "who", "title": "About you", "fields": []any{
+			map[string]any{"id": "full_name", "type": "text", "label": "Full name", "required": true},
+			map[string]any{"id": "number", "type": "masked", "label": "Sample number"}}},
+		map[string]any{"id": "case", "title": "Your case", "fields": []any{map[string]any{"id": "detail", "type": "text", "label": "What was decided?", "required": true}}},
+	}}}}}), http.StatusOK, http.StatusCreated), "id")
+	k.want(k.do(coretest.Staff, "POST", "/api/review-areas", "", map[string]any{"practice_area_id": k.PracticeArea, "form_id": form}), http.StatusForbidden)
+	k.want(k.do(coretest.Admin, "POST", "/api/review-areas", "", map[string]any{"practice_area_id": k.PracticeArea, "form_id": "missing"}), http.StatusUnprocessableEntity)
+	k.want(k.do(coretest.Admin, "POST", "/api/review-areas", "", map[string]any{"practice_area_id": k.PracticeArea, "form_id": form, "intro": "Sample words above the form.", "received": "Sample words after."}), http.StatusOK)
+	return form
+}
+
+// sendCase walks a visitor to the end of their case and answers the lead and its token.
+func sendCase(k *kit, first, email string) (*pub, string, string) {
+	k.t.Helper()
+	p := k.public("case-browser")
+	page := k.want(p.browser("GET", "/p/intake/start", nil), 200)
+	f := publicFormP2(k.t, page.Body, "/p/intake/triage")
+	page = k.want(p.browser("GET", f.action+"?"+f.values.Encode(), nil), 200)
+	f = publicFormP2(k.t, page.Body, "/p/intake/api/public/lead")
+	for name, value := range map[string]string{"first_name": first, "last_name": "Sample", "email": email, "phone": k.phone(), "practice_area_id": k.PracticeArea, "situation": "A sample question.", "track": "something_else", "consent": "true", "emergency": "true"} {
+		f.set(k.t, name, value)
+	}
+	page = k.want(p.postNoCookies(f), 200)
+	if !strings.Contains(page.Body, "Sample words above the form.") || strings.Contains(page.Body, "Choose a time") {
+		k.t.Fatal("the visitor wasn't asked about their case", page.Body)
+	}
+	f = publicFormP2(k.t, page.Body, "/p/intake/api/public/case")
+	if f.values.Get("full_name") != first+" Sample" {
+		k.t.Fatal("asks again for the name", f.values)
+	}
+	lead := f.values.Get("lead_id")
+	f.set(k.t, "number", "123-45-6789")
+	missed := p.postNoCookies(f)
+	if missed.Code != 422 || !strings.Contains(missed.Body, "Please answer this question.") {
+		k.t.Fatal("missed question", missed.Code, missed.Body)
+	}
+	// Booking isn't open to someone whose case the firm hasn't read.
+	page = k.want(p.browser("GET", "/p/intake/booking?"+url.Values{"lead": {lead}, "step_token": {f.values.Get("step_token")}}.Encode(), nil), 200)
+	f = publicFormP2(k.t, page.Body, "/p/intake/api/public/case")
+	f.set(k.t, "detail", "A sample decision")
+	page = k.want(p.postNoCookies(f), 200)
+	if !strings.Contains(page.Body, "Sample words after.") || strings.Contains(page.Body, "<form") {
+		k.t.Fatal("the case wasn't sent", page.Body)
+	}
+	if again := p.postNoCookies(f); again.Code != http.StatusConflict {
+		k.t.Fatal("a case was sent twice", again.Code)
+	}
+	return p, lead, f.values.Get("step_token")
+}
+
+var mailedLink = regexp.MustCompile(`https://[^/\s]+(/p/intake/schedule\?code=\S+)`)
+
+// The firm reads the case, accepts it, and the person books a free time from the email.
+func TestCaseReviewAccepted(t *testing.T) {
+	k := installed(t)
+	k.firm()
+	k.enablePublic()
+	k.LawPay.Configure()
+	k.coreFees(true, 16300, 42700)
+	k.setSetting("public_rate_per_minute", "200")
+	k.reviewArea()
+	email := k.email("case")
+	matters := k.matters()
+	p, lead, token := sendCase(k, "Avery", email)
+	if k.matters() != matters || k.moduleCount(`SELECT count(*) FROM leads WHERE id=$1 AND contact_id IS NULL AND step_reached='reviewing'`, lead) != 1 {
+		t.Fatal("a case nobody read opened a matter or a contact")
+	}
+	if raw := k.moduleString(`SELECT answers_json FROM case_reviews WHERE lead_id=$1`, lead); strings.Contains(raw, "6789") || !strings.Contains(raw, "A sample decision") {
+		t.Fatal("the saved case", raw)
+	}
+	home := k.want(k.do(coretest.Staff, "GET", "/home", "", nil), 200)
+	if !strings.Contains(home.Body, `data-review="`+lead+`"`) {
+		t.Fatal("the case isn't on Intake home", home.Body)
+	}
+	page := k.want(k.do(coretest.Staff, "GET", "/review?lead="+lead, "", nil), 200)
+	for _, want := range []string{"Avery Sample", email, "A sample decision", "***-**-6789", "Accept and send the link"} {
+		if !strings.Contains(page.Body, want) {
+			t.Fatalf("%s isn't on the case: %s", want, page.Body)
+		}
+	}
+	// A name the firm already knows stops the first press.
+	k.conflict("Avery Sample")
+	sent := len(k.Mail.Messages())
+	held := k.want(k.do(coretest.Staff, "POST", "/api/case-reviews/"+lead+"/accept", "", map[string]any{}), 200)
+	if !strings.Contains(held.Body, `"sent":false`) || !strings.Contains(held.Body, `"state":"waiting"`) || len(k.Mail.Messages()) != sent {
+		t.Fatal("a possible conflict didn't stop the email", held.Body)
+	}
+	done := k.want(k.do(coretest.Staff, "POST", "/api/case-reviews/"+lead+"/accept", "", map[string]any{"conflicts_checked": true}), 200)
+	if !strings.Contains(done.Body, `"sent":true`) || k.matters() != matters+1 {
+		t.Fatal("accepting", done.Body, k.matters()-matters)
+	}
+	matter := k.str(done, "matter_id")
+	if k.moduleCount(`SELECT count(*) FROM form_sends WHERE matter_id=$1 AND state='submitted'`, matter) != 1 {
+		t.Fatal("the case isn't on the matter")
+	}
+	mail := k.Mail.Messages()
+	if len(mail) != sent+1 {
+		t.Fatal("emails", len(mail)-sent)
+	}
+	found := mailedLink.FindStringSubmatch(mail[len(mail)-1].Data)
+	if found == nil {
+		t.Fatal("no link in the email", mail[len(mail)-1].Data)
+	}
+	// The old page can't book, a wrong code finds nothing, and opening the link is harmless.
+	old := p.browser("GET", "/p/intake/booking?"+url.Values{"lead": {lead}, "step_token": {token}}.Encode(), nil)
+	if old.Code == 200 && !strings.Contains(old.Body, "Choose a time") {
+		t.Fatal(old.Code, old.Body)
+	}
+	visitor := k.public("link-browser")
+	page = k.want(visitor.browser("GET", found[1]+"wrong", nil), 200)
+	if r := visitor.postNoCookies(publicFormP2(t, page.Body, "/p/intake/api/public/schedule")); r.Code != 404 {
+		t.Fatal("a made-up code opened a case", r.Code, r.Body)
+	}
+	page = k.want(visitor.browser("GET", found[1], nil), 200)
+	page = k.want(visitor.postNoCookies(publicFormP2(t, page.Body, "/p/intake/api/public/schedule")), 200)
+	if strings.Contains(page.Body, "Payment") {
+		t.Fatal("a free consultation shows a payment step", page.Body)
+	}
+	page = k.want(visitor.postNoCookies(publicFormP2(t, page.Body, "/p/intake/api/public/book")), 200)
+	if !strings.Contains(page.Body, "No charge was made.") || !strings.Contains(page.Body, "/p/intake/api/public/questionnaire") {
+		t.Fatal("booking", page.Body)
+	}
+	if k.matters() != matters+1 || len(k.LawPay.Charges()) != 0 || k.moduleCount(`SELECT count(*) FROM bookings WHERE lead_id=$1 AND matter_id=$2`, lead, matter) != 1 {
+		t.Fatal("the booking made another matter, or a charge", k.matters()-matters, len(k.LawPay.Charges()))
+	}
+	if r := k.do(coretest.Staff, "POST", "/api/case-reviews/"+lead+"/accept", "", map[string]any{}); r.Code != http.StatusConflict {
+		t.Fatal("a new link for someone who booked", r.Code, r.Body)
+	}
+}
+
+// Declining sends nothing and deletes the sealed answers.
+func TestCaseReviewDeclined(t *testing.T) {
+	k := installed(t)
+	k.firm()
+	k.enablePublic()
+	k.coreFees(true, 16300, 42700)
+	k.setSetting("public_rate_per_minute", "200")
+	form := k.reviewArea()
+	_, lead, _ := sendCase(k, "Jordan", k.email("declined"))
+	sent, matters := len(k.Mail.Messages()), k.matters()
+	k.want(k.do(coretest.Staff, "POST", "/api/case-reviews/"+lead+"/decline", "", map[string]any{"note": "Outside what we do"}), 200)
+	raw := k.moduleString(`SELECT answers_json FROM case_reviews WHERE lead_id=$1`, lead)
+	if strings.Contains(raw, `"number"`) || !strings.Contains(raw, "A sample decision") || len(k.Mail.Messages()) != sent || k.matters() != matters {
+		t.Fatal("declining", raw)
+	}
+	page := k.want(k.do(coretest.Staff, "GET", "/review?lead="+lead, "", nil), 200)
+	if !strings.Contains(page.Body, "Outside what we do") || !strings.Contains(page.Body, "can&#39;t take it on") {
+		t.Fatal(page.Body)
+	}
+	if r := k.do(coretest.Staff, "POST", "/api/case-reviews/"+lead+"/accept", "", map[string]any{}); r.Code != http.StatusConflict {
+		t.Fatal("a declined case was accepted", r.Code, r.Body)
+	}
+	// An admin sees both halves in the preview, and nothing is kept.
+	before := previewCounts(k)
+	p := k.public("preview-browser")
+	page = k.want(p.browser("GET", k.str(k.want(k.do(coretest.Admin, "POST", "/api/public-preview", "", map[string]any{}), 200), "url"), nil), 200)
+	f := publicFormP2(t, page.Body, "/p/intake/triage")
+	page = k.want(p.browser("GET", f.action+"?"+f.values.Encode(), nil), 200)
+	f = publicFormP2(t, page.Body, "/p/intake/api/public/lead")
+	for name, value := range map[string]string{"first_name": "Avery", "last_name": "Sample", "email": k.email("previewcase"), "phone": k.phone(), "practice_area_id": k.PracticeArea, "situation": "A sample question.", "track": "something_else", "consent": "true"} {
+		f.set(t, name, value)
+	}
+	page = k.want(p.postNoCookies(f), 200)
+	f = publicFormP2(t, page.Body, "/p/intake/api/public/case")
+	f.set(t, "detail", "A sample decision")
+	page = k.want(p.postNoCookies(f), 200)
+	next := regexp.MustCompile(`href="(/p/intake/booking\?[^"]+)"`).FindStringSubmatch(page.Body)
+	if next == nil {
+		t.Fatal("the preview stops at the case", page.Body)
+	}
+	page = k.want(p.browser("GET", strings.ReplaceAll(next[1], "&amp;", "&"), nil), 200)
+	page = k.want(p.postNoCookies(publicFormP2(t, page.Body, "/p/intake/api/public/book")), 200)
+	if !strings.Contains(page.Body, "/p/intake/api/public/questionnaire") {
+		t.Fatal("the preview asked an accepted person to pay", page.Body)
+	}
+	for name, n := range previewCounts(k) {
+		if before[name] != n {
+			t.Errorf("the preview changed %s from %d to %d", name, before[name], n)
+		}
+	}
+	// Turned off, the same kind of help goes straight to a time.
+	k.want(k.do(coretest.Admin, "POST", "/api/review-areas", "", map[string]any{"practice_area_id": k.PracticeArea, "form_id": ""}), 200)
+	if form == "" || strings.Contains(k.want(k.do(coretest.Admin, "GET", "/api/review-areas", "", nil), 200).Body, form) {
+		t.Fatal("still reading first")
+	}
+}

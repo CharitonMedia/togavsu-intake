@@ -123,7 +123,7 @@ func (s *Server) previewBook(w http.ResponseWriter, r *http.Request, m map[strin
 			return
 		}
 	}
-	p.Emergency = truth(m, "emergency")
+	p.Emergency = truth(m, "emergency") && !p.Free
 	p.Format, p.Attorney, err = s.bookingChoice(ctx, "", p.Date, str(m, "format"), str(m, "attorney_user_id"))
 	if err == nil {
 		err = s.slotAllowed(ctx, "", p.Date, p.Time, p.Format, p.Emergency, p.Attorney)
@@ -132,7 +132,7 @@ func (s *Server) previewBook(w http.ResponseWriter, r *http.Request, m map[strin
 		s.fail(w, r, err)
 		return
 	}
-	fees, err := s.consultFees(ctx, "")
+	fees, err := s.publicFees(ctx, p)
 	if err != nil {
 		s.fail(w, r, err)
 		return
