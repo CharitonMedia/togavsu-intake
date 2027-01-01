@@ -847,7 +847,7 @@ func (s *Server) reviewView(ctx context.Context, v viewer, id string) (map[strin
 			}
 			fields := []map[string]any{}
 			for _, f := range screen.Fields {
-				if f.Type == forms.TypeHidden || f.Type == forms.TypeFile || !forms.Eval(f.When, c.Answers) {
+				if f.Type == forms.TypeHidden || f.Type == forms.TypeFile || f.Type == forms.TypeReadOnly || !forms.Eval(f.When, c.Answers) {
 					continue
 				}
 				text := answerText(f, c.Answers.Get(f.ID))
