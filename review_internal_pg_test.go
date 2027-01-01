@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -369,6 +370,96 @@ func TestReviewUploadDeleteCoreErrorKeepsRow(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatal("core trash failure removed the local row")
+	}
+}
+
+// The core does each step and its answer is lost on the way back. Sending the step again
+// goes on from there, and the document ends up on the matter once.
+func TestReviewUploadSurvivesLostAnswers(t *testing.T) {
+	s, c := reviewServer(t)
+	ctx := context.Background()
+	if err := s.Seed(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var version string
+	if err := s.c.DB.QueryRow(`SELECT v.id FROM form_versions v WHERE v.definition::text LIKE '%"papers"%' LIMIT 1`).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	send := newID()
+	if _, err := s.c.DB.Exec(`INSERT INTO form_sends(id,matter_id,contact_id,form_version_id,state,created_at,updated_at) VALUES ($1,$2,$3,$4,'sent',$5,$5)`, send, c.Open, c.ClientContact, version, s.now()); err != nil {
+		t.Fatal(err)
+	}
+	core, err := url.Parse(s.c.Core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(core)
+	lost := map[string]bool{}
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		step := r.Method + " " + r.URL.Path
+		drop := (r.Method == http.MethodPut || r.Method == http.MethodPost) && (strings.HasPrefix(r.URL.Path, "/api/v1/file-uploads/") || r.URL.Path == "/api/v1/files") && !lost[step]
+		if !drop {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		lost[step] = true
+		rec := httptest.NewRecorder()
+		proxy.ServeHTTP(rec, r)
+		if !success(rec.Code) {
+			t.Errorf("%s: %d %s", step, rec.Code, rec.Body)
+		}
+		writeJSON(w, http.StatusBadGateway, map[string]string{"code": "unavailable"})
+	}))
+	defer front.Close()
+	s.c.Core = front.URL
+	who := viewer{UserID: c.Client.ID, Roles: []string{"client"}, Token: c.ContextFor(coretest.ClientRole, ID, c.Open)}
+	do := func(h func(http.ResponseWriter, *http.Request, viewer), upload, query, body string) (int, map[string]any) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/x"+query, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.SetPathValue("id", send)
+		req.SetPathValue("upload_id", upload)
+		rec := httptest.NewRecorder()
+		h(rec, req, who)
+		out := map[string]any{}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec.Code, out
+	}
+	const data = "%PDF-1.4\n%%EOF\n"
+	code, out := do(s.startUploadAPI, "", "", `{"question_id":"papers","file_name":"sample.pdf","size_bytes":`+strconv.Itoa(len(data))+`}`)
+	if code != http.StatusCreated {
+		t.Fatal(code, out)
+	}
+	up := out["upload_id"].(string)
+	if code, out = do(s.uploadPartAPI, up, "?offset=0", data); code < 500 {
+		t.Fatal("the lost answer wasn't lost", code, out)
+	}
+	for _, why := range []string{"the core had it", "the page didn't hear"} {
+		if code, out = do(s.uploadPartAPI, up, "?offset=0", data); code != http.StatusOK || out["next_offset"] != float64(len(data)) {
+			t.Fatal(why, code, out)
+		}
+	}
+	var file any
+	for try := 0; try < 4; try++ {
+		if code, out = do(s.finishUploadAPI, up, "", `{}`); code == http.StatusCreated {
+			if file != nil && file != out["file_id"] {
+				t.Fatal("a second file was made", file, out)
+			}
+			file = out["file_id"]
+		} else if code < 500 {
+			t.Fatal(code, out)
+		}
+	}
+	if len(lost) != 3 || file == nil {
+		t.Fatal(lost, file)
+	}
+	var rows int
+	if err := s.c.DB.QueryRow(`SELECT count(*) FROM uploads WHERE send_id=$1`, send).Scan(&rows); err != nil || rows != 1 {
+		t.Fatal(rows, err)
+	}
+	answers, err := s.loadAnswers(ctx, send)
+	if err != nil || answers.Get("papers").StringValue() != file {
+		t.Fatal(answers, err)
 	}
 }
 

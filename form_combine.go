@@ -101,7 +101,8 @@ func combinedTitle(titles []string) string {
 }
 
 // combineForms puts the forms one after another. It also answers, for each form, the new
-// keys of the questions that had to be renamed.
+// keys of the questions that had to be renamed. A question the forms share is asked once
+// and is required when any of them requires it.
 func combineForms(defs []forms.Form) (forms.Form, []map[string]string) {
 	var out forms.Form
 	var renames []map[string]string
@@ -111,6 +112,8 @@ func combineForms(defs []forms.Form) (forms.Form, []map[string]string) {
 		always bool
 	}
 	questions := map[string]asked{}
+	// required holds the shared questions that a later form requires, as that form asks them.
+	required := map[string]forms.Field{}
 	for n, def := range defs {
 		// A question that means something else in this form keeps its own answer.
 		renamed := map[string]string{}
@@ -127,8 +130,19 @@ func combineForms(defs []forms.Form) (forms.Form, []map[string]string) {
 					continue
 				}
 				for _, field := range screen.Fields {
-					if had, ok := earlier[field.ID]; ok && !(had.always && sameQuestion(had.field, field)) {
+					had, ok := earlier[field.ID]
+					if !ok {
+						continue
+					}
+					_, demanded := required[field.ID]
+					always := track.When == nil && screen.When == nil && field.When == nil
+					// A question this form requires only sometimes can't be required in the
+					// other form's place, so this form asks it itself.
+					if !had.always || !sameQuestion(had.field, field) || field.Required && !always && !had.field.Required && !demanded {
 						renamed[field.ID] = own(field.ID)
+					} else if field.Required && always {
+						field.AllowUnknown = field.AllowUnknown && (!demanded || required[field.ID].AllowUnknown)
+						required[field.ID] = field
 					}
 				}
 			}
@@ -173,11 +187,25 @@ func combineForms(defs []forms.Form) (forms.Form, []map[string]string) {
 		}
 		renames = append(renames, renamed)
 	}
+	for _, track := range out.Tracks {
+		for _, screen := range track.Screens {
+			for i := range screen.Fields {
+				if demand, ok := required[screen.Fields[i].ID]; ok {
+					screen.Fields[i].Required = true
+					screen.Fields[i].AllowUnknown = screen.Fields[i].AllowUnknown && demand.AllowUnknown
+				}
+			}
+		}
+	}
 	return out, renames
 }
 
+// sameQuestion says whether one answer does for both: the same kind of answer, within the
+// same limits, from the same people.
 func sameQuestion(a, b forms.Field) bool {
-	return a.Type == b.Type && reflect.DeepEqual(a.Options, b.Options) && reflect.DeepEqual(a.Fields, b.Fields) && a.SecretKey == b.SecretKey
+	return a.Type == b.Type && reflect.DeepEqual(a.Options, b.Options) && reflect.DeepEqual(a.Fields, b.Fields) && a.SecretKey == b.SecretKey &&
+		reflect.DeepEqual(a.Min, b.Min) && reflect.DeepEqual(a.Max, b.Max) && a.MinDate == b.MinDate && a.MaxDate == b.MaxDate && a.Pattern == b.Pattern &&
+		slices.Equal(a.Audiences, b.Audiences)
 }
 
 func renameIn(c *forms.Condition, renamed map[string]string) *forms.Condition {

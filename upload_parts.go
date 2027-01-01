@@ -101,6 +101,11 @@ func (s *Server) uploadPartAPI(w http.ResponseWriter, r *http.Request, v viewer)
 		return
 	}
 	offset, err := strconv.ParseInt(r.URL.Query().Get("offset"), ten, float64Bits)
+	if err == nil && offset >= int64(zero) && offset < p.Received {
+		// The page didn't hear that this part arrived and sent it again.
+		writeJSON(w, http.StatusOK, map[string]any{"next_offset": p.Received})
+		return
+	}
 	if err != nil || offset != p.Received {
 		s.fail(w, r, conflictErr("upload_offset", "This part doesn't follow the last one. Choose the file again.", map[string]any{"next_offset": p.Received}))
 		return
@@ -126,7 +131,8 @@ func (s *Server) uploadPartAPI(w http.ResponseWriter, r *http.Request, v viewer)
 		}
 	}
 	end := p.Received + int64(len(data))
-	hdr := map[string]string{"Content-Type": "application/octet-stream",
+	// The key is the part's own, so the core answers a repeat of it instead of refusing it.
+	hdr := map[string]string{"Content-Type": "application/octet-stream", "Idempotency-Key": "part-" + p.ID + "-" + strconv.FormatInt(p.Received, ten),
 		"Content-Range": "bytes " + strconv.FormatInt(p.Received, ten) + "-" + strconv.FormatInt(end-int64(one), ten) + "/" + strconv.FormatInt(p.Size, ten)}
 	resp, err := s.request(r.Context(), http.MethodPut, "/api/v1/file-uploads/"+url.PathEscape(p.ID), v.Token, hdr, bytes.NewReader(data))
 	if err != nil {
@@ -135,13 +141,16 @@ func (s *Server) uploadPartAPI(w http.ResponseWriter, r *http.Request, v viewer)
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
-	if _, err := s.c.DB.ExecContext(r.Context(), `UPDATE upload_parts SET received_bytes=$2 WHERE upload_id=$1`, p.ID, end); err != nil {
+	if _, err := s.c.DB.ExecContext(r.Context(), `UPDATE upload_parts SET received_bytes=GREATEST(received_bytes,$2) WHERE upload_id=$1`, p.ID, end); err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"next_offset": end})
 }
 
+// finishUploadAPI can be called again after any failure: the core answers a repeated
+// complete and publish with the same file, and the row stays, so a page that didn't hear
+// the answer gets it again.
 func (s *Server) finishUploadAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 	p, err := s.uploadPart(r, v)
 	if err != nil {
@@ -156,9 +165,6 @@ func (s *Server) finishUploadAPI(w http.ResponseWriter, r *http.Request, v viewe
 	matterID, err := s.uploadPlace(r.Context(), sendID, p.Question)
 	if err == nil {
 		err = s.call(r.Context(), http.MethodPost, "/api/v1/file-uploads/"+url.PathEscape(p.ID)+"/complete", v.Token, nil, nil)
-	}
-	if err == nil {
-		_, err = s.c.DB.ExecContext(r.Context(), `DELETE FROM upload_parts WHERE upload_id=$1`, p.ID)
 	}
 	if err != nil {
 		s.fail(w, r, err)

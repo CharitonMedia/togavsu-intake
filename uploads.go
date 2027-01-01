@@ -130,7 +130,8 @@ func (s *Server) uploadPlace(ctx context.Context, sendID, question string) (stri
 	return s.sendMatter(ctx, sendID)
 }
 
-// finishUpload makes a staged upload a file on the matter and the question's answer.
+// finishUpload makes a staged upload a file on the matter and the question's answer. The
+// row takes the upload's own id, so doing it again changes nothing.
 func (s *Server) finishUpload(w http.ResponseWriter, r *http.Request, v viewer, sendID, question, matterID, up, name string) {
 	def, _, err := s.sendForm(r.Context(), sendID)
 	if err != nil {
@@ -142,9 +143,8 @@ func (s *Server) finishUpload(w http.ResponseWriter, r *http.Request, v viewer, 
 		s.fail(w, r, err)
 		return
 	}
-	id := newID()
-	_, err = s.c.DB.ExecContext(r.Context(), `INSERT INTO uploads (id, send_id, file_id, question_id, created_by, created_at) VALUES ($1,$2,$3,$4,$5,$6)`,
-		id, sendID, fileID, question, v.UserID, s.now())
+	_, err = s.c.DB.ExecContext(r.Context(), `INSERT INTO uploads (id, send_id, file_id, question_id, created_by, created_at) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING`,
+		up, sendID, fileID, question, v.UserID, s.now())
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -163,7 +163,7 @@ func (s *Server) finishUpload(w http.ResponseWriter, r *http.Request, v viewer, 
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "file_id": fileID, "question_id": question})
+	writeJSON(w, http.StatusCreated, map[string]any{"id": up, "file_id": fileID, "question_id": question})
 }
 
 func (s *Server) deleteUploadAPI(w http.ResponseWriter, r *http.Request, v viewer) {

@@ -52,15 +52,22 @@
     });
   }
 
-  // The file goes in parts, each tried again twice, so its size is limited only by the
-  // firm's settings and one dropped connection doesn't lose it.
+  // The file goes in parts, and every step is tried again twice, so its size is limited
+  // only by the firm's settings and one dropped connection doesn't lose it.
   async function sendFile(form, question, file, status) {
     var base = form.getAttribute("data-upload") + "/parts";
     var failed = "The document could not be uploaded. Choose it again.";
     async function post(url, type, body) {
+      for (var tries = 1; ; tries++) {
+        try { return await postOnce(url, type, body); }
+        catch (error) { if (error.final || tries === 3) throw error; }
+        await new Promise(function (resolve) { setTimeout(resolve, tries * 1000); });
+      }
+    }
+    async function postOnce(url, type, body) {
       var headers = {"X-Togavsu-Context-Token": form.elements.context.value, "X-CSRF-Token": form.elements.csrf.value, "Content-Type": type};
-      var response = await fetch(url, {method: "POST", credentials: "include", headers: headers, body: body});
-      var result = await response.json().catch(function () { return {}; });
+      var response = await fetch(url, {method: "POST", credentials: "include", headers: headers, body: body}).catch(function () { throw new Error(failed); });
+      var result = await response.json().catch(function () { if (response.ok) throw new Error(failed); return {}; });
       if (!response.ok) { var error = new Error(result.message || failed); error.final = response.status >= 400 && response.status < 500; throw error; }
       return result;
     }
@@ -69,14 +76,7 @@
     var upload = await post(base, "application/json", JSON.stringify({question_id: question, file_name: file.name, size_bytes: file.size}));
     for (var offset = 0; offset < file.size;) {
       if (Date.now() - refreshed > 120000) { refreshed = Date.now(); await freshToken(form); }
-      for (var tries = 1; ; tries++) {
-        try {
-          offset = (await post(base + "/" + encodeURIComponent(upload.upload_id) + "?offset=" + offset, "application/octet-stream", file.slice(offset, offset + upload.part_size_bytes))).next_offset;
-          break;
-        } catch (error) {
-          if (error.final || tries === 3) throw error;
-        }
-      }
+      offset = (await post(base + "/" + encodeURIComponent(upload.upload_id) + "?offset=" + offset, "application/octet-stream", file.slice(offset, offset + upload.part_size_bytes))).next_offset;
       if (status) status.textContent = "Uploading document: " + Math.floor(offset * 100 / file.size) + "%.";
     }
     await freshToken(form);

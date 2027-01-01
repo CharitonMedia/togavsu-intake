@@ -90,3 +90,43 @@ func TestCombineForms(t *testing.T) {
 		t.Error(after.When)
 	}
 }
+
+// A question that either form requires stays required, and one with other limits is asked
+// on its own.
+func TestCombinedFormsKeepWhatEachRequires(t *testing.T) {
+	form := func(id string, fields ...forms.Field) forms.Form {
+		return forms.Form{ID: id, Tracks: []forms.Track{{ID: "main", Screens: []forms.Screen{{ID: id + "-you", Fields: fields}}}}}
+	}
+	field := func(id string, change func(*forms.Field)) forms.Field {
+		f := forms.Field{ID: id, Type: forms.TypeText, AllowUnknown: true}
+		if change != nil {
+			change(&f)
+		}
+		return f
+	}
+	required := func(f *forms.Field) { f.Required = true }
+	married := &forms.Condition{Field: "married", Op: forms.OpEq, Value: "yes"}
+	a := form("a", field("married", nil), field("name", nil), field("born", nil), field("zip", nil), field("city", required), field("spouse", nil))
+	b := form("b", field("name", func(f *forms.Field) { f.Required, f.AllowUnknown = true, false }), field("born", required),
+		field("zip", func(f *forms.Field) { f.Pattern = `^[0-9]{5}$` }), field("city", nil),
+		field("spouse", func(f *forms.Field) { f.Required, f.When = true, married }))
+	both, renamed := combineForms([]forms.Form{a, b})
+	both.ID, both.Title = "both", "Both"
+	if err := validateDefinition(both); err != nil {
+		t.Fatal(err)
+	}
+	type want struct{ required, unknown bool }
+	for id, w := range map[string]want{"name": {true, false}, "born": {true, true}, "zip": {false, true}, "b.zip": {false, true},
+		"city": {true, true}, "spouse": {false, true}, "b.spouse": {true, true}} {
+		f, ok := both.FieldByID(id)
+		if !ok || f.Required != w.required || f.AllowUnknown != w.unknown {
+			t.Errorf("%s: found %v, required %v, I don't know %v; want %+v", id, ok, f.Required, f.AllowUnknown, w)
+		}
+	}
+	if len(renamed[1]) != 2 {
+		t.Error(renamed)
+	}
+	if f := a.Tracks[0].Screens[0].Fields[1]; f.Required {
+		t.Error("combining changed the form it read")
+	}
+}
