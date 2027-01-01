@@ -33,6 +33,8 @@ var clientWordList = []clientWord{
 	{Key: "others", Page: "About them", Label: "Why you ask who else is involved", Long: true, Default: "We check for conflicts before we meet. Telling us a name doesn't contact that person or create any relationship with them."},
 	{Key: "party", Page: "About them", Label: "Above the boxes about the other party, for the help that asks for them", Long: true, Default: "We ask who the other person is so we can check for conflicts before we meet. It doesn't contact them or create any relationship with them."},
 	{Key: "consent", Page: "About them", Label: "Beside the consent box. Links to your terms and privacy policy are added for you", Long: true, Default: "I understand that submitting this form does not create an attorney-client relationship. I consent to electronic communication."},
+	{Key: "privacy_text", Page: "About them", Label: "Your privacy policy, if you'd rather show it here than link to it. Start a heading with ## and a list line with -", Long: true},
+	{Key: "terms_text", Page: "About them", Label: "Your terms of service, the same way", Long: true},
 	{Key: "time_title", Page: "Time", Label: "Heading", Default: "Pick a time"},
 	{Key: "time_text", Page: "Time", Label: "Under the heading", Long: true, Default: "Choose whatever works best for you. All times are {zone} time."},
 	{Key: "video_name", Page: "Time", Label: "What you call a video meeting, such as Zoom", Default: "Video"},

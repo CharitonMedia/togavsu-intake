@@ -104,7 +104,8 @@
 <fieldset class="box"><legend>{{.W.urgent}}</legend>{{with .UrgentCost}}<p>{{.}}</p>{{end}}
 <div class="yesno"><label><input type="radio" name="emergency" value="" {{if .Values}}{{if ne (.Values.Get "emergency") "true"}}checked{{end}}{{else}}checked{{end}}> No</label><label><input type="radio" name="emergency" value="true" {{if .Values}}{{if eq (.Values.Get "emergency") "true"}}checked{{end}}{{end}}> Yes</label></div>
 </fieldset>
-<label class="box check"><input type="checkbox" name="consent" value="true" {{if $.Values}}{{if eq ($.Values.Get "consent") "true"}}checked{{end}}{{end}} required> <span>{{.W.consent}}{{with .Firm}}{{if or .Terms .Privacy}} I agree to the firm's {{if .Privacy}}<a href="{{.Privacy}}" target="_blank" rel="noopener">Privacy Policy</a>{{end}}{{if and .Terms .Privacy}} and {{end}}{{if .Terms}}<a href="{{.Terms}}" target="_blank" rel="noopener">Terms of Service</a>{{end}}.{{end}}{{end}}</span></label>
+<label class="box check"><input type="checkbox" name="consent" value="true" {{if $.Values}}{{if eq ($.Values.Get "consent") "true"}}checked{{end}}{{end}} required> <span>{{.W.consent}}{{if .Legal}} I agree to the firm's {{range $i, $l := .Legal}}{{if $i}} and {{end}}{{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener">{{.Name}}</a>{{else}}<a href="#{{.ID}}-text" data-opens="{{.ID}}-text">{{.Name}}</a>{{end}}{{end}}.{{end}}</span></label>
+{{range .Legal}}{{if .Lines}}<details class="legal" id="{{.ID}}-text"><summary>Read our {{.Name}}</summary><div>{{range .Lines}}{{with .Heading}}<h3>{{.}}</h3>{{end}}{{with .Item}}<p class="item">{{.}}</p>{{end}}{{with .Text}}<p>{{.}}</p>{{end}}{{end}}</div></details>{{end}}{{end}}
 <button type="submit">Next: pick a time</button>
 </form>
 {{end}}

@@ -43,6 +43,18 @@
   });
 })();
 (function () {
+  // A policy written on the page opens where it is named.
+  document.querySelectorAll('[data-opens]').forEach(function (link) {
+    link.addEventListener('click', function (event) {
+      event.preventDefault();
+      const text = document.getElementById(link.dataset.opens);
+      text.open = true;
+      text.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+      text.querySelector('summary').focus({preventScroll: true});
+    });
+  });
+})();
+(function () {
   // The whole visit on one page. The button records the details, holds the time, and then
   // takes the fee, and only the last of these can charge.
   const visit = document.getElementById('visit');

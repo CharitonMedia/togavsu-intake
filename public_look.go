@@ -150,6 +150,7 @@ func (s *Server) pageWords(ctx context.Context, data map[string]any, step string
 	if step == "payment" && !fees.Enabled {
 		page = "confirm"
 	}
+	data["Legal"] = legalTexts(words, firm)
 	data["W"], data["Title"], data["Intro"] = words, words[page+"_title"], paragraphs(words[page+"_text"])
 	if data["FormatName"] == "by video" {
 		data["FormatName"] = "by " + videoWord(words)
@@ -177,6 +178,40 @@ func paragraphs(text string) []string {
 	for _, p := range strings.Split(text, "\n\n") {
 		if p = strings.TrimSpace(p); p != "" {
 			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// legalText is a policy the firm shows on the page, or the address of the one it links to.
+type legalText struct {
+	ID, Name, URL string
+	Lines         []legalLine
+}
+
+type legalLine struct{ Heading, Item, Text string }
+
+func legalTexts(words map[string]string, firm publicFirm) []legalText {
+	var out []legalText
+	for _, l := range []struct{ id, name, url, text string }{{"privacy", "Privacy Policy", firm.Privacy, words["privacy_text"]}, {"terms", "Terms of Service", firm.Terms, words["terms_text"]}} {
+		doc := legalText{ID: l.id, Name: l.name, URL: l.url}
+		if doc.URL == "" {
+			for _, line := range strings.Split(l.text, "\n") {
+				line = strings.TrimSpace(line)
+				heading, isHeading := strings.CutPrefix(line, "## ")
+				item, isItem := strings.CutPrefix(line, "- ")
+				switch {
+				case isHeading:
+					doc.Lines = append(doc.Lines, legalLine{Heading: heading})
+				case isItem:
+					doc.Lines = append(doc.Lines, legalLine{Item: item})
+				case line != "":
+					doc.Lines = append(doc.Lines, legalLine{Text: line})
+				}
+			}
+		}
+		if doc.URL != "" || len(doc.Lines) > zero {
+			out = append(out, doc)
 		}
 	}
 	return out

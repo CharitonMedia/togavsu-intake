@@ -163,6 +163,12 @@ form > .cards { margin-bottom: 1.3rem; }
 .days button span { display: block; font-size: .82rem; font-weight: 400; color: var(--soft); }
 .days button:hover { border-color: var(--firm); background: #fff; }
 .days button[aria-current] { border-color: var(--firm); background: var(--tint); color: var(--deep); box-shadow: inset 0 0 0 1px var(--firm); }
+.legal { margin: -.6rem 0 1.3rem; font-size: .93rem; }
+.legal + .legal { margin-top: -.8rem; }
+.legal summary { cursor: pointer; color: var(--deep); }
+.legal div { max-height: 20rem; overflow: auto; margin-top: .6rem; padding: .2rem 1.1rem; border: 1px solid var(--hair); border-radius: .5rem; background: var(--paper); }
+.legal h3 { font-size: 1rem; margin: 1rem 0 .3rem; }
+.legal .item { margin-left: 1rem; }
 #visit-when { font-size: .95rem; }
 @media (min-width: 78rem) {
   .step-list { float: left; width: 16rem; margin-left: -19rem; }
