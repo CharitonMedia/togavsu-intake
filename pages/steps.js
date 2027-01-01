@@ -198,7 +198,7 @@
       asked(s).forEach(function (f) {
         var words = said(f), label = f.querySelector("label");
         if (!words) return;
-        lines.append(make("dt", "", label ? label.textContent : ""), make("dd", "", words.length > 160 ? words.slice(0, 157) + "..." : words));
+        lines.append(make("dt", "", label ? label.textContent.replace(/\s*\*\s*$/, "") : ""), make("dd", "", words.length > 160 ? words.slice(0, 157) + "..." : words));
       });
       list.append(head, lines.children.length ? lines : make("p", "hint", "Nothing filled in yet."));
     });
