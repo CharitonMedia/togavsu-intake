@@ -57,7 +57,7 @@ func TestLayoutsStaffArrangeIntakeScreens(t *testing.T) {
 	if strings.Contains(moved.Body, "couldn") {
 		t.Fatalf("panel move refused: %s", moved.Body)
 	}
-	if got := layoutOrder(k.want(k.do(coretest.Staff, "GET", "/home", "", nil), http.StatusOK).Body); got != "leads unfinished start submitted flagged" {
+	if got := layoutOrder(k.want(k.do(coretest.Staff, "GET", "/home", "", nil), http.StatusOK).Body); got != "leads unfinished reviews start submitted flagged" {
 		t.Fatalf("staff home after the move %q", got)
 	}
 	if got := layoutOrder(k.want(k.do(coretest.Attorney, "GET", "/home", "", nil), http.StatusOK).Body); got != "start unfinished reviews leads submitted flagged" {
@@ -149,7 +149,7 @@ func TestLayoutsAgentEndpointsRoundTrip(t *testing.T) {
 	call(coretest.Staff, "POST", "/panels/start/down", map[string]any{"past": "leads"}, http.StatusOK)
 	call(coretest.Staff, "POST", "/panels/flagged/hide", nil, http.StatusOK)
 	saved := call(coretest.Staff, "POST", "/setups", map[string]any{"name": "Calls first", "default": true}, http.StatusOK)
-	want := "leads unfinished start submitted|flagged"
+	want := "leads unfinished reviews start submitted|flagged"
 	if saved.shown() != want || saved.Current != "Calls first" || len(saved.Setups) != 1 || !saved.Setups[0].Default {
 		t.Fatalf("saved default %+v", saved)
 	}
@@ -181,7 +181,7 @@ func TestLayoutsAgentEndpointsRoundTrip(t *testing.T) {
 	key := k.str(k.want(k.Staff.Do(http.MethodGet, "/api/v1/me", nil), http.StatusOK), "id") + "-layout-retry"
 	first := call(coretest.Staff, "POST", "/panels/start/down", map[string]any{"past": "leads"}, http.StatusOK, "Idempotency-Key", key)
 	again := call(coretest.Staff, "POST", "/panels/start/down", map[string]any{"past": "leads"}, http.StatusOK, "Idempotency-Key", key)
-	if first.shown() != "leads unfinished start submitted flagged|" || again.shown() != first.shown() {
+	if first.shown() != "leads unfinished reviews start submitted flagged|" || again.shown() != first.shown() {
 		t.Fatalf("retry with the same key moved again: %q then %q", first.shown(), again.shown())
 	}
 	call(coretest.Staff, "POST", "/panels/start/down", map[string]any{"past": "submitted"}, http.StatusConflict, "Idempotency-Key", key)

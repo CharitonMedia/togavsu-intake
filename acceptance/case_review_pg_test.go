@@ -29,9 +29,10 @@ func sendCase(k *kit, first, email string) (*pub, string, string) {
 	k.t.Helper()
 	p := k.public("case-browser")
 	page := k.want(p.browser("GET", "/p/intake/start", nil), 200)
-	f := publicFormP2(k.t, page.Body, "/p/intake/triage")
-	page = k.want(p.browser("GET", f.action+"?"+f.values.Encode(), nil), 200)
-	f = publicFormP2(k.t, page.Body, "/p/intake/api/public/lead")
+	if !strings.Contains(page.Body, "data-read-first") {
+		k.t.Fatal("the first page doesn't know this help is read first")
+	}
+	f := publicFormP2(k.t, page.Body, "/p/intake/api/public/lead")
 	for name, value := range map[string]string{"first_name": first, "last_name": "Sample", "email": email, "phone": k.phone(), "practice_area_id": k.PracticeArea, "situation": "A sample question.", "track": "something_else", "consent": "true", "emergency": "true"} {
 		f.set(k.t, name, value)
 	}
@@ -169,9 +170,7 @@ func TestCaseReviewDeclined(t *testing.T) {
 	before := previewCounts(k)
 	p := k.public("preview-browser")
 	page = k.want(p.browser("GET", k.str(k.want(k.do(coretest.Admin, "POST", "/api/public-preview", "", map[string]any{}), 200), "url"), nil), 200)
-	f := publicFormP2(t, page.Body, "/p/intake/triage")
-	page = k.want(p.browser("GET", f.action+"?"+f.values.Encode(), nil), 200)
-	f = publicFormP2(t, page.Body, "/p/intake/api/public/lead")
+	f := publicFormP2(t, page.Body, "/p/intake/api/public/lead")
 	for name, value := range map[string]string{"first_name": "Avery", "last_name": "Sample", "email": k.email("previewcase"), "phone": k.phone(), "practice_area_id": k.PracticeArea, "situation": "A sample question.", "track": "something_else", "consent": "true"} {
 		f.set(t, name, value)
 	}
