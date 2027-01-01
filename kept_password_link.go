@@ -43,6 +43,7 @@ func (s *Server) passwordLink(ctx context.Context, lead leadRow) (path string, o
 		MustChange bool `json:"must_change_password"`
 	}
 	if err := s.call(ctx, http.MethodGet, "/api/v1/client-access?contact_id="+url.QueryEscape(lead.ContactID.String), "", nil, &access); err != nil || !access.Active {
+		s.c.Log.Printf("intake: portal access could not be read for an approved client, who answers on the website: %v", err)
 		return "", false
 	}
 	if _, err := s.c.DB.ExecContext(ctx, `DELETE FROM lead_password_links WHERE expires_at<=$1 OR lead_id=$2 AND NOT $3`, s.now(), lead.ID, access.MustChange); err != nil {
