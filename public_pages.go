@@ -7,6 +7,8 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 	"github.com/CharitonMedia/togavsu/pkg/modulekit/forms"
@@ -38,6 +40,7 @@ func coreCSRF(r *http.Request) string {
 
 func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, title, step, token, csrf string) {
 	data := map[string]any{"Title": title, "Public": true, "Step": step, "Token": token, "CSRF": csrf, "CoreCSRF": coreCSRF(r), "PublicStep": r.Header.Get(modulekit.PublicStepHeader)}
+	data["Firm"] = s.publicFirmDetails(r.Context())
 	preview := previewNonce(r.Context()) != ""
 	if preview {
 		data["Preview"] = previewNotice
@@ -85,7 +88,7 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			return
 		}
 		if len(areas) == zero {
-			s.render(w, status, "public_off", map[string]any{"Title": title, "Public": true, "Message": publicNoAreasMessage})
+			s.render(w, status, "public_off", map[string]any{"Title": title, "Public": true, "Firm": data["Firm"], "Message": publicNoAreasMessage})
 			return
 		}
 		data["Areas"] = areas
@@ -106,6 +109,10 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			return
 		}
 		data["Limit"] = limit
+		if data["Consults"], err = s.consultChoices(ctx); err != nil {
+			s.fail(w, r, err)
+			return
+		}
 	case "booking":
 		var booked bool
 		if err := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bookings WHERE lead_id=$1)`, lead.ID).Scan(&booked); err != nil {
@@ -122,7 +129,11 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			s.fail(w, r, err)
 			return
 		}
-		data["Slots"], data["Format"] = slots, format
+		loc := s.location(ctx, "")
+		data["Format"] = format
+		data["Picker"] = newTimePicker(slots, loc, r.URL.Query().Get("day"), r.PostFormValue("starts_at"), func(day string) string {
+			return "/p/intake/booking?" + url.Values{"lead": {lead.ID}, "step_token": {token}, "format": {format}, "day": {day}}.Encode() + "#times"
+		})
 	case "payment":
 		if lead.Step == "paid" || lead.Step == "booked" {
 			s.publicRedirect(w, r, "questionnaire", lead.ID, token)
@@ -134,6 +145,10 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			return
 		}
 		data["Enabled"] = fees.Enabled
+		if at, err := time.ParseInLocation("2006-01-02 15:04", p.Date+" "+p.Time, s.location(ctx, "")); err == nil {
+			data["When"] = at.Format("Monday, January 2 at 3:04 PM MST")
+			data["FormatName"] = strings.ReplaceAll(p.Format, "_", " ")
+		}
 		if !fees.Enabled {
 			data["Message"] = "No charge will be made. Confirm your appointment to continue."
 		}
@@ -210,6 +225,10 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			}
 		}
 		data["Questions"] = template.HTML(b.String())
+	}
+	if step != "orientation" {
+		fees, err := s.consultFees(ctx, "")
+		data["Steps"] = publicSteps(step, err == nil && fees.Enabled)
 	}
 	s.render(w, status, tmpl, data)
 }
@@ -342,7 +361,7 @@ func (s *Server) publicQuestionnaireSubmit(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if wantsPage(r) != "" {
-		data := map[string]any{"Title": "Questionnaire submitted", "Public": true, "Token": stepString(r), "Lead": lead.ID}
+		data := map[string]any{"Title": "Thank you", "Public": true, "Firm": s.publicFirmDetails(r.Context()), "Token": stepString(r), "Lead": lead.ID}
 		if saved, _, err := s.sendForm(r.Context(), lead.ID); err == nil {
 			if _, left := publicForm(saved); left {
 				data["DocumentsNote"] = publicDocumentsNote

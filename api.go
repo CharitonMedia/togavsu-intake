@@ -260,6 +260,11 @@ type corePayment struct {
 }
 
 type firmProfile struct {
+	Phone        string `json:"phone"`
+	Email        string `json:"email"`
+	ClientPortal struct {
+		Header string `json:"client_header"`
+	} `json:"client_portal"`
 	Address  string `json:"address"`
 	TimeZone string `json:"time_zone"`
 	Name     string `json:"name"`

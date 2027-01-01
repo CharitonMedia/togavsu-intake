@@ -14,6 +14,7 @@ var (
 	eight               = seven + one
 	nine                = eight + one
 	ten                 = nine + one
+	twelveNoon          = ten + two
 	hundred             = ten * ten
 	thousand            = hundred * ten
 	million             = thousand * thousand

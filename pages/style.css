@@ -37,3 +37,43 @@ main:has(.matter-grid), main:has(.page-setups) { max-width: 72rem; }
 
 .preview { padding: .6rem .8rem; background: #fef3c7; border: 1px solid #b45309; }
 .problem:empty { display: none; }
+
+/* Public pages. --firm is the firm's own client portal color. */
+body.public { --firm: #1c1917; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; line-height: 1.5; background: #f8fafc; color: #0f172a; }
+.public main { max-width: 44rem; }
+header.firm { background: var(--firm); color: #fff; padding: .9rem 1.5rem; }
+header.firm p { max-width: 41rem; margin: 0 auto; font-size: 1.25rem; font-weight: 600; }
+footer.firm { max-width: 41rem; margin: 2rem auto; padding: 1rem 1.5rem; border-top: 1px solid #cbd5e1; color: #475569; font-size: .9rem; }
+footer.firm a { color: inherit; margin-right: .8rem; }
+.public h1 { margin: .6rem 0; }
+.public h2 { font-size: 1.1rem; margin-bottom: .4rem; }
+.public button { background: var(--firm); color: #fff; padding: .7rem 1.4rem; font-weight: 600; margin-top: .6rem; }
+.public button.quiet { background: #fff; color: #0f172a; border: 1px solid #94a3b8; padding: .4rem .8rem; font-weight: 400; margin: 0; }
+.public input:not([type=radio]):not([type=checkbox]):not([type=hidden]), .public textarea, .public select { padding: .6rem; border: 1px solid #94a3b8; border-radius: .35rem; background: #fff; }
+.public textarea { min-height: 7rem; }
+.public :focus-visible { outline: 3px solid #f59e0b; outline-offset: 1px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 .9rem; }
+.address { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 0 .9rem; }
+.public .hint { color: #475569; font-size: .9rem; font-weight: 400; margin-left: 0; }
+.steps { display: flex; gap: .4rem; list-style: none; margin: 0 0 1.2rem; padding: 0; font-size: .85rem; color: #64748b; }
+.steps li { flex: 1; border-top: 4px solid #cbd5e1; padding-top: .3rem; }
+.steps li.done, .steps li[aria-current] { border-color: var(--firm); }
+.steps li[aria-current] { color: #0f172a; font-weight: 600; }
+.choices { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; margin: 1rem 0; }
+.choice { display: grid; gap: .1rem; padding: .9rem; border: 1px solid #cbd5e1; border-radius: .4rem; background: #fff; color: #475569; }
+.choice strong { color: #0f172a; }
+.choice .price { font-size: 1.3rem; font-weight: 600; color: #0f172a; }
+.consults label.choice { grid-template-columns: auto 1fr auto; align-items: baseline; column-gap: .6rem; cursor: pointer; }
+.consults .choice span:not(.price) { grid-column: 2; }
+.consults .choice .price { grid-column: 3; grid-row: 1; }
+.consults .choice:has(input:checked), .chip:has(input:checked) { border-color: var(--firm); box-shadow: inset 0 0 0 1px var(--firm); }
+.chips-field .part { margin: .8rem 0 .3rem; color: #475569; font-size: .9rem; }
+.chip { display: inline-block; margin: .2rem .3rem .2rem 0; padding: .5rem .8rem; border: 1px solid #94a3b8; border-radius: .4rem; background: #fff; cursor: pointer; }
+.days { display: flex; flex-wrap: wrap; gap: .4rem; }
+.day { display: grid; text-align: center; min-width: 4.2rem; padding: .5rem; border: 1px solid #94a3b8; border-radius: .4rem; background: #fff; color: #0f172a; text-decoration: none; }
+.day span { font-size: .8rem; color: #475569; }
+.day[aria-current] { background: var(--firm); color: #fff; }
+.day[aria-current] span { color: inherit; }
+.summary { padding: .9rem; border-left: 4px solid var(--firm); background: #fff; }
+.public .tv-field { margin: 1rem 0; }
+@media (max-width: 650px) { .pair, .address, .choices { grid-template-columns: 1fr; } .steps { font-size: .75rem; } }

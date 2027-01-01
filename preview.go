@@ -204,7 +204,7 @@ func (s *Server) previewQuestionnaire(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"lead_id": lead.ID, "state": "preview"})
 		return
 	}
-	data := map[string]any{"Title": "Questionnaire submitted", "Public": true, "Token": stepString(r), "Lead": lead.ID, "Preview": previewNotice}
+	data := map[string]any{"Title": "Thank you", "Public": true, "Firm": s.publicFirmDetails(r.Context()), "Token": stepString(r), "Lead": lead.ID, "Preview": previewNotice}
 	if left {
 		data["DocumentsNote"] = publicDocumentsNote
 	}

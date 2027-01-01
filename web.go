@@ -210,7 +210,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 			ctx = withPublicStep(ctx, r.Header.Get(modulekit.PublicStepHeader))
 			csrf, csrfErr := s.csrfFor(ctx, stepString(r))
 			if csrfErr == nil {
-				s.renderPublicStep(w, r.WithContext(ctx), "public_"+page, "Continue your intake", page, stepString(r), csrf)
+				s.renderPublicStep(w, r.WithContext(ctx), "public_"+page, publicTitles[page], page, stepString(r), csrf)
 				return
 			}
 		}
@@ -327,6 +327,13 @@ func pageTemplates() (*template.Template, error) {
 		"paymentLabel": paymentLabel,
 		"statusLabel":  intakeStatusLabel,
 		"money":        money,
+		"phone":        showPhone,
+		"emergencyValue": func(on bool) string {
+			if on {
+				return "true"
+			}
+			return ""
+		},
 		"link": func(ctx, p string) string {
 			u, _ := url.Parse(p)
 			q := u.Query()

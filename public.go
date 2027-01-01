@@ -67,23 +67,23 @@ type leadPayload struct {
 const publicOffMessage = "Online intake isn't open right now. Please call the firm to arrange a consultation."
 
 func (s *Server) publicStart(w http.ResponseWriter, r *http.Request) {
-	s.publicPage(w, r, "public_start", "Start", "orientation")
+	s.publicPage(w, r, "public_start", publicTitles["orientation"], "orientation")
 }
 
 func (s *Server) publicTriage(w http.ResponseWriter, r *http.Request) {
-	s.publicPage(w, r, "public_triage", "Triage", "triage")
+	s.publicPage(w, r, "public_triage", publicTitles["triage"], "triage")
 }
 
 func (s *Server) publicBooking(w http.ResponseWriter, r *http.Request) {
-	s.publicPage(w, r, "public_booking", "Booking", "booking")
+	s.publicPage(w, r, "public_booking", publicTitles["booking"], "booking")
 }
 
 func (s *Server) publicPayment(w http.ResponseWriter, r *http.Request) {
-	s.publicPage(w, r, "public_payment", "Payment", "payment")
+	s.publicPage(w, r, "public_payment", publicTitles["payment"], "payment")
 }
 
 func (s *Server) publicQuestionnaire(w http.ResponseWriter, r *http.Request) {
-	s.publicPage(w, r, "public_questionnaire", "Questionnaire", "questionnaire")
+	s.publicPage(w, r, "public_questionnaire", publicTitles["questionnaire"], "questionnaire")
 }
 
 func (s *Server) publicPage(w http.ResponseWriter, r *http.Request, tmpl, title, step string) {
@@ -97,7 +97,7 @@ func (s *Server) publicPage(w http.ResponseWriter, r *http.Request, tmpl, title,
 	if !preview {
 		on, err := s.publicOn(r.Context())
 		if err != nil || !on {
-			s.render(w, http.StatusOK, "public_off", map[string]any{"Title": "Online intake", "Public": true, "Message": publicOffMessage})
+			s.render(w, http.StatusOK, "public_off", map[string]any{"Title": "Online intake", "Public": true, "Firm": s.publicFirmDetails(r.Context()), "Message": publicOffMessage})
 			return
 		}
 		if s.limited(w, r) {

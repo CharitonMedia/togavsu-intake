@@ -1,4 +1,11 @@
 (function () {
+  // Choosing how to meet shows its times at once; the button stays for a browser with no scripts.
+  const format = document.getElementById('public-format');
+  if (!format) return;
+  format.querySelector('button').hidden = true;
+  format.addEventListener('change', function () { format.submit(); });
+})();
+(function () {
   const form = document.getElementById('public-payment');
   if (!form) return;
   let saving = false;

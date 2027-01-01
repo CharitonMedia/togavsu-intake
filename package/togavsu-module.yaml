@@ -713,6 +713,14 @@ settings:
     label: Public terms consent version
     type: string
     default: "1.0"
+  - key: terms_url
+    label: Terms of service web address (https; shown on the public pages and beside the consent box)
+    type: string
+    default: ""
+  - key: privacy_url
+    label: Privacy policy web address (https; shown on the public pages and beside the consent box)
+    type: string
+    default: ""
 notifications:
   - kind: followup
     label: Intake follow-up
