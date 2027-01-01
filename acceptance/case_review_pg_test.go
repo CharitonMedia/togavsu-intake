@@ -145,7 +145,9 @@ func TestCaseReviewAccepted(t *testing.T) {
 		if chosen := k.want(visitor.browser("GET", to, nil), 200); !strings.Contains(chosen.Body, "Choose a password") {
 			t.Fatal(chosen.Body)
 		}
-		page = k.want(visitor.browser("GET", "/p/intake/questionnaire?"+url.Values{"lead": {lead}, "step_token": {f.values.Get("step_token")}}.Encode(), nil), 200)
+		// The emailed link still opens their questions on the website.
+		page = k.want(visitor.browser("GET", found[1], nil), 200)
+		page = k.want(visitor.postNoCookies(publicFormP2(t, page.Body, "/p/intake/api/public/schedule")), 200)
 	} else {
 		page = k.want(visitor.postNoCookies(publicFormP2(t, page.Body, "/p/intake/api/public/book")), 200)
 	}
