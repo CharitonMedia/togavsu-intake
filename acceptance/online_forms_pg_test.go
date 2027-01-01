@@ -15,6 +15,7 @@ func TestOnlineFormsByPracticeArea(t *testing.T) {
 	k.enablePublic()
 	k.LawPay.Configure()
 	k.coreFees(true, 16300, 42700)
+	k.setSetting("public_rate_per_minute", "200") // four visitors share this test's address
 	own := func(title, question string) string {
 		return k.str(k.wantOne(k.do(coretest.Admin, "POST", "/api/forms", "", map[string]any{"title": title, "definition": map[string]any{"tracks": []any{map[string]any{"id": "main", "title": "Main", "screens": []any{
 			map[string]any{"id": "first", "title": "First", "fields": []any{map[string]any{"id": "client.full_name", "type": "text", "label": "Full name", "required": true}}},
