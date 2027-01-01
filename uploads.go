@@ -262,7 +262,7 @@ func checkUpload(name string, data []byte, allow string) error {
 			return nil
 		}
 	}
-	if len(kind.magic) == zero && !bytes.ContainsRune(data, zero) {
+	if len(kind.magic) == zero && bytes.IndexByte(data, byte(zero)) < zero {
 		return nil
 	}
 	return unprocessable("This file isn't a real ."+ext+" file. Open it, save it again, and choose it again.", nil)

@@ -71,7 +71,8 @@ func TestUploadInParts(t *testing.T) {
 	send := k.sendForm("", k.Open, k.ClientContact)
 	data := append([]byte("%PDF-1.4\n"), bytes.Repeat([]byte("0123456789abcdef"), 200_000)...)
 	up := k.want(k.sendInParts(send, "large.pdf", data), http.StatusCreated)
-	got := k.Admin.Must(200, "GET", "/api/v1/files/"+k.str(up, "file_id")+"/content", nil)
+	file := k.Admin.Must(200, "GET", "/api/v1/files/"+k.str(up, "file_id"), nil)
+	got := k.Admin.Must(200, "GET", "/api/v1/files/"+k.str(up, "file_id")+"/versions/"+k.str(file, "current_version_id")+"/download", nil)
 	if got.Body != string(data) {
 		t.Fatalf("the stored file has %d bytes, want %d", len(got.Body), len(data))
 	}
