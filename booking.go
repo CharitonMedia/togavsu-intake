@@ -10,7 +10,8 @@ import (
 // Booking rules are module settings. Slots are civil times in the firm's zone, so a
 // daylight-saving change does not shift a 9:00 consult to 8:00 or 10:00. Weekends and
 // US federal holidays are closed. An all-day calendar entry whose title matches
-// video_day_title marks a video-only day.
+// video_day_title marks a video-only day. With all_day_closes on, every other all-day
+// entry closes its day.
 
 var bookingEventKey = ctxKey(two)
 
@@ -34,6 +35,9 @@ type bookRules struct {
 	VideoTitle       string
 	StartHour        int
 	EndHour          int
+	EmergencyNotice  int
+	AllDayCloses     bool
+	OpenTitles       []string
 }
 
 func (s *Server) rules(ctx context.Context) (bookRules, error) {
@@ -67,6 +71,19 @@ func (s *Server) rules(ctx context.Context) (bookRules, error) {
 	}
 	if r.EndHour, err = s.intSetting(ctx, "workday_end_hour"); err != nil {
 		return r, err
+	}
+	if r.EmergencyNotice, err = s.intSetting(ctx, "emergency_notice_hours"); err != nil {
+		return r, err
+	}
+	if r.AllDayCloses, err = s.boolSetting(ctx, "all_day_closes"); err != nil {
+		return r, err
+	}
+	r.OpenTitles = []string{r.VideoTitle}
+	for _, title := range strings.Split(st["all_day_open_titles"], ",") {
+		r.OpenTitles = append(r.OpenTitles, title)
+	}
+	if r.EmergencyNotice < zero {
+		return r, unprocessable("Set the emergency notice to 0 hours or more in Intake settings.", nil)
 	}
 	if r.StartHour < zero || r.EndHour > hoursPerDay || r.StartHour >= r.EndHour || r.StandardDuration < one || r.EmergencyDur < one {
 		return r, unprocessable("Set valid consultation hours and appointment lengths in Intake settings.", nil)
@@ -105,6 +122,11 @@ func (s *Server) offerSlots(ctx context.Context, tok string, emergency bool, att
 	}
 	loc := s.location(ctx, tok)
 	now := s.now().In(loc)
+	// Staff taking a call may book an emergency as soon as the calendar allows.
+	soonest := now
+	if tok == "" {
+		soonest = now.Add(durationMinutes(rules.EmergencyNotice * sixty))
+	}
 	startDay, endDay := s.window(now, rules, emergency)
 	from := time.Date(startDay.Year(), startDay.Month(), startDay.Day(), zero, zero, zero, zero, loc)
 	to := time.Date(endDay.Year(), endDay.Month(), endDay.Day(), rules.EndHour, zero, zero, zero, loc)
@@ -131,6 +153,7 @@ func (s *Server) offerSlots(ctx context.Context, tok string, emergency bool, att
 		visible = append(visible, event)
 	}
 	events = visible
+	closed := closedDays(visible, busy, rules, loc)
 	for _, interval := range busy {
 		key := interval.StartsAt + "/" + interval.EndsAt
 		if !interval.AllDay && markers[key] > zero {
@@ -178,7 +201,7 @@ func (s *Server) offerSlots(ctx context.Context, tok string, emergency bool, att
 			continue
 		}
 		key := day.Format("2006-01-02")
-		if freeDates != nil && !freeDates[key] {
+		if freeDates != nil && !freeDates[key] || closed[key] {
 			continue
 		}
 		videoOnly := videoDay(events, key, rules.VideoTitle, loc)
@@ -187,7 +210,7 @@ func (s *Server) offerSlots(ctx context.Context, tok string, emergency bool, att
 		}
 		for mins := rules.StartHour * sixty; mins+slotDur(rules, emergency) <= rules.EndHour*sixty; mins += rules.Grid {
 			at := time.Date(day.Year(), day.Month(), day.Day(), mins/sixty, mins%sixty, zero, zero, loc)
-			if emergency && at.Before(now) {
+			if emergency && at.Before(soonest) {
 				continue
 			}
 			if !emergency && businessDaysBetween(now, day) < rules.StandardFirst {
@@ -265,10 +288,71 @@ func videoDay(events []coreEvent, day, title string, loc *time.Location) bool {
 		return false
 	}
 	for _, ev := range events {
-		if !ev.AllDay || strings.TrimSpace(ev.Title) != title {
+		if !ev.AllDay || !strings.EqualFold(strings.TrimSpace(ev.Title), title) {
 			continue
 		}
-		if civilKey(ev.StartsAt, loc) == day {
+		for _, covered := range eventDays(ev, loc) {
+			if covered == day {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// eventDays lists the firm's dates an all-day entry covers. It ends at midnight, so the
+// date it ends on isn't one of them.
+func eventDays(ev coreEvent, loc *time.Location) []string {
+	start, err := time.Parse(time.RFC3339, ev.StartsAt)
+	if err != nil {
+		return []string{civilKey(ev.StartsAt, loc)}
+	}
+	start = start.In(loc)
+	days := []string{start.Format("2006-01-02")}
+	end, err := time.Parse(time.RFC3339, ev.EndsAt)
+	if err != nil {
+		return days
+	}
+	day := time.Date(start.Year(), start.Month(), start.Day(), zero, zero, zero, zero, loc)
+	for day = day.AddDate(zero, zero, one); day.Before(end); day = day.AddDate(zero, zero, one) {
+		days = append(days, day.Format("2006-01-02"))
+	}
+	return days
+}
+
+// closedDays are the dates an all-day entry closes. Intake sees some entries with their
+// titles and the rest as bare intervals. An interval is an open entry's own only as many
+// times as that entry is there, so a second entry on the same dates still closes them.
+func closedDays(visible, occupancy []coreEvent, rules bookRules, loc *time.Location) map[string]bool {
+	out := map[string]bool{}
+	if !rules.AllDayCloses {
+		return out
+	}
+	open := map[string]int{}
+	for _, ev := range visible {
+		if ev.AllDay && titleListed(rules.OpenTitles, ev.Title) {
+			open[ev.StartsAt+"/"+ev.EndsAt]++
+		}
+	}
+	for _, ev := range occupancy {
+		if !ev.AllDay {
+			continue
+		}
+		if key := ev.StartsAt + "/" + ev.EndsAt; open[key] > zero {
+			open[key]--
+			continue
+		}
+		for _, day := range eventDays(ev, loc) {
+			out[day] = true
+		}
+	}
+	return out
+}
+
+func titleListed(titles []string, title string) bool {
+	title = strings.TrimSpace(title)
+	for _, listed := range titles {
+		if listed = strings.TrimSpace(listed); listed != "" && strings.EqualFold(listed, title) {
 			return true
 		}
 	}

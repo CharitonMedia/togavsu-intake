@@ -481,7 +481,12 @@ func (s *Server) calendarBusy(ctx context.Context, attorneyID, from, to string) 
 		if err != nil {
 			return nil, err
 		}
-		busy = append(busy, rows...)
+		for _, row := range rows {
+			// Occupancy already lists every all-day entry once.
+			if !row.AllDay {
+				busy = append(busy, row)
+			}
+		}
 	}
 	return busy, nil
 }

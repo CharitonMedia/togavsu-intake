@@ -438,6 +438,8 @@ help:
 
         An admin changes these on the Intake card under [Administrative > Modules and marketplace](/admin?tab=modules), such as **Standard consults start on business day**, **Standard consult length (minutes)**, and **Consult workday start hour**. An all-day calendar event titled "Video only" makes that day video only. To block a day, put a busy event on the calendar.
 
+        To have every other all-day entry close its day, such as a vacation or a trial, turn on **An all-day calendar entry closes the day to new consults**. List entries that shouldn't, such as a birthday, under **All-day entries that don't close the day**. To keep a client from booking an emergency an hour from now, set **Hours of notice for an emergency consult booked online**. Staff on the phone can still book sooner.
+
         ### Deal with a web booking that wasn't finished
 
         When someone books a time and stops before finishing, the consult is on the calendar but not confirmed. After 30 minutes with no activity, admins get one notice, and it shows under **Unfinished** on Intake home and on the lead.
@@ -661,6 +663,10 @@ settings:
     label: Emergency consult window (days)
     type: int
     default: "4"
+  - key: emergency_notice_hours
+    label: Hours of notice for an emergency consult booked online
+    type: int
+    default: "0"
   - key: emergency_duration_minutes
     label: Emergency consult length (minutes)
     type: int
@@ -673,6 +679,14 @@ settings:
     label: All-day calendar title that marks a video-only day
     type: string
     default: "Video only"
+  - key: all_day_closes
+    label: An all-day calendar entry closes the day to new consults
+    type: bool
+    default: "false"
+  - key: all_day_open_titles
+    label: All-day entries that don't close the day (titles, separated by commas)
+    type: string
+    default: ""
   - key: payment_outage_hours
     label: Payment outage watch (hours)
     type: int
