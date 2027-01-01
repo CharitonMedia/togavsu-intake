@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
 {{if .Layout}}<link rel="stylesheet" href="{{coreCSS}}">{{end}}
-{{if .Public}}<style>{{clientCSS}}</style>{{else}}<link rel="stylesheet" href="{{prefix}}/static/style.css">
+{{if or .Public .InPortal}}<style>{{clientCSS}}</style>{{else}}<link rel="stylesheet" href="{{prefix}}/static/style.css">{{end}}{{if not .Public}}
 <script src="{{prefix}}/static/app.js" defer></script>{{end}}
 </head>
-<body{{if .Public}} class="public"{{with .Firm}}{{with .Color}} style="{{.}}"{{end}}{{end}}{{end}}>
+<body{{if .Public}} class="public"{{with .Firm}}{{with .Color}} style="{{.}}"{{end}}{{end}}{{else if .InPortal}} class="in-portal"{{with .InPortal.Color}} style="{{.}}"{{end}}{{end}}>
 {{if .Public}}{{template "welcome" .}}<main>{{else}}<main>
 <h1>{{.Title}}</h1>
 {{if .Message}}<p class="note">{{.Message}}</p>{{end}}{{end}}
@@ -89,16 +89,16 @@
 <label><span>Phone number {{template "star"}}</span><input name="phone" value="{{if .Values}}{{.Values.Get "phone"}}{{end}}" type="tel" autocomplete="tel" placeholder="(555) 123-4567" required></label>
 <label><span>Date of birth</span><input name="date_of_birth" type="date" value="{{if .Values}}{{.Values.Get "date_of_birth"}}{{end}}" autocomplete="bday"></label></div>
 <label><span>Street address{{if .AddressRequired}} {{template "star"}}{{end}}</span><input name="street_address" value="{{if .Values}}{{.Values.Get "street_address"}}{{end}}" autocomplete="address-line1" placeholder="123 Main St"{{if .AddressRequired}} required{{end}}></label>
-<div class="three"><label><span>City</span><input name="city" value="{{if .Values}}{{.Values.Get "city"}}{{end}}" autocomplete="address-level2"></label>
-<label><span>State</span><input name="region" value="{{if .Values}}{{.Values.Get "region"}}{{else}}{{.HomeState}}{{end}}" autocomplete="address-level1"></label>
-<label><span>ZIP code{{if .AddressRequired}} {{template "star"}}{{end}}</span><input name="postal_code" value="{{if .Values}}{{.Values.Get "postal_code"}}{{end}}" autocomplete="postal-code" inputmode="numeric"{{if .AddressRequired}} required{{end}}></label></div>
+<div class="three"><label><span>City</span><input name="city" value="{{if .Values}}{{.Values.Get "city"}}{{end}}" autocomplete="address-level2"{{with .Home.City}} placeholder="{{.}}"{{end}}></label>
+<label><span>State</span><input name="region" value="{{if .Values}}{{.Values.Get "region"}}{{else}}{{.Home.State}}{{end}}" autocomplete="address-level1"></label>
+<label><span>ZIP code{{if .AddressRequired}} {{template "star"}}{{end}}</span><input name="postal_code" value="{{if .Values}}{{.Values.Get "postal_code"}}{{end}}" autocomplete="postal-code" inputmode="numeric"{{with .Home.ZIP}} placeholder="{{.}}"{{end}}{{if .AddressRequired}} required{{end}}></label></div>
 <fieldset class="cards"><legend>What are you looking for help with?{{if not .AreaOptional}} {{template "star"}}{{end}}</legend>
 {{range .Areas}}<label><input type="radio" name="practice_area_id" value="{{.ID}}"{{if .Party}} data-party{{end}}{{if .ReadFirst}} data-read-first{{end}} {{if $.Values}}{{if eq ($.Values.Get "practice_area_id") .ID}}checked{{end}}{{else if eq .ID $.Picked}}checked{{end}}{{if not $.AreaOptional}} required{{end}}> {{.Shown}}{{with .Says}} <small>{{.}}</small>{{end}}</label>{{end}}
 </fieldset>
 <fieldset class="box party"><legend>The other party</legend><p>{{.W.party}}</p>
 <label><span>Full name {{template "star"}}</span><input name="other_party_name" value="{{if .Values}}{{.Values.Get "other_party_name"}}{{end}}" placeholder="Jane Smith"></label>
 <div class="two"><label><span>Their date of birth</span><input name="other_party_date_of_birth" type="date" value="{{if .Values}}{{.Values.Get "other_party_date_of_birth"}}{{end}}"></label>
-<label><span>Their address</span><input name="other_party_address" value="{{if .Values}}{{.Values.Get "other_party_address"}}{{end}}"></label></div></fieldset>
+<label><span>Their address</span><input name="other_party_address" value="{{if .Values}}{{.Values.Get "other_party_address"}}{{end}}" placeholder="123 Main St, City, State"></label></div></fieldset>
 <label><span>{{.W.situation}}</span><textarea name="situation" maxlength="{{.Limit}}" rows="4" placeholder="Whatever you'd like us to know before we talk">{{if .Values}}{{.Values.Get "situation"}}{{end}}</textarea></label>
 {{if .AskOthers}}<label><span>Is anyone else involved?</span><input name="others" value="{{if .Values}}{{.Values.Get "others"}}{{end}}" placeholder="Their name, if you'd like to share it"><small>{{.W.others}}</small></label>{{end}}
 <div class="two refer"><label><span>How did you hear about us?</span><select name="referral_source"><option value="">Choose one</option>{{range .Referrals}}<option value="{{.}}" {{if $.Values}}{{if eq ($.Values.Get "referral_source") .}}selected{{end}}{{end}}>{{.}}</option>{{end}}<option value="Other" {{if $.Values}}{{if eq ($.Values.Get "referral_source") "Other"}}selected{{end}}{{end}}>Somewhere else</option></select></label>

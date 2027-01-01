@@ -225,6 +225,9 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 			data["Title"], data["Firm"] = "Let's try that again", s.publicFirmDetails(r.Context())
 			data["Problem"], data["Code"] = kindProblem(str(body, "code"), fmt.Sprint(body["message"])), str(body, "code")
 		}
+		if strings.HasPrefix(r.URL.Path, "/client/") {
+			data["InPortal"] = s.publicFirmDetails(r.Context())
+		}
 		s.render(w, status, "error", data)
 		return
 	}

@@ -329,7 +329,7 @@ func (s *Server) submitAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 		return
 	}
 	if wantsPage(r) != "" {
-		d := map[string]any{"Title": "Questionnaire submitted", "Context": v.Token, "Message": "Thank you. Your answers have been submitted. You can still change them.", "Client": true, "SendID": sendID}
+		d := map[string]any{"Title": "Questionnaire submitted", "Context": v.Token, "Message": "Thank you. Your answers have been submitted. You can still change them.", "Client": true, "SendID": sendID, "InPortal": s.publicFirmDetails(r.Context())}
 		s.offerAnotherVisit(r.Context(), v, d)
 		s.render(w, http.StatusOK, "questionnaire_result", d)
 		return

@@ -13,6 +13,10 @@ h3 { font-size: 1.15rem; margin: 1.5rem 0 .5rem; }
 a { color: var(--deep); }
 :focus-visible { outline: 3px solid color-mix(in srgb, var(--firm) 45%, #fff); outline-offset: 2px; }
 
+/* The same look inside the client portal, which brings its own top of the page. */
+.in-portal h1 { font-size: 1.75rem; margin: 0 0 .8rem; }
+.in-portal main > p { margin: 0 0 1.1rem; }
+
 .hero { background: var(--band); border-bottom: 1px solid var(--hair); padding: 2.25rem 0 1.75rem; }
 .hero .lead { margin: .7rem 0 0; font-size: 1.08rem; color: var(--soft); white-space: pre-line; }
 .firm-name { margin: 0 0 .6rem; font-size: .9rem; color: var(--soft); }
@@ -72,7 +76,7 @@ form:has([data-read-first]:checked) .urgent { display: none; }
 .days { display: grid; grid-template-columns: repeat(5, 1fr); gap: .6rem; margin-bottom: 1.3rem; }
 .days a { padding: .55rem .3rem; text-align: center; text-decoration: none; color: var(--text); background: #fff; border: 1px solid var(--line); border-radius: .5rem; font-weight: 500; }
 .days a span { display: block; font-size: .82rem; font-weight: 400; color: var(--soft); }
-.yesno { display: flex; gap: 1.5rem; margin-top: .8rem; }
+.yesno { clear: both; display: flex; gap: 1.5rem; margin-top: .8rem; }
 .yesno label, .check { display: flex; align-items: baseline; gap: .6rem; margin: 0; cursor: pointer; }
 .yesno input, .check input { flex: none; align-self: center; }
 .check input { align-self: flex-start; margin-top: .25rem; }

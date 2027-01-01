@@ -133,7 +133,7 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 				}
 			}
 		}
-		data["Areas"], data["UrgentCost"], data["HomeState"] = areas, urgentCost(fees), homeState(firm.Address)
+		data["Areas"], data["UrgentCost"], data["Home"] = areas, urgentCost(fees), homeOf(firm.Address)
 		// A link from the firm's website can name the help the person was reading about.
 		data["Asked"] = r.URL.Query().Get("pa")
 		for _, a := range areas {
@@ -173,7 +173,7 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			picked, _ := data["Picked"].(string)
 			known.Set("practice_area_id", picked)
 			if known.Get("region") == "" {
-				known.Set("region", homeState(firm.Address))
+				known.Set("region", homeOf(firm.Address).State)
 			}
 			data["Values"], data["Again"] = known, true
 		}

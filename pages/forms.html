@@ -124,7 +124,7 @@
 {{define "client_q"}}{{template "head" .}}
 {{if .Problem}}<p class="problem" role="alert">{{.Problem}}</p>{{end}}
 {{range .Requests}}<p class="problem" role="alert">Your firm asked for details: {{.message}} <a href="#questionnaire-form">Amend your answers</a> below, then choose Submit questionnaire to send your revision back.</p>{{end}}
-<p>Questions marked (required) need an answer. Changes save as you go. Select Submit questionnaire when you're ready.</p>
+<p>{{if .Needed}}Questions marked (required) need an answer. {{end}}Your answers save as you go, so you can stop and come back. When you're ready, press Submit questionnaire at the end.</p>
 {{.Body}}
 <p id="questionnaire-save-status" role="status"></p>
 <script>{{.Offline}}</script><script>{{.Repeat}}</script><script>{{.Unknown}}</script>

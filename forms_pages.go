@@ -370,7 +370,7 @@ func (s *Server) clientQuestionnairePage(w http.ResponseWriter, r *http.Request,
 		}
 	}
 	d := s.formPageData(r, v, "Intake questionnaires")
-	d["Sends"] = sends
+	d["Sends"], d["InPortal"] = sends, s.publicFirmDetails(r.Context())
 	s.offerAnotherVisit(r.Context(), v, d)
 	s.render(w, http.StatusOK, "client_sends", d)
 }
@@ -393,7 +393,7 @@ func (s *Server) renderClientSend(w http.ResponseWriter, r *http.Request, v view
 	if len(choosing) > zero {
 		words := s.clientWords(r.Context(), nil)
 		d := s.formPageData(r, v, words["pick_title"])
-		d["W"], d["Choosing"], d["SendID"] = words, choosing, id
+		d["W"], d["Choosing"], d["SendID"], d["InPortal"] = words, choosing, id, s.publicFirmDetails(r.Context())
 		s.render(w, status, "client_pick", d)
 		return
 	}
@@ -469,7 +469,7 @@ func (s *Server) renderClientSend(w http.ResponseWriter, r *http.Request, v view
 	b.WriteString(`</form>`)
 	d := s.formPageData(r, v, def.Title)
 	s.offerAnotherVisit(r.Context(), v, d)
-	conditionKeys := []string{}
+	conditionKeys, needed := []string{}, false
 	var visitCondition func(*forms.Condition)
 	visitCondition = func(c *forms.Condition) {
 		if c == nil {
@@ -488,6 +488,7 @@ func (s *Server) renderClientSend(w http.ResponseWriter, r *http.Request, v view
 	var visitFields func([]forms.Field)
 	visitFields = func(fs []forms.Field) {
 		for _, f := range fs {
+			needed = needed || f.Required
 			visitCondition(f.When)
 			visitFields(f.Fields)
 		}
@@ -518,7 +519,7 @@ func (s *Server) renderClientSend(w http.ResponseWriter, r *http.Request, v view
 	d["Offline"] = template.JS(forms.OfflineQueueJS)
 	d["Repeat"] = template.JS(forms.RepeatingJS)
 	d["Unknown"] = template.JS(forms.UnknownToggleJS)
-	d["SendID"] = id
+	d["SendID"], d["Needed"], d["InPortal"] = id, needed, s.publicFirmDetails(r.Context())
 	s.render(w, status, "client_q", d)
 }
 

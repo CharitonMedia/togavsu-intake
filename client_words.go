@@ -391,14 +391,23 @@ func videoWord(words map[string]string) string {
 	return words["video_name"]
 }
 
-var stateBeforeZIP = regexp.MustCompile(`\b([A-Z]{2})\s+[0-9]{5}\b`)
+var cityStateZIP = regexp.MustCompile(`([^,\n]*),?\s+([A-Z]{2})\s+([0-9]{5})\b`)
 
-// homeState is the state in the firm's own address, which most of its clients share.
-func homeState(address string) string {
-	if found := stateBeforeZIP.FindStringSubmatch(address); found != nil {
-		return found[one]
+// homePlace is where the firm's own address says it is. Most of its clients share the
+// state, so it is filled in for them. The city and ZIP only show what goes there.
+type homePlace struct{ City, State, ZIP string }
+
+func homeOf(address string) homePlace {
+	found := cityStateZIP.FindStringSubmatch(address)
+	if found == nil {
+		return homePlace{}
 	}
-	return ""
+	home := homePlace{City: strings.TrimSpace(found[one]), State: found[two], ZIP: found[three]}
+	if strings.ContainsAny(home.City, "0123456789") {
+		// The street runs into the city, so there is no telling where it starts.
+		home.City = ""
+	}
+	return home
 }
 
 // expectStep is one line of What to expect: its first sentence, and the rest.
