@@ -29,6 +29,10 @@ func publicOperation(rt route, op map[string]any) {
 	case "/api/public/questionnaire":
 		props["answers"] = staffSchema{"type": "object", "additionalProperties": staffObject(staffSchema{"value": staffSchema{}, "unknown": boolean})}
 		response = staffObject(staffSchema{"lead_id": text, "state": text})
+	case "/api/public/questionnaire/answers":
+		props["answers"] = staffSchema{"type": "object", "additionalProperties": staffObject(staffSchema{"value": staffSchema{}, "unknown": boolean})}
+		props["screen"] = staffSchema{"type": "string", "description": "The section to check, by its id. A required question it holds without an answer comes back as an issue. Every answer sent is kept either way."}
+		response = staffObject(staffSchema{"lead_id": text, "state": text, "step_token": text, "csrf": text})
 	case "/api/public/slots":
 		response = staffObject(staffSchema{"slots": staffArray(staffObject(staffSchema{"starts_at": text, "date": text, "time": text, "format": text, "duration_minutes": integer}))})
 	}

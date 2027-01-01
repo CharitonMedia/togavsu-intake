@@ -98,12 +98,14 @@ public_pages:
   - path: /payment
   - path: /questionnaire
   - path: /api/public/questionnaire
+  - path: /api/public/questionnaire/answers
   - path: /api/public/step
   - path: /api/public/lead
   - path: /api/public/book
   - path: /api/public/pay
   - path: /api/public/slots
   - path: /static/public.js
+  - path: /static/steps.js
   - path: /static/module-card.js
   - path: /static/style.css
   - path: /static/app.js

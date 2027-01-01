@@ -97,6 +97,7 @@ func (s *Server) routes() []route {
 		{Method: "GET", Path: "/payment", Summary: "Public intake payment", Public: true, public: s.publicPayment},
 		{Method: "GET", Path: "/questionnaire", Summary: "Public intake questionnaire", Public: true, public: s.publicQuestionnaire},
 		{Method: "POST", Path: "/api/public/questionnaire", Op: "publicSubmitQuestionnaire", Summary: "Submit the booked intake questionnaire", Public: true, public: s.publicQuestionnaireSubmit},
+		{Method: "POST", Path: "/api/public/questionnaire/answers", Op: "publicSaveQuestionnaire", Summary: "Keep the answers so far and check one section of the booked intake questionnaire", Public: true, public: s.publicQuestionnaireSave},
 		{Method: "POST", Path: "/api/public/step", Op: "publicNextStep", Summary: "Issue the next public step token", Public: true, public: s.publicStep},
 		{Method: "POST", Path: "/api/public/lead", Op: "publicCreateLead", Summary: "Record the public lead before payment", Public: true, public: s.publicLead},
 		{Method: "POST", Path: "/api/public/book", Op: "publicBookSlot", Summary: "Hold a consult slot on the public flow", Public: true, public: s.publicBook},

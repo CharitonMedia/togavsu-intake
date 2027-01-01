@@ -380,7 +380,7 @@ func (s *Server) renderClientSend(w http.ResponseWriter, r *http.Request, v view
 	}
 	var b strings.Builder
 	esc := html.EscapeString
-	fmt.Fprintf(&b, `<form class="tv-form" id="questionnaire-form" method="post" action="%s/api/sends/%s/submit" hx-post="%s/api/sends/%s/autosave" hx-trigger="change" hx-include="this" hx-swap="none" data-audience="client" data-upload="%s/api/sends/%s/uploads" novalidate>`, Prefix, esc(id), Prefix, esc(id), Prefix, esc(id))
+	fmt.Fprintf(&b, `<form class="tv-form" id="questionnaire-form" method="post" action="%s/api/sends/%s/submit" hx-post="%s/api/sends/%s/autosave" hx-trigger="change" hx-include="this" hx-swap="none" data-audience="client" data-steps="" data-upload="%s/api/sends/%s/uploads" novalidate>`, Prefix, esc(id), Prefix, esc(id), Prefix, esc(id))
 	fmt.Fprintf(&b, `<input type="hidden" name="context" value="%s"><input type="hidden" name="csrf" value="%s"><input type="hidden" name="send_id" value="%s"><input type="hidden" name="_return" value="/client/questionnaire?send_id=%s">`, esc(v.Token), esc(questionnaireCSRF(r)), esc(id), esc(id))
 	seen := map[string]bool{}
 	for _, t := range def.Tracks {
@@ -418,13 +418,14 @@ func (s *Server) renderClientSend(w http.ResponseWriter, r *http.Request, v view
 					}
 				}
 			}
-			b.WriteString(markup)
+			b.WriteString(sectionOpen(sc) + markup + "</section>")
 		}
 	}
+	b.WriteString(stepNav)
 	if state != "closed" {
-		b.WriteString(`<button type="submit">Submit questionnaire</button>`)
+		b.WriteString(`<div data-last><button type="submit">Submit questionnaire</button></div>`)
 	} else {
-		b.WriteString(`<p>This questionnaire is closed.</p>`)
+		b.WriteString(`<p data-last>This questionnaire is closed.</p>`)
 	}
 	b.WriteString(`</form>`)
 	d := s.formPageData(r, v, def.Title)

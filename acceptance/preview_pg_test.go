@@ -92,7 +92,11 @@ func TestPublicPreviewWalk(t *testing.T) {
 				page = banner(p.postNoCookies(publicFormP2(t, page.Body, "/p/intake/api/public/pay")))
 			}
 			f = publicFormP2(t, page.Body, "/p/intake/api/public/questionnaire")
+			if f.values.Get("email") == "" || f.values.Get("situation") == "" {
+				t.Fatal("the questionnaire asks again for what the visitor already said")
+			}
 			f.set(t, "first_name", "Avery")
+			f.set(t, "last_name", "")
 			page = p.postNoCookies(f)
 			if page.Code != 422 || !strings.Contains(page.Body, `value="Avery"`) {
 				t.Fatal("missed question", page.Code, page.Body)
@@ -150,6 +154,7 @@ func TestPublicMissedQuestionKeepsAnswers(t *testing.T) {
 	p, lead, page := bookPublic(k, "Avery", "Sample", k.email("missed"), k.phone())
 	f := publicFormP2(t, page.Body, "/p/intake/api/public/questionnaire")
 	f.set(t, "first_name", "Averykept")
+	f.set(t, "last_name", "")
 	page = p.postNoCookies(f)
 	if page.Code != 422 || !strings.Contains(page.Body, "Please answer this question.") || !strings.Contains(page.Body, `value="Averykept"`) {
 		t.Fatal("missed question", page.Code, page.Body)

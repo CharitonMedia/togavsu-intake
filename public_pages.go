@@ -204,27 +204,31 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			s.fail(w, r, err)
 			return
 		}
+		fillKnownAnswers(def, answers, p)
 		var state string
 		if err := s.c.DB.QueryRowContext(ctx, `SELECT state FROM form_sends WHERE id=$1`, lead.ID).Scan(&state); err != nil && !preview {
 			s.fail(w, r, err)
 			return
 		}
 		data["Submitted"] = state == "submitted"
-		if status != http.StatusOK && state != "submitted" {
+		if (status != http.StatusOK || preview) && state != "submitted" {
 			answers = forms.MergeFormSubmit(answers, forms.ParseFormAnswers(def, r.Form), def)
 		}
 		var b bytes.Buffer
 		for _, track := range def.Tracks {
 			for _, screen := range track.Screens {
 				if forms.Eval(track.When, answers) && forms.Eval(screen.When, answers) {
+					b.WriteString(sectionOpen(screen))
 					if err := forms.RenderScreen(&b, markRequired(screen), answers, forms.AudiencePublic, forms.RenderOptions{Errors: missed}); err != nil {
 						s.fail(w, r, err)
 						return
 					}
+					b.WriteString("</section>\n")
 				}
 			}
 		}
 		data["Questions"] = template.HTML(b.String())
+		data["Repeat"], data["Unknown"] = template.JS(forms.RepeatingJS), template.JS(forms.UnknownToggleJS)
 	}
 	if step != "orientation" {
 		data["Steps"] = publicSteps(step, fees.Enabled)
@@ -296,11 +300,21 @@ func (s *Server) ensurePublicQuestionnaire(r *http.Request, lead leadRow, p lead
 }
 
 func (s *Server) publicQuestionnaireSubmit(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.publicPostToken(w, r); !ok {
+	s.publicQuestionnairePost(w, r, true)
+}
+
+// publicQuestionnaireSave keeps the answers so far and checks one section of them.
+func (s *Server) publicQuestionnaireSave(w http.ResponseWriter, r *http.Request) {
+	s.publicQuestionnairePost(w, r, false)
+}
+
+func (s *Server) publicQuestionnairePost(w http.ResponseWriter, r *http.Request, submit bool) {
+	st, ok := s.publicPostToken(w, r)
+	if !ok {
 		return
 	}
 	if previewNonce(r.Context()) != "" {
-		s.previewQuestionnaire(w, r)
+		s.previewQuestionnaire(w, r, st, submit)
 		return
 	}
 	m, err := formOrJSON(r)
@@ -355,8 +369,22 @@ func (s *Server) publicQuestionnaireSubmit(w http.ResponseWriter, r *http.Reques
 	r.SetPathValue("id", lead.ID)
 	// Lead binding is the public authorization boundary. Module-owned secrets stay
 	// server-side when the regular questionnaire parser seals masked answers.
-	if err := s.applyAnswers(r, viewer{UserID: "public:" + lead.ID, Roles: []string{"client"}}, true, true); err != nil {
+	if err := s.applyAnswers(r, viewer{UserID: "public:" + lead.ID, Roles: []string{"client"}}, submit, true); err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	if !submit {
+		def, _, err := s.sendForm(r.Context(), lead.ID)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		answers, err := s.loadAnswers(r.Context(), lead.ID)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		s.publicSectionSaved(w, r, st, lead, def, answers)
 		return
 	}
 	if wantsPage(r) != "" {

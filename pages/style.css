@@ -77,3 +77,16 @@ footer.firm a { color: inherit; margin-right: .8rem; }
 .summary { padding: .9rem; border-left: 4px solid var(--firm); background: #fff; }
 .public .tv-field { margin: 1rem 0; }
 @media (max-width: 650px) { .pair, .address, .choices { grid-template-columns: 1fr; } .steps { font-size: .75rem; } }
+
+/* One questionnaire section at a time. */
+.step-count { color: #475569; font-size: .9rem; margin: 0; }
+.step-bar { height: .4rem; border-radius: .2rem; background: #cbd5e1; margin: .3rem 0 1rem; overflow: hidden; }
+.step-bar span { display: block; height: 100%; background: var(--firm, #1c1917); }
+.step-nav { margin-top: 1rem; }
+.step-problem:empty { display: none; }
+.public .step-nav button { margin-top: 0; }
+.public .step-nav .quiet { padding: .7rem 1.4rem; }
+.public .tv-field-boolean { display: flex; flex-flow: row-reverse wrap; justify-content: flex-end; align-items: baseline; gap: .5rem; }
+.public .tv-field-boolean label { flex: 1; }
+.public .tv-field > label { font-weight: 500; }
+.public .tv-help { margin: .1rem 0 .3rem; color: #475569; font-size: .9rem; }

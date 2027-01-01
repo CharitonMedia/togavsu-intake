@@ -130,13 +130,19 @@
 {{define "public_questionnaire"}}{{template "head" .}}
 <p>Your appointment is confirmed. Please complete the questionnaire.</p>
 {{if .Submitted}}<p>These answers are already submitted. Call the firm to change them.</p><fieldset disabled>{{.Questions}}</fieldset>{{else}}
-<form method="post" action="/p/intake/api/public/questionnaire">
+<form method="post" action="/p/intake/api/public/questionnaire" id="questionnaire-form" data-steps="/p/intake/api/public/questionnaire/answers">
 {{template "public_fields" .}}
 {{.Questions}}
-{{if .DocumentsNote}}<p class="note" id="documents-note">{{.DocumentsNote}}</p>{{end}}
-<button type="submit">Submit questionnaire</button>
-</form>{{end}}
+{{if .DocumentsNote}}<p class="note" id="documents-note" data-last>{{.DocumentsNote}}</p>{{end}}
+{{template "step_nav"}}
+<div data-last><button type="submit">Submit questionnaire</button></div>
+</form>
+<script>{{.Repeat}}</script><script>{{.Unknown}}</script>
+<script src="/p/intake/static/steps.js" defer></script>{{end}}
 {{template "foot" .}}{{end}}
+
+{{/* One section at a time. steps.js shows this; with no scripts every section is on the page. */}}
+{{define "step_nav"}}<div class="step-nav" hidden><p class="step-problem problem" role="alert"></p><button type="button" class="quiet" data-go="back">Back</button> <button type="button" data-go="next">Save and continue</button></div>{{end}}
 
 {{define "public_submitted"}}{{template "head" .}}
 <p>Thank you. Your answers have been submitted.</p>

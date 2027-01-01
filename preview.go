@@ -173,8 +173,8 @@ func (s *Server) previewState(ctx context.Context) (leadRow, leadPayload, error)
 	return lead, p, err
 }
 
-// previewQuestionnaire checks the answers as a submission does and keeps none of them.
-func (s *Server) previewQuestionnaire(w http.ResponseWriter, r *http.Request) {
+// previewQuestionnaire checks the answers as a client's are checked and keeps none of them.
+func (s *Server) previewQuestionnaire(w http.ResponseWriter, r *http.Request, st modulekit.StepToken, submit bool) {
 	lead, _, err := s.previewState(r.Context())
 	if err != nil {
 		s.fail(w, r, err)
@@ -196,6 +196,10 @@ func (s *Server) previewQuestionnaire(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	answers := forms.MergeFormSubmit(forms.Answers{}, posted, def)
+	if !submit {
+		s.publicSectionSaved(w, r, st, lead, def, answers)
+		return
+	}
 	if issues := forms.Validate(def, answers, forms.AudienceClient); len(issues) > zero {
 		s.fail(w, r, unprocessable("Please answer the required questions, then submit again.", map[string]any{"issues": issues}))
 		return
