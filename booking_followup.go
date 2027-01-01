@@ -118,7 +118,7 @@ func (s *Server) savePortalOutcome(ctx context.Context, lead, status, reason, ma
 // staff member who said it. The core lets a visitor's own page invite only a contact that
 // same visit made, and this person books from a link. An account that is already there is
 // left alone. Without one, booking goes on and staff are told then, as for any client.
-func (s *Server) approvedPortalAccess(ctx context.Context, v viewer, lead, contact, email string) {
+func (s *Server) approvedPortalAccess(ctx context.Context, v viewer, lead, contact, email string, until time.Time) {
 	var known bool
 	if err := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM lead_portal_access WHERE lead_id=$1)`, lead).Scan(&known); err != nil || known {
 		return
@@ -135,9 +135,27 @@ func (s *Server) approvedPortalAccess(ctx context.Context, v viewer, lead, conta
 	}
 	var out struct {
 		MailStatus string `json:"mail_status"`
+		Choose     string `json:"choose_password_path"`
 	}
-	if err = s.callIdem(ctx, http.MethodPost, "/api/v1/client-access", v.Token, lead+":approved-portal", map[string]any{"contact_id": contact, "email": email}, &out); err == nil {
+	kept := keptPasswordLink{Until: s.passwordLinkUntil(until)}
+	body := map[string]any{"contact_id": contact, "email": email, "choose_password_until": kept.Until.UTC()}
+	err = s.callIdem(ctx, http.MethodPost, "/api/v1/client-access", v.Token, lead+":approved-portal", body, &out)
+	if isStatus(err, http.StatusBadRequest) {
+		// A core without this page refuses the field. They answer on the website.
+		delete(body, "choose_password_until")
+		err = s.callIdem(ctx, http.MethodPost, "/api/v1/client-access", v.Token, lead+":approved-portal-plain", body, &out)
+	}
+	if err == nil {
 		err = s.savePortalOutcome(ctx, lead, "created", "Portal account created.", out.MailStatus)
+	}
+	if kept.Path = out.Choose; err == nil && kept.Path != "" {
+		raw, sealErr := json.Marshal(kept)
+		if sealErr == nil {
+			sealErr = s.PutSecret(ctx, passwordLinkSecret(lead), string(raw))
+		}
+		if sealErr != nil {
+			s.c.Log.Print("intake: the address to choose a password was not kept; the client answers on the website")
+		}
 	}
 	if err != nil {
 		s.c.Log.Print("intake: portal access was not made for an approved client")
@@ -166,8 +184,18 @@ func (s *Server) publicBookingFollowup(ctx context.Context, lead leadRow, p lead
 		s.c.Log.Print("intake: booked consultation follow-up lookup failed")
 	}
 	out := map[string]any{"portal_status": status, "portal_reason": reason, "portal_mail_status": mail, "confirmation_status": mailStatus, "confirmation_reason": mailReason}
+	inPortal := p.Again != "" && status == portalExisting
+	if choose == "" && status == "created" && (p.Free || p.SameDay != "") {
+		choose, inPortal = s.passwordLink(ctx, lead)
+	}
 	if to := s.choosePassword(ctx, lead, p, choose); to != "" {
 		out["choose_password_path"] = to
+	} else if inPortal {
+		if err := s.ensurePublicQuestionnaire(ctx, lead, p); err != nil {
+			s.c.Log.Print("intake: the questionnaire for the portal was not ready; the client answers on the website")
+		} else {
+			out["portal_path"] = portalQuestions(p.MatterID)
+		}
 	}
 	return out
 }
@@ -185,12 +213,17 @@ func (s *Server) choosePassword(ctx context.Context, lead leadRow, p leadPayload
 		s.c.Log.Print("intake: the questionnaire for the portal was not ready; the client answers on the website")
 		return ""
 	}
-	return path + "&" + url.Values{"next": {"/portal/intake/questionnaire?" + url.Values{"matter_id": {p.MatterID}}.Encode()}}.Encode()
+	return path + "&" + url.Values{"next": {portalQuestions(p.MatterID)}}.Encode()
 }
 
-// publicBooked sends a visitor whose visit is booked to their questions.
+func portalQuestions(matter string) string {
+	return "/portal/intake/questionnaire?" + url.Values{"matter_id": {matter}}.Encode()
+}
+
+// publicBooked sends a visitor whose visit is booked to their questions, in the portal if
+// they already sign in there.
 func (s *Server) publicBooked(w http.ResponseWriter, r *http.Request, lead, token string, out map[string]any) {
-	if to := str(out, "choose_password_path"); to != "" {
+	if to := firstNonEmpty(str(out, "choose_password_path"), str(out, "portal_path")); to != "" {
 		publicGo(w, r, to)
 		return
 	}

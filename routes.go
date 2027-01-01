@@ -97,7 +97,7 @@ func (s *Server) routes() []route {
 		{Method: "GET", Path: "/api/review-areas", Op: "listReviewAreas", Summary: "Practice areas, and which of them have their cases read before a visitor picks a time", h: s.reviewAreasAPI},
 		{Method: "POST", Path: "/api/review-areas", Op: "saveReviewArea", Summary: "Read cases first for one practice area, or stop when form_id is empty", Kind: audAdmin, h: s.saveReviewAreaAPI},
 		{Method: "GET", Path: "/review", Summary: "One case waiting for the firm to read", Page: true, h: s.reviewPage},
-		{Method: "GET", Path: "/api/case-reviews", Op: "listCaseReviews", Summary: "List cases waiting for the firm to read, the longest wait first", h: s.reviewsAPI},
+		{Method: "GET", Path: "/api/case-reviews", Op: "listCaseReviews", Summary: "List cases waiting for the firm to read, the closest deadline first and then the longest wait", h: s.reviewsAPI},
 		{Method: "GET", Path: "/api/case-reviews/{id}", Op: "getCaseReview", Summary: "One case: who sent it, their answers, and where it stands", h: s.reviewAPI},
 		{Method: "POST", Path: "/api/case-reviews/{id}/accept", Op: "acceptCaseReview", Summary: "Accept a case: open its matter, run the conflict check and email the person a link to pick a free consultation time; on an accepted case, send a new link", h: s.acceptReviewAPI},
 		{Method: "POST", Path: "/api/case-reviews/{id}/decline", Op: "declineCaseReview", Summary: "Decline a case and delete its sealed answers; nothing is sent", h: s.declineReviewAPI},

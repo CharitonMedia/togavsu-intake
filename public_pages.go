@@ -169,6 +169,14 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			return
 		}
 		data["AreaOptional"] = unsure != ""
+		if known := s.anotherVisitValues(ctx, r.URL.Query().Get("again")); known != nil && data["Values"] == nil && !preview {
+			picked, _ := data["Picked"].(string)
+			known.Set("practice_area_id", picked)
+			if known.Get("region") == "" {
+				known.Set("region", homeState(firm.Address))
+			}
+			data["Values"], data["Again"] = known, true
+		}
 	case "case":
 		if err := s.reviewPageData(r, data, lead, p, status, missed); err != nil {
 			s.fail(w, r, err)

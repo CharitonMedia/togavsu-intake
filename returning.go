@@ -63,7 +63,7 @@ func (s *Server) publicContact(ctx context.Context, lead leadRow, p leadPayload)
 	if lead.ContactID.Valid {
 		return lead.ContactID.String, status == portalExisting, nil
 	}
-	match, err := s.returningContacts(ctx, p)
+	match, reason, err := s.sameClient(ctx, p)
 	if err != nil {
 		return "", false, err
 	}
@@ -83,7 +83,7 @@ func (s *Server) publicContact(ctx context.Context, lead leadRow, p leadPayload)
 	}
 	defer tx.Rollback()
 	if returning {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO lead_portal_access(lead_id,portal_status,portal_reason) VALUES($1,$2,$3) ON CONFLICT(lead_id) DO UPDATE SET portal_status=EXCLUDED.portal_status,portal_reason=EXCLUDED.portal_reason`, lead.ID, portalExisting, returningReason); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO lead_portal_access(lead_id,portal_status,portal_reason) VALUES($1,$2,$3) ON CONFLICT(lead_id) DO UPDATE SET portal_status=EXCLUDED.portal_status,portal_reason=EXCLUDED.portal_reason`, lead.ID, portalExisting, reason); err != nil {
 			return "", false, err
 		}
 	}
@@ -91,6 +91,18 @@ func (s *Server) publicContact(ctx context.Context, lead leadRow, p leadPayload)
 		return "", false, err
 	}
 	return id, returning, tx.Commit()
+}
+
+// sameClient is who a new visit belongs to, and how we know. A client who came from the
+// portal is that contact, as long as they booked in their own name and not for someone else.
+func (s *Server) sameClient(ctx context.Context, p leadPayload) ([]coreContact, string, error) {
+	if p.Again != "" {
+		if c, err := s.knownContact(ctx, p.Again); err == nil && (sameName(c.GivenName+" "+c.FamilyName, p.First+" "+p.Last) || sameName(c.label(), p.First+" "+p.Last)) {
+			return []coreContact{c}, anotherVisitReason, nil
+		}
+	}
+	match, err := s.returningContacts(ctx, p)
+	return match, returningReason, err
 }
 
 // returningContacts lists the contacts with this name and email. The core matches an
@@ -156,7 +168,11 @@ func (s *Server) saveContactDetails(ctx context.Context, lead leadRow, p leadPay
 }
 
 func returningNote(p leadPayload, phone string) string {
-	note := "This client booked online and already had a contact here. Check that it is them, and that these details match the contact.\nPhone: " + phone + "\nEmail: " + p.Email
+	note := "This client booked online and already had a contact here. Check that it is them, and that these details match the contact."
+	if p.Again != "" {
+		note = "This client came from the client portal to book another visit. Check that these details match the contact."
+	}
+	note += "\nPhone: " + phone + "\nEmail: " + p.Email
 	if p.StreetAddress != "" {
 		note += "\nAddress: " + p.StreetAddress + ", " + strings.TrimSpace(p.City+" "+p.Region+" "+p.PostalCode)
 	}

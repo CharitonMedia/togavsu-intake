@@ -1,7 +1,7 @@
 # Intake: staff phone intake, public intake flow, and questionnaires with uploads.
 id: intake
 name: Intake
-version: "1.0.11"
+version: "1.0.12"
 author: Chariton Media
 homepage: https://github.com/CharitonMedia/togavsu-intake
 license: Same as Togavsu
@@ -148,6 +148,7 @@ public_operations:
   - createEvent
   - createNote
   - getFirmProfile
+  - sendModuleMail
 staff_operations:
   - adoptIntakeWorkflow
 widgets:
@@ -831,6 +832,18 @@ settings:
     label: Days a link to pick a time lasts after you accept a case
     type: int
     default: "30"
+  - key: review_critical_days
+    label: A case is critical when its deadline is this many days away or less
+    type: int
+    default: "14"
+  - key: review_urgent_days
+    label: A case is urgent when its deadline is this many days away or less
+    type: int
+    default: "30"
+  - key: review_soon_days
+    label: A case's deadline is soon when it is this many days away or less
+    type: int
+    default: "90"
   - key: free_consults_per_week
     label: Free consultations a week for people whose cases you read first. 0 means no limit
     type: int

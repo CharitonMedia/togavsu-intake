@@ -134,7 +134,21 @@ func TestCaseReviewAccepted(t *testing.T) {
 	if strings.Contains(page.Body, "Payment") {
 		t.Fatal("a free consultation shows a payment step", page.Body)
 	}
-	page = k.want(visitor.postNoCookies(publicFormP2(t, page.Body, "/p/intake/api/public/book")), 200)
+	if k.coreSays("choose_password_until") {
+		// Booking ends where they choose their own password, and from there in the portal.
+		f := publicFormP2(t, page.Body, "/p/intake/api/public/book")
+		f.values.Set("answer", "next")
+		to := k.str(k.want(visitor.postNoCookies(f), 200), "next")
+		if !strings.HasPrefix(to, "/choose-password?token=") || !strings.Contains(to, url.QueryEscape("/portal/intake/questionnaire?matter_id="+matter)) {
+			t.Fatal("no page to choose a password", to)
+		}
+		if chosen := k.want(visitor.browser("GET", to, nil), 200); !strings.Contains(chosen.Body, "Choose a password") {
+			t.Fatal(chosen.Body)
+		}
+		page = k.want(visitor.browser("GET", "/p/intake/questionnaire?"+url.Values{"lead": {lead}, "step_token": {f.values.Get("step_token")}}.Encode(), nil), 200)
+	} else {
+		page = k.want(visitor.postNoCookies(publicFormP2(t, page.Body, "/p/intake/api/public/book")), 200)
+	}
 	if !strings.Contains(page.Body, "Your consultation is free.") || !strings.Contains(page.Body, "/p/intake/api/public/questionnaire") {
 		t.Fatal("booking", page.Body)
 	}
@@ -246,5 +260,80 @@ func TestCaseReviewDeclined(t *testing.T) {
 	k.want(k.do(coretest.Admin, "POST", "/api/review-areas", "", map[string]any{"practice_area_id": k.PracticeArea, "form_id": ""}), 200)
 	if form == "" || strings.Contains(k.want(k.do(coretest.Admin, "GET", "/api/review-areas", "", nil), 200).Body, form) {
 		t.Fatal("still reading first")
+	}
+}
+
+// coreSays reports whether the core these tests run on has a field Intake can do without.
+func (k *kit) coreSays(field string) bool {
+	k.t.Helper()
+	return strings.Contains(k.Admin.Must(http.StatusOK, "GET", "/api/v1/openapi.json", nil).Body, `"`+field+`"`)
+}
+
+// Staff read the case whose deadline is closest first, and the person hears that their case
+// arrived but never what we worked out.
+func TestCaseDeadlineOrderAndArrival(t *testing.T) {
+	k := installed(t)
+	k.firm()
+	k.enablePublic()
+	k.setSetting("public_rate_per_minute", "200")
+	form := k.str(k.wantOne(k.do(coretest.Admin, "POST", "/api/forms", "", map[string]any{"title": "Sample deadline form", "definition": map[string]any{"tracks": []any{map[string]any{"id": "main", "title": "Main", "screens": []any{
+		map[string]any{"id": "case", "title": "Your case", "fields": []any{
+			map[string]any{"id": "decided_on", "type": "date", "label": "When was it decided?"},
+			map[string]any{"id": "decided_by", "type": "select", "label": "Who decided?", "options": []any{map[string]any{"value": "office", "label": "Sample Office"}, map[string]any{"value": "panel", "label": "Sample Panel"}}},
+			map[string]any{"id": "detail", "type": "text", "label": "What was decided?"}}},
+	}}}}}), http.StatusOK, http.StatusCreated), "id")
+	set := map[string]any{"practice_area_id": k.PracticeArea, "form_id": form, "arrival": "Sample words that it arrived.", "deadline_date": "detail", "deadline_kind": "decided_by", "deadline_rules": "Sample Office = 1 year\npanel = 120 days"}
+	k.want(k.do(coretest.Admin, "POST", "/api/review-areas", "", set), http.StatusUnprocessableEntity)
+	set["deadline_date"], set["deadline_rules"] = "decided_on", "some time"
+	k.want(k.do(coretest.Admin, "POST", "/api/review-areas", "", set), http.StatusUnprocessableEntity)
+	set["deadline_rules"] = "Sample Office = 1 year\npanel = 120 days"
+	k.want(k.do(coretest.Admin, "POST", "/api/review-areas", "", set), http.StatusOK)
+	if page := k.want(k.do(coretest.Admin, "GET", "/forms", "", nil), 200); !strings.Contains(page.Body, `<option value="decided_on" selected>`) || !strings.Contains(page.Body, "Sample words that it arrived.") {
+		t.Fatal("the forms page doesn't show what was set")
+	}
+	send := func(first, by string, daysAgo int) string {
+		t.Helper()
+		p := k.public("deadline-browser")
+		f := publicFormP2(t, k.want(p.browser("GET", "/p/intake/start", nil), 200).Body, "/p/intake/api/public/lead")
+		email := k.email("deadline")
+		for name, value := range map[string]string{"first_name": first, "last_name": "Sample", "email": email, "phone": k.phone(), "practice_area_id": k.PracticeArea, "situation": "A sample question.", "track": "something_else", "consent": "true"} {
+			f.set(t, name, value)
+		}
+		f = publicFormP2(t, k.want(p.postNoCookies(f), 200).Body, "/p/intake/api/public/case")
+		if by != "" {
+			f.set(t, "decided_on", time.Now().AddDate(0, 0, -daysAgo).Format(time.DateOnly))
+			f.set(t, "decided_by", by)
+		}
+		before := len(k.Mail.Messages())
+		page := k.want(p.postNoCookies(f), 200)
+		if strings.Contains(strings.ToLower(page.Body), "estimated") {
+			t.Fatal("the person reads our estimate", page.Body)
+		}
+		mail := k.Mail.Messages()[before:]
+		if !k.coreSays("to_visitor") {
+			if len(mail) != 0 {
+				t.Fatal("unexpected email", len(mail))
+			}
+		} else if len(mail) != 1 || !strings.Contains(mail[0].Data, "Sample words that it arrived.") || !strings.Contains(mail[0].Data, email) || strings.Contains(mail[0].Data, "A sample question") {
+			t.Fatal("the email that it arrived", mail)
+		}
+		return f.values.Get("lead_id")
+	}
+	plenty := send("Avery", "office", 10)
+	unknown := send("Blake", "", 0)
+	critical := send("Casey", "panel", 110)
+	soon := send("Drew", "panel", 60)
+	passed := send("Ellis", "office", 400)
+	page := k.want(k.do(coretest.Staff, "GET", "/home", "", nil), 200)
+	at := -1
+	for i, lead := range []string{passed, critical, unknown, soon, plenty} {
+		place := strings.Index(page.Body, `data-review="`+lead+`"`)
+		if place <= at {
+			t.Fatal("out of order at", i, page.Body)
+		}
+		at = place
+	}
+	if r := k.want(k.do(coretest.Staff, "GET", "/review?lead="+critical, "", nil), 200); !strings.Contains(r.Body, "Critical") || !strings.Contains(r.Body, "Worked out from their answers") {
+		t.Fatal("the case doesn't show its deadline", r.Body)
 	}
 }

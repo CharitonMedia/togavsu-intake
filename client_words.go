@@ -28,6 +28,8 @@ var clientWordList = []clientWord{
 	{Key: "expect", Page: "Welcome", Label: "What to expect, one step on each line", Long: true, Default: "Tell us about yourself. Your name, how to reach you, and what you need help with.\nPick a time. Choose a day and time that work for you.\nPay the consultation fee. {fee}, collected before we set your appointment.\nAnswer a few questions. They help us get ready for you.\nWe meet. We go over everything and build a plan together."},
 	{Key: "about_title", Page: "About them", Label: "Heading", Default: "Tell us about yourself"},
 	{Key: "about_text", Page: "About them", Label: "Under the heading", Long: true, Default: "This only takes a few minutes, and it helps us get ready to help you."},
+	{Key: "again_link", Page: "When a client books another visit", Label: "The link in the client portal", Default: "Need help with something else? Book another visit"},
+	{Key: "again_text", Page: "When a client books another visit", Label: "Above the boxes we filled in", Long: true, Default: "Welcome back. We've filled in what we already have for you. Please change anything that's out of date."},
 	{Key: "situation", Page: "About them", Label: "The question about what happened", Default: "In a sentence or two, what brings you in?"},
 	{Key: "urgent", Page: "About them", Label: "The question about meeting soon. The cost is added for you", Default: "Do you need to meet within the next few days?"},
 	{Key: "others", Page: "About them", Label: "Why you ask who else is involved", Long: true, Default: "We check for conflicts before we meet. Telling us a name doesn't contact that person or create any relationship with them."},

@@ -151,7 +151,7 @@ func (s *Server) formsPage(w http.ResponseWriter, r *http.Request, v viewer) {
 		s.fail(w, r, err)
 		return
 	}
-	d["ReviewText"] = map[string]string{"intro": reviewIntro, "received": reviewReceived, "invitation": reviewInvitation, "decline": reviewDecline}
+	d["ReviewText"] = map[string]string{"intro": reviewIntro, "received": reviewReceived, "arrival": reviewArrival, "invitation": reviewInvitation, "decline": reviewDecline}
 	// The fresh general questionnaire is also available for firms to inspect before copying.
 	d["Seed"] = template.HTML(renderDef(SeedForm(), forms.AudienceStaff))
 	s.renderScreen(w, r, v, http.StatusOK, "forms", layoutForms, r.URL.Path, d, false)
@@ -357,6 +357,7 @@ func (s *Server) clientQuestionnairePage(w http.ResponseWriter, r *http.Request,
 	}
 	d := s.formPageData(r, v, "Intake questionnaires")
 	d["Sends"] = sends
+	s.offerAnotherVisit(r.Context(), v, d)
 	s.render(w, http.StatusOK, "client_sends", d)
 }
 
@@ -453,6 +454,7 @@ func (s *Server) renderClientSend(w http.ResponseWriter, r *http.Request, v view
 	}
 	b.WriteString(`</form>`)
 	d := s.formPageData(r, v, def.Title)
+	s.offerAnotherVisit(r.Context(), v, d)
 	conditionKeys := []string{}
 	var visitCondition func(*forms.Condition)
 	visitCondition = func(c *forms.Condition) {

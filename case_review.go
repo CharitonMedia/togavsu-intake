@@ -1,6 +1,7 @@
 package intake
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -9,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -47,6 +49,7 @@ func withFirm(step string) bool {
 const (
 	reviewIntro      = "We'd like to read about your situation before we set a time to talk, so we can tell you whether we can help. There is no charge for this, or for the consultation."
 	reviewReceived   = "Thank you for trusting us with this. We'll read it and get back to you about whether we can help.\n\nSending it doesn't make you a client of the firm yet, and nothing has been filed for you. If you have a deadline, it's still running."
+	reviewArrival    = "Thank you for trusting us with this. Your case reached us, and someone here will read it. We'll write or call you about whether we can help.\n\nSending it doesn't make you a client of the firm yet, and nothing has been filed for you. If you have a deadline, it's still running."
 	reviewInvitation = "Thank you for sending us your case. We've read it, and we'd like to talk with you about it. The consultation is free. Use this link to pick a day and time:"
 	reviewDecline    = "Thank you for trusting us with your case. We've read it, and we aren't able to take it on. We know that isn't what you hoped to hear.\n\nAny deadline you have is still running, so please speak with another lawyer soon."
 )
@@ -60,6 +63,15 @@ type reviewArea struct {
 	Received   string `json:"received"`
 	Invitation string `json:"invitation"`
 	Decline    string `json:"decline"`
+	// Arrival is the email that says a case arrived.
+	Arrival string `json:"arrival"`
+	// The questions that hold the date of a decision and its kind, and how long each gives.
+	DeadlineDate  string `json:"deadline_date"`
+	DeadlineKind  string `json:"deadline_kind"`
+	DeadlineRules string `json:"deadline_rules"`
+	// What the forms page offers to pick those from.
+	Dates []reviewQuestion `json:"-"`
+	Kinds []reviewQuestion `json:"-"`
 }
 
 // reviewAreaFor is nil for a practice area whose visitors pick a time straight away.
@@ -77,7 +89,7 @@ func (s *Server) reviewAreaFor(ctx context.Context, area string) (*reviewArea, e
 }
 
 func (s *Server) reviewAreas(ctx context.Context) ([]reviewArea, error) {
-	rows, err := s.c.DB.QueryContext(ctx, `SELECT a.practice_area_id,f.id,f.title,a.intro,a.received,a.invitation,a.decline FROM review_areas a JOIN forms f ON f.id=a.form_id ORDER BY f.title,a.practice_area_id`)
+	rows, err := s.c.DB.QueryContext(ctx, `SELECT a.practice_area_id,f.id,f.title,a.intro,a.received,a.invitation,a.decline,COALESCE(d.arrival,''),COALESCE(d.deadline_date,''),COALESCE(d.deadline_kind,''),COALESCE(d.deadline_rules,'') FROM review_areas a JOIN forms f ON f.id=a.form_id LEFT JOIN review_area_details d USING(practice_area_id) ORDER BY f.title,a.practice_area_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +97,7 @@ func (s *Server) reviewAreas(ctx context.Context) ([]reviewArea, error) {
 	out := []reviewArea{}
 	for rows.Next() {
 		var a reviewArea
-		if err := rows.Scan(&a.AreaID, &a.FormID, &a.FormName, &a.Intro, &a.Received, &a.Invitation, &a.Decline); err != nil {
+		if err := rows.Scan(&a.AreaID, &a.FormID, &a.FormName, &a.Intro, &a.Received, &a.Invitation, &a.Decline, &a.Arrival, &a.DeadlineDate, &a.DeadlineKind, &a.DeadlineRules); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -129,6 +141,13 @@ func (s *Server) reviewSetup(ctx context.Context) ([]reviewArea, error) {
 		for _, a := range set {
 			if a.AreaID == area.ID {
 				row = a
+				if _, ver, err := s.formHead(ctx, a.FormID); err != nil {
+					return nil, err
+				} else if def, err := parseDefinition(ver.Definition); err != nil {
+					return nil, err
+				} else {
+					row.Dates, row.Kinds = deadlineQuestions(def)
+				}
 			}
 		}
 		row.AreaName = area.Name
@@ -172,9 +191,30 @@ func (s *Server) saveReviewAreaAPI(w http.ResponseWriter, r *http.Request, v vie
 		return
 	}
 	text := func(name string) string { return strings.TrimSpace(strings.ReplaceAll(str(m, name), "\r\n", "\n")) }
-	if _, err := s.c.DB.ExecContext(r.Context(), `INSERT INTO review_areas(practice_area_id,form_id,intro,received,invitation,decline,updated_by,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+	set := reviewArea{AreaID: area, FormID: form, Arrival: text("arrival"), DeadlineDate: text("deadline_date"), DeadlineKind: text("deadline_kind"), DeadlineRules: text("deadline_rules")}
+	if err := s.checkDeadline(r.Context(), &set); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	tx, err := s.c.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(r.Context(), `INSERT INTO review_areas(practice_area_id,form_id,intro,received,invitation,decline,updated_by,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
 		ON CONFLICT(practice_area_id) DO UPDATE SET form_id=EXCLUDED.form_id,intro=EXCLUDED.intro,received=EXCLUDED.received,invitation=EXCLUDED.invitation,decline=EXCLUDED.decline,updated_by=EXCLUDED.updated_by,updated_at=EXCLUDED.updated_at`,
 		area, form, text("intro"), text("received"), text("invitation"), text("decline"), v.UserID, s.now()); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(), `INSERT INTO review_area_details(practice_area_id,arrival,deadline_date,deadline_kind,deadline_rules,updated_at) VALUES($1,$2,$3,$4,$5,$6)
+		ON CONFLICT(practice_area_id) DO UPDATE SET arrival=EXCLUDED.arrival,deadline_date=EXCLUDED.deadline_date,deadline_kind=EXCLUDED.deadline_kind,deadline_rules=EXCLUDED.deadline_rules,updated_at=EXCLUDED.updated_at`,
+		area, set.Arrival, set.DeadlineDate, set.DeadlineKind, set.DeadlineRules, s.now()); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -380,7 +420,38 @@ func (s *Server) caseSent(ctx context.Context, lead string) error {
 		return err
 	}
 	s.alertIntakeFollowup(ctx, "review:"+lead, "A case is waiting for you to read it.", "/modules/intake/tabs/review?lead="+url.QueryEscape(lead))
+	s.mailCaseArrived(ctx, lead)
 	return nil
+}
+
+// mailCaseArrived tells someone their case reached the firm. They aren't a contact yet, so
+// it goes with their own visit, to the address they just typed. It names nothing they told
+// us, since a mailbox can be shared. Without mail, or on a core that can't do this, the page
+// they are on already says the same.
+func (s *Server) mailCaseArrived(ctx context.Context, id string) {
+	lead, err := s.loadLead(ctx, id)
+	var p leadPayload
+	if err == nil {
+		err = json.Unmarshal([]byte(lead.Payload), &p)
+	}
+	var area *reviewArea
+	if err == nil {
+		area, err = s.reviewAreaFor(ctx, areaOf(lead))
+	}
+	if err == nil {
+		if area == nil {
+			area = &reviewArea{}
+		}
+		firm := s.publicFirmDetails(ctx)
+		text := p.First + ",\n\n" + firstNonEmpty(area.Arrival, reviewArrival) + "\n\n" + firm.Name
+		if firm.Phone != "" {
+			text += "\n" + showPhone(firm.Phone)
+		}
+		err = s.callIdem(ctx, http.MethodPost, "/api/v1/mail/messages", "", id+":arrived", map[string]any{"subject": firm.Name + ": we have your case", "text": text, "to_visitor": p.Email}, nil)
+	}
+	if err != nil {
+		s.c.Log.Printf("intake: the email that a case arrived was not sent: %v", err)
+	}
 }
 
 // previewReviewed moves an admin's preview to where the firm has said yes.
@@ -572,12 +643,12 @@ func (s *Server) acceptReviewAPI(w http.ResponseWriter, r *http.Request, v viewe
 			return
 		}
 	}
-	link, err := s.reviewLink(ctx, r, v, lead, p)
+	link, until, err := s.reviewLink(ctx, r, v, lead, p)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	s.approvedPortalAccess(ctx, v, lead.ID, contact, p.Email)
+	s.approvedPortalAccess(ctx, v, lead.ID, contact, p.Email, until)
 	sent := s.mailReviewLink(ctx, v, lead, p, contact, link)
 	out["state"], out["sent"], out["link"] = reviewAccepted, sent, link
 	out["message"] = "Accepted. The link to pick a time was emailed."
@@ -608,42 +679,43 @@ func linkCode() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(random), err
 }
 
-// reviewLink accepts the case and makes its link. An older link stops working.
-func (s *Server) reviewLink(ctx context.Context, r *http.Request, v viewer, lead leadRow, p leadPayload) (string, error) {
+// reviewLink accepts the case and makes its link, good until the time it answers. An older link stops working.
+func (s *Server) reviewLink(ctx context.Context, r *http.Request, v viewer, lead leadRow, p leadPayload) (link string, until time.Time, err error) {
 	days, err := s.intSetting(ctx, "review_link_days")
 	if err != nil {
-		return "", err
+		return "", until, err
 	}
 	if days < one {
-		return "", unprocessable("Set how many days a link to pick a time lasts in Intake settings.", nil)
+		return "", until, unprocessable("Set how many days a link to pick a time lasts in Intake settings.", nil)
 	}
 	code, err := linkCode()
 	if err != nil {
-		return "", err
+		return "", until, err
 	}
+	until = s.now().Add(durationMinutes(days * hoursPerDay * sixty))
 	tx, err := s.c.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return "", err
+		return "", until, err
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `UPDATE case_reviews SET state=$2,link_hash=$3,link_expires_at=$4,mail_status='not_sent',decided_by=$5,decided_at=$6,updated_at=$6 WHERE lead_id=$1`,
-		lead.ID, reviewAccepted, linkHash(code), s.now().Add(durationMinutes(days*hoursPerDay*sixty)), v.UserID, s.now()); err != nil {
-		return "", err
+		lead.ID, reviewAccepted, linkHash(code), until, v.UserID, s.now()); err != nil {
+		return "", until, err
 	}
 	if lead.Step == stepReviewing {
 		p.Free = true
 		raw, err := json.Marshal(p)
 		if err != nil {
-			return "", err
+			return "", until, err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE leads SET step_reached='lead',payload_json=$2,updated_at=$3 WHERE id=$1`, lead.ID, string(raw), s.now()); err != nil {
-			return "", err
+			return "", until, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return "", err
+		return "", until, err
 	}
-	return "https://" + firmHost(r) + "/p/intake/schedule?" + url.Values{"code": {code}}.Encode(), nil
+	return "https://" + firmHost(r) + "/p/intake/schedule?" + url.Values{"code": {code}}.Encode(), until, nil
 }
 
 // mailReviewLink reports whether the email went.
@@ -748,7 +820,8 @@ func (s *Server) declineReviewAPI(w http.ResponseWriter, r *http.Request, v view
 	s.done(w, r, http.StatusOK, map[string]any{"lead_id": id, "state": reviewDeclined, "matter_id": p.MatterID, "message": message})
 }
 
-// reviewsAPI lists the cases waiting for the firm, the longest wait first.
+// reviewsAPI lists the cases waiting for the firm, the closest deadline first and then the
+// longest wait.
 func (s *Server) reviewsAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 	rows, err := s.waitingReviews(r.Context(), v)
 	if err != nil {
@@ -759,7 +832,7 @@ func (s *Server) reviewsAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 }
 
 func (s *Server) waitingReviews(ctx context.Context, v viewer) ([]map[string]any, error) {
-	rows, err := s.c.DB.QueryContext(ctx, `SELECT c.lead_id,c.submitted_at,l.practice_area_id,l.payload_json FROM case_reviews c JOIN leads l ON l.id=c.lead_id WHERE c.state=$1 ORDER BY c.submitted_at,c.lead_id`, reviewWaiting)
+	rows, err := s.c.DB.QueryContext(ctx, `SELECT c.lead_id,c.submitted_at,l.practice_area_id,l.payload_json,c.form_version_id,c.answers_json FROM case_reviews c JOIN leads l ON l.id=c.lead_id WHERE c.state=$1 ORDER BY c.submitted_at,c.lead_id`, reviewWaiting)
 	if err != nil {
 		return nil, err
 	}
@@ -768,13 +841,17 @@ func (s *Server) waitingReviews(ctx context.Context, v viewer) ([]map[string]any
 		id, area string
 		at       time.Time
 		p        leadPayload
+		c        caseReview
 	}
 	var list []found
 	for rows.Next() {
 		var f found
 		var area sql.NullString
-		var raw string
-		if err := rows.Scan(&f.id, &f.at, &area, &raw); err != nil {
+		var raw, answers string
+		if err := rows.Scan(&f.id, &f.at, &area, &raw, &f.c.VersionID, &answers); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(answers), &f.c.Answers); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(raw), &f.p); err != nil {
@@ -798,12 +875,38 @@ func (s *Server) waitingReviews(ctx context.Context, v viewer) ([]map[string]any
 	for _, a := range areas {
 		names[a.ID] = a.Name
 	}
-	loc := s.location(ctx, v.Token)
+	readFirst, err := s.reviewAreas(ctx)
+	if err != nil {
+		return nil, err
+	}
+	bands, err := s.deadlineBands(ctx)
+	if err != nil {
+		return nil, err
+	}
+	loc, today := s.location(ctx, v.Token), s.firmToday(ctx, v.Token)
 	for _, f := range list {
-		out = append(out, map[string]any{"lead_id": f.id, "name": strings.TrimSpace(f.p.First + " " + f.p.Last), "practice_area": names[f.area],
+		var set *reviewArea
+		if i := slices.IndexFunc(readFirst, func(a reviewArea) bool { return a.AreaID == f.area }); i >= zero {
+			set = &readFirst[i]
+		}
+		row, err := s.caseDeadline(ctx, set, f.c, bands, today)
+		if err != nil {
+			return nil, err
+		}
+		if row == nil {
+			row = map[string]any{}
+		}
+		out = append(out, row)
+		maps.Copy(row, map[string]any{"lead_id": f.id, "name": strings.TrimSpace(f.p.First + " " + f.p.Last), "practice_area": names[f.area],
 			"submitted_at": f.at.UTC().Format(time.RFC3339), "date": f.at.In(loc).Format("Jan 2, 2006 3:04 PM MST"),
 			"url": Prefix + "/review?" + url.Values{"context": {v.Token}, "lead": {f.id}}.Encode()})
 	}
+	place := func(row map[string]any) int {
+		return slices.Index(deadlineOrder, firstNonEmpty(str(row, "deadline"), deadlineUnknown))
+	}
+	slices.SortStableFunc(out, func(a, b map[string]any) int {
+		return cmp.Or(cmp.Compare(place(a), place(b)), cmp.Compare(str(a, "deadline_on"), str(b, "deadline_on")))
+	})
 	return out, nil
 }
 
@@ -868,6 +971,15 @@ func (s *Server) reviewView(ctx context.Context, v viewer, id string) (map[strin
 	}
 	out := map[string]any{"lead_id": id, "state": c.State, "name": strings.TrimSpace(p.First + " " + p.Last), "email": p.Email, "phone": p.Phone, "situation": p.Situation, "others": p.Others,
 		"note": c.Note, "conflict_hits": c.Conflicts, "matter_id": p.MatterID, "mail_status": c.Mail, "sections": sections, "booked": lead.Step == "booked" || lead.Step == "paid"}
+	bands, err := s.deadlineBands(ctx)
+	if err != nil {
+		return nil, c, p, err
+	}
+	deadline, err := s.caseDeadline(ctx, area, c, bands, s.firmToday(ctx, v.Token))
+	if err != nil {
+		return nil, c, p, err
+	}
+	maps.Copy(out, deadline)
 	if c.Submitted.Valid {
 		out["submitted_at"] = c.Submitted.Time.UTC().Format(time.RFC3339)
 	}

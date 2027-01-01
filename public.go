@@ -71,6 +71,8 @@ type leadPayload struct {
 	Others        []string      `json:"others"`
 	// Free is set when the firm accepted the case after reading it.
 	Free bool `json:"free_consult,omitempty"`
+	// Again is the contact of a client who came from the portal to book another visit.
+	Again string `json:"again_contact_id,omitempty"`
 	// SameDay is the one day the firm approved a same-day visit for.
 	SameDay string `json:"same_day,omitempty"`
 }
@@ -217,7 +219,7 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 		StreetAddress: str(m, "street_address"), City: str(m, "city"), Region: str(m, "region"), PostalCode: str(m, "postal_code"), Referral: firstNonEmpty(str(m, "referral_other"), str(m, "referral_source")), DOB: str(m, "date_of_birth"), OtherPartyDOB: str(m, "other_party_date_of_birth"), OtherPartyAt: str(m, "other_party_address"),
 		First: firstNonEmpty(str(m, "given_name"), str(m, "first_name")), Last: firstNonEmpty(str(m, "family_name"), str(m, "last_name")),
 		Email: strings.ToLower(str(m, "email")), Phone: str(m, "phone"), Situation: str(m, "situation"), Emergency: truth(m, "emergency"),
-		Others: others}
+		Others: others, Again: s.anotherVisitContact(r.Context(), str(m, "again"))}
 	if err := s.checkPublicContact(r.Context(), &payload); err != nil {
 		s.fail(w, r, err)
 		return

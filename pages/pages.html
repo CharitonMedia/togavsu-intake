@@ -80,7 +80,8 @@
 {{define "public_triage"}}{{template "head" .}}
 {{template "public_about" .}}{{template "foot" .}}{{end}}
 {{define "public_about"}}<form method="post" action="/p/intake/api/public/lead" id="public-about">
-{{template "public_fields" .}}<input type="hidden" name="track" value="{{if .Values}}{{.Values.Get "track"}}{{end}}">
+{{template "public_fields" .}}<input type="hidden" name="track" value="{{if .Values}}{{.Values.Get "track"}}{{end}}">{{if .Values}}{{with .Values.Get "again"}}<input type="hidden" name="again" value="{{.}}">{{end}}{{end}}
+{{if .Again}}<p class="note" role="status">{{.W.again_text}}</p>{{end}}
 <p class="hint">Please fill in everything marked {{template "star"}}</p>
 <div class="two"><label><span>First name {{template "star"}}</span><input name="first_name" value="{{if .Values}}{{.Values.Get "first_name"}}{{end}}" autocomplete="given-name" placeholder="Jane" required></label>
 <label><span>Last name {{template "star"}}</span><input name="last_name" value="{{if .Values}}{{.Values.Get "last_name"}}{{end}}" autocomplete="family-name" placeholder="Doe" required></label></div>
