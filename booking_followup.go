@@ -74,7 +74,7 @@ func (s *Server) publicPortalInvitation(ctx context.Context, lead leadRow) (stat
 					// The core answers the same code when this contact can already sign in
 					// and when the email signs in someone else, who is not on this matter.
 					if !strings.Contains(ce.Detail, "contact already has portal access") {
-						status, reason = portalEmailInUse, "An account for another contact uses this email, so this client can't see the new matter yet. If it's the same person, add that contact to the matter as client. If not, give this contact a different email and portal access."
+						status, reason = portalEmailInUse, emailInUseReason
 					}
 				case "validation", "validation_failed":
 					status, reason = "validation", "No usable primary email. Add an email and give portal access from the contact."

@@ -15,7 +15,10 @@ const portalExisting = "existing"
 // portalEmailInUse marks a lead whose email already signs in a different contact.
 const portalEmailInUse = "email_in_use"
 
-const returningReason = "This looks like a returning client, by email and name, so the new matter is on their existing contact. They see it with the portal sign-in they already have. If they have never signed in, give portal access from the contact."
+const emailInUseReason = "Another contact's portal account uses this email, so this client can't see the new matter. If it's the same person, add that contact to the matter. If not, give this contact another email and access."
+
+// Both reasons are also notice titles, which the core holds to 200 characters.
+const returningReason = "Returning client, matched by email and name: the new matter is on their existing contact. If they have never signed in to the portal, give them access from the contact."
 
 // checkPublicContact refuses a name, email or phone the firm could not use, before the
 // visitor picks a time or pays. It stores the phone with its country code.

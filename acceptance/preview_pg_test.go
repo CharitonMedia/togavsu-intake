@@ -34,7 +34,7 @@ func (p *pub) postNoCookies(f staffBrowserForm) coretest.Resp {
 
 func previewCounts(k *kit) map[string]int {
 	out := map[string]int{"charges": len(k.LawPay.Charges()), "mail": len(k.Mail.Messages())}
-	for _, table := range []string{"matters", "contacts", "payments", "calendar_events", "notifications", "notes"} {
+	for _, table := range []string{"matters", "contacts", "payments", "calendar_events", "notifications", "notes", "practice_records"} {
 		out[table] = k.Count(`SELECT count(*) FROM core.` + table)
 	}
 	for _, table := range []string{"leads", "slot_holds", "form_sends", "answers", "bookings", "card_intents", "card_attempts"} {
@@ -187,19 +187,19 @@ func TestPublicReturningClient(t *testing.T) {
 	if status(first) != "created" {
 		t.Fatal(status(first))
 	}
-	contacts := k.Count(`SELECT count(*) FROM core.contacts`)
 	_, second, _ := bookPublic(k, "avery", "SAMPLE", strings.ToUpper(email[:1])+email[1:], k.phone())
-	if contactOf(second) != contactOf(first) || k.Count(`SELECT count(*) FROM core.contacts`) != contacts || status(second) != "existing" {
+	if contactOf(second) != contactOf(first) || status(second) != "existing" {
 		t.Fatal("a returning client got a second contact", status(second))
 	}
 	matter := k.moduleString(`SELECT matter_id FROM leads WHERE id=$1`, second)
-	if k.Count(`SELECT count(*) FROM core.matter_parties WHERE matter_id=$1 AND contact_id=$2 AND role='client'`, matter, contactOf(first)) != 1 {
+	party := k.Admin.Must(200, "GET", "/api/v1/matter-parties?matter_id="+matter, nil).Body
+	if strings.Count(party, `"contact_id":"`) != 1 || !strings.Contains(party, contactOf(first)) || !strings.Contains(party, `"role":"client"`) {
 		t.Fatal("the returning client is not on the new matter")
 	}
-	if k.Count(`SELECT count(*) FROM core.contact_phones WHERE contact_id=$1`, contactOf(first)) != 1 {
+	if phones := k.Admin.Must(200, "GET", "/api/v1/contact-phones?contact_id="+contactOf(first), nil).Body; strings.Count(phones, `"e164":`) != 1 {
 		t.Fatal("an online visitor changed an existing contact")
 	}
-	if k.Count(`SELECT count(*) FROM core.notifications WHERE kind='intake.followup' AND title LIKE 'This looks like a returning client%'`) == 0 {
+	if k.Count(`SELECT count(*) FROM core.notifications WHERE kind='intake.followup' AND title LIKE 'Returning client, matched%'`) == 0 {
 		t.Fatal("staff were not told")
 	}
 	mails := confirmationMailsP4(k)
@@ -208,6 +208,9 @@ func TestPublicReturningClient(t *testing.T) {
 	}
 	// Someone else who shares the address keeps their own contact.
 	_, third, _ := bookPublic(k, "Riley", "Sample", email, k.phone())
+	if k.Count(`SELECT count(*) FROM core.notifications WHERE kind='intake.followup' AND title LIKE 'Another contact%'`) == 0 {
+		t.Fatal("staff were not told the email is in use")
+	}
 	if contactOf(third) == contactOf(first) || status(third) != "email_in_use" {
 		t.Fatal("a different person was put on another client's contact", status(third))
 	}
