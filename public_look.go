@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -16,23 +17,78 @@ type publicFirm struct {
 	Name, Address, Phone, Email string
 	Color                       template.CSS
 	Terms, Privacy              string
+	zone                        *time.Location
+}
+
+// publicCache keeps what public pages would otherwise read again on every click: the core
+// allows a module 120 reads of the firm profile and of the calendar a minute, for all
+// visitors together.
+type publicCache struct {
+	mu     sync.Mutex
+	firmAt time.Time
+	firm   publicFirm
+	slots  map[string]cachedSlots
+}
+
+type cachedSlots struct {
+	at    time.Time
+	slots []slot
+}
+
+// visitorSlots serves a visitor moving from day to day from the times they were just shown.
+// Booking always checks the calendar itself, so an old list can't double-book.
+func (s *Server) visitorSlots(ctx context.Context, emergency bool, format string, moving bool) ([]slot, error) {
+	key := format
+	if emergency {
+		key += " emergency"
+	}
+	s.public.mu.Lock()
+	kept, ok := s.public.slots[key]
+	s.public.mu.Unlock()
+	if moving && ok && time.Since(kept.at) < durationMinutes(one) {
+		return kept.slots, nil
+	}
+	slots, err := s.offerSlots(ctx, "", emergency, "", format)
+	if err != nil {
+		return nil, err
+	}
+	s.public.mu.Lock()
+	defer s.public.mu.Unlock()
+	if s.public.slots == nil {
+		s.public.slots = map[string]cachedSlots{}
+	}
+	s.public.slots[key] = cachedSlots{at: time.Now(), slots: slots}
+	return slots, nil
 }
 
 var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 // publicFirmDetails never stops a page: a firm profile that can't be read leaves a plain
 // header, and a link that isn't a web address is left out.
+// The firm's own preview always reads afresh, so a change shows at once.
 func (s *Server) publicFirmDetails(ctx context.Context) publicFirm {
+	s.public.mu.Lock()
+	defer s.public.mu.Unlock()
+	if previewNonce(ctx) == "" && !s.public.firmAt.IsZero() && time.Since(s.public.firmAt) < durationMinutes(one) {
+		return s.public.firm
+	}
 	var f firmProfile
-	if err := s.call(ctx, http.MethodGet, "/api/v1/firm-profile", "", nil, &f); err != nil {
+	err := s.call(withoutPublicStep(ctx), http.MethodGet, "/api/v1/firm-profile", "", nil, &f)
+	if err != nil {
 		s.c.Log.Print("intake: the public pages could not read the firm profile")
 	}
-	out := publicFirm{Name: f.Name, Address: f.Address, Phone: f.Phone, Email: f.Email}
+	out := publicFirm{Name: f.Name, Address: f.Address, Phone: f.Phone, Email: f.Email, zone: time.UTC}
+	if zone, err := time.LoadLocation(strings.TrimSpace(f.TimeZone)); err == nil && f.TimeZone != "" {
+		out.zone = zone
+	}
 	if hexColor.MatchString(f.ClientPortal.Header) {
 		out.Color = template.CSS("--firm:" + f.ClientPortal.Header)
 	}
 	if st, err := s.settings(ctx); err == nil {
 		out.Terms, out.Privacy = webAddress(st["terms_url"]), webAddress(st["privacy_url"])
+	}
+	if err == nil {
+		s.public.firm, s.public.firmAt = out, time.Now()
 	}
 	return out
 }
@@ -85,16 +141,12 @@ type consultChoice struct {
 	Emergency         bool
 }
 
-func (s *Server) consultChoices(ctx context.Context) ([]consultChoice, error) {
+func (s *Server) consultChoices(ctx context.Context, zone *time.Location, fees consultFees) ([]consultChoice, error) {
 	rules, err := s.rules(ctx)
 	if err != nil {
 		return nil, err
 	}
-	fees, err := s.consultFees(ctx, "")
-	if err != nil {
-		return nil, err
-	}
-	now := s.now().In(s.location(ctx, ""))
+	now := s.now().In(zone)
 	first := now
 	for businessDaysBetween(now, first) < rules.StandardFirst {
 		first = first.AddDate(zero, zero, one)

@@ -64,7 +64,8 @@ type Server struct {
 	c Config
 	// Active requests own dedicated advisory-lock sessions. Durable
 	// call_progress and intake_calls rows govern crash recovery.
-	calls sync.Map
+	calls  sync.Map
+	public publicCache
 }
 
 // New returns the server.

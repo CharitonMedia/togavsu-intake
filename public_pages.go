@@ -40,7 +40,13 @@ func coreCSRF(r *http.Request) string {
 
 func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, title, step, token, csrf string) {
 	data := map[string]any{"Title": title, "Public": true, "Step": step, "Token": token, "CSRF": csrf, "CoreCSRF": coreCSRF(r), "PublicStep": r.Header.Get(modulekit.PublicStepHeader)}
-	data["Firm"] = s.publicFirmDetails(r.Context())
+	firm := s.publicFirmDetails(r.Context())
+	data["Firm"] = firm
+	fees, err := s.consultFees(r.Context(), "")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	preview := previewNonce(r.Context()) != ""
 	if preview {
 		data["Preview"] = previewNotice
@@ -109,7 +115,7 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			return
 		}
 		data["Limit"] = limit
-		if data["Consults"], err = s.consultChoices(ctx); err != nil {
+		if data["Consults"], err = s.consultChoices(ctx, firm.zone, fees); err != nil {
 			s.fail(w, r, err)
 			return
 		}
@@ -124,14 +130,13 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			break
 		}
 		format := firstNonEmpty(r.FormValue("format"), r.URL.Query().Get("format"), "in_person")
-		slots, err := s.offerSlots(ctx, "", p.Emergency, "", format)
+		slots, err := s.visitorSlots(ctx, p.Emergency, format, r.Method == http.MethodGet && r.URL.Query().Get("day") != "")
 		if err != nil {
 			s.fail(w, r, err)
 			return
 		}
-		loc := s.location(ctx, "")
 		data["Format"] = format
-		data["Picker"] = newTimePicker(slots, loc, r.URL.Query().Get("day"), r.PostFormValue("starts_at"), func(day string) string {
+		data["Picker"] = newTimePicker(slots, firm.zone, r.URL.Query().Get("day"), r.PostFormValue("starts_at"), func(day string) string {
 			return "/p/intake/booking?" + url.Values{"lead": {lead.ID}, "step_token": {token}, "format": {format}, "day": {day}}.Encode() + "#times"
 		})
 	case "payment":
@@ -139,13 +144,8 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			s.publicRedirect(w, r, "questionnaire", lead.ID, token)
 			return
 		}
-		fees, err := s.consultFees(ctx, "")
-		if err != nil {
-			s.fail(w, r, err)
-			return
-		}
 		data["Enabled"] = fees.Enabled
-		if at, err := time.ParseInLocation("2006-01-02 15:04", p.Date+" "+p.Time, s.location(ctx, "")); err == nil {
+		if at, err := time.ParseInLocation("2006-01-02 15:04", p.Date+" "+p.Time, firm.zone); err == nil {
 			data["When"] = at.Format("Monday, January 2 at 3:04 PM MST")
 			data["FormatName"] = strings.ReplaceAll(p.Format, "_", " ")
 		}
@@ -227,8 +227,7 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		data["Questions"] = template.HTML(b.String())
 	}
 	if step != "orientation" {
-		fees, err := s.consultFees(ctx, "")
-		data["Steps"] = publicSteps(step, err == nil && fees.Enabled)
+		data["Steps"] = publicSteps(step, fees.Enabled)
 	}
 	s.render(w, status, tmpl, data)
 }
