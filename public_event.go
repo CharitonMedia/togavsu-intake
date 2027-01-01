@@ -88,7 +88,7 @@ func (s *Server) publicCalendarEvent(ctx context.Context, lead string, start, en
 
 	// The wording Intake last gave the entry, when it was made or moved.
 	var made, moved string
-	sent := map[string]any{}
+	sent, again := map[string]any{}, map[string]any{}
 	if err := s.c.DB.QueryRowContext(ctx, `SELECT create_json,update_json FROM lead_calendar_requests WHERE lead_id=$1`, lead).Scan(&made, &moved); err != nil && err != sql.ErrNoRows {
 		return "", err
 	}
@@ -97,6 +97,11 @@ func (s *Server) publicCalendarEvent(ctx context.Context, lead string, start, en
 			continue
 		}
 		if err := json.Unmarshal([]byte(raw), &sent); err != nil {
+			return "", err
+		}
+	}
+	if moved != "" {
+		if err := json.Unmarshal([]byte(moved), &again); err != nil {
 			return "", err
 		}
 	}
@@ -131,7 +136,8 @@ func (s *Server) publicCalendarEvent(ctx context.Context, lead string, start, en
 	for field, now := range map[string]string{"title": current.Title, "location": current.Location, "notes": current.Notes} {
 		was, _ := sent[field].(string)
 		want, _ := request[field].(string)
-		if now == was && want != was {
+		// Wording sent with an earlier move goes with each later one, so it stays on record.
+		if _, kept := again[field]; now == was && (want != was || kept) {
 			body[field] = want
 		}
 	}
