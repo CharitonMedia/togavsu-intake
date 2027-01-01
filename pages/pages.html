@@ -15,7 +15,7 @@
 {{if .Steps}}<ol class="steps" aria-label="Steps">{{range .Steps}}<li{{if .Current}} aria-current="step"{{else if .Done}} class="done"{{end}}>{{.Name}}</li>{{end}}</ol>{{end}}
 <h1>{{.Title}}</h1>
 {{if .Message}}<p class="note">{{.Message}}</p>{{end}}
-{{if and .Public .Problem}}<p class="problem" data-code="{{.Code}}" role="alert">{{.Problem}}</p>{{end}}
+{{if and .Public .Problem}}<p class="problem" data-code="{{.Code}}" role="alert">{{.Problem}}{{if eq .Code "csrf_required"}} <a href="/p/intake/start">Go back to the start</a>{{end}}</p>{{end}}
 {{end}}
 
 {{define "foot"}}</main>
