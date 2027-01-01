@@ -77,6 +77,9 @@ func (s *Server) routes() []route {
 		{Method: "GET", Path: "/api/sends/{id}/answers/{question_id}", Op: "getSendAnswer", Summary: "Read one answer; an SSN is shown in full to attorneys, staff and admins and stays masked for clients", Kind: audEither, h: s.answerAPI},
 		{Method: "POST", Path: "/api/sends/{id}/answers/{question_id}", Op: "editSendAnswer", Summary: "Edit one answer as staff; the edit is audited", h: s.editAnswerAPI},
 		{Method: "POST", Path: "/api/sends/{id}/uploads", Op: "uploadSendFile", Summary: "Upload a file answer onto the matter", Kind: audEither, h: s.uploadAPI},
+		{Method: "POST", Path: "/api/sends/{id}/uploads/parts", Op: "startSendUpload", Summary: "Start a file answer sent in parts, for a file of any size the firm takes", Kind: audEither, h: s.startUploadAPI},
+		{Method: "POST", Path: "/api/sends/{id}/uploads/parts/{upload_id}", Op: "sendUploadPart", Summary: "Send the next part of a file answer", Kind: audEither, h: s.uploadPartAPI},
+		{Method: "POST", Path: "/api/sends/{id}/uploads/parts/{upload_id}/finish", Op: "finishSendUpload", Summary: "Finish a file answer sent in parts and save it on the matter", Kind: audEither, h: s.finishUploadAPI},
 		{Method: "DELETE", Path: "/api/sends/{id}/uploads/{upload_id}", Op: "deleteSendUpload", Summary: "Delete an upload the caller created", Kind: audEither, h: s.deleteUploadAPI},
 		{Method: "DELETE", Path: "/api/uploads/{id}", Op: "deleteUpload", Summary: "Delete an upload the caller created", Kind: audEither, h: s.deleteUploadAPI},
 

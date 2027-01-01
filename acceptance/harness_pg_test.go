@@ -245,6 +245,9 @@ func (k *kit) doTok(u *coretest.User, tok, method, path string, body any, hdr ..
 		pairs = append(pairs, hdr...)
 		return u.Raw(method, p, buf.Bytes(), pairs...)
 	}
+	if raw, ok := body.([]byte); ok {
+		return u.Raw(method, p, raw, append([]string{"Content-Type", "application/octet-stream", "X-CSRF-Token", csrf}, hdr...)...)
+	}
 	// Use the real module-scoped frame token for session writes. The raw
 	// browser regression separately uses only the rendered hidden csrf field.
 	if method != http.MethodGet && method != http.MethodHead {

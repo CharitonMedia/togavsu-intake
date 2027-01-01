@@ -33,6 +33,56 @@
   }
   document.querySelectorAll("input[data-delete-upload]").forEach(addDeleteButton);
 
+  // A context token lasts five minutes and a large file takes longer, so a long upload
+  // asks the page around this frame for a fresh one as it goes.
+  function freshToken(form) {
+    if (window.parent === window) return Promise.resolve();
+    return new Promise(function (resolve) {
+      var coreOrigin = new URL(document.baseURI).origin;
+      var id = "upload-" + Math.random().toString(36).slice(2);
+      var timer = setTimeout(done, 5000);
+      function done() { clearTimeout(timer); window.removeEventListener("message", heard); resolve(); }
+      function heard(event) {
+        if (event.source !== window.parent || event.origin !== coreOrigin || !event.data || event.data.request_id !== id) return;
+        if (event.data.type === "togavsu:context.token" && event.data.token) form.elements.context.value = event.data.token;
+        done();
+      }
+      window.addEventListener("message", heard);
+      window.parent.postMessage({type: "togavsu:context.refresh", request_id: id}, coreOrigin);
+    });
+  }
+
+  // The file goes in parts, each tried again twice, so its size is limited only by the
+  // firm's settings and one dropped connection doesn't lose it.
+  async function sendFile(form, question, file, status) {
+    var base = form.getAttribute("data-upload") + "/parts";
+    var failed = "The document could not be uploaded. Choose it again.";
+    async function post(url, type, body) {
+      var headers = {"X-Togavsu-Context-Token": form.elements.context.value, "X-CSRF-Token": form.elements.csrf.value, "Content-Type": type};
+      var response = await fetch(url, {method: "POST", credentials: "include", headers: headers, body: body});
+      var result = await response.json().catch(function () { return {}; });
+      if (!response.ok) { var error = new Error(result.message || failed); error.final = response.status >= 400 && response.status < 500; throw error; }
+      return result;
+    }
+    var refreshed = Date.now();
+    await freshToken(form);
+    var upload = await post(base, "application/json", JSON.stringify({question_id: question, file_name: file.name, size_bytes: file.size}));
+    for (var offset = 0; offset < file.size;) {
+      if (Date.now() - refreshed > 120000) { refreshed = Date.now(); await freshToken(form); }
+      for (var tries = 1; ; tries++) {
+        try {
+          offset = (await post(base + "/" + encodeURIComponent(upload.upload_id) + "?offset=" + offset, "application/octet-stream", file.slice(offset, offset + upload.part_size_bytes))).next_offset;
+          break;
+        } catch (error) {
+          if (error.final || tries === 3) throw error;
+        }
+      }
+      if (status) status.textContent = "Uploading document: " + Math.floor(offset * 100 / file.size) + "%.";
+    }
+    await freshToken(form);
+    return post(base + "/" + encodeURIComponent(upload.upload_id) + "/finish", "application/json", "{}");
+  }
+
   document.addEventListener("change", function (event) {
     var input = event.target;
     if (!input.matches || !input.matches("input[type=file][data-field-file]")) return;
@@ -42,18 +92,11 @@
     var field = input.closest(".tv-field");
     var name = input.getAttribute("data-field-file");
     var file = input.files[0];
-    var body = new FormData();
-    body.append("file", file);
-    body.append("question_id", name);
-    body.append("context", form.elements.context.value);
-    body.append("csrf", form.elements.csrf.value);
     if (status) status.textContent = "Uploading document.";
     form.intakeUpload = (form.intakeUpload || Promise.resolve()).then(async function () {
       try {
         await form.intakeSave;
-        var response = await fetch(form.getAttribute("data-upload"), {method: "POST", credentials: "include", headers: {"X-CSRF-Token": form.elements.csrf.value}, body: body});
-        var result = await response.json();
-        if (!response.ok) throw new Error(result.message || "The document could not be uploaded. Choose it again.");
+        var result = await sendFile(form, name, file, status);
         var ref = field.querySelector('input[name="' + CSS.escape(name + ".__ref") + '"]');
         if (!ref) {
           ref = document.createElement("input");

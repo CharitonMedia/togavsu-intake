@@ -27,6 +27,7 @@ var (
 	e164MaxDigits       = ten + five
 	pdfMagicLen         = five
 	idempotencyKeyBytes = four * four
+	wholeUploadMB       = hundred
 	coreIdempotencyMax  = two * hundred
 	mbBytes             = (thousand + hoursPerDay) * (thousand + hoursPerDay)
 )

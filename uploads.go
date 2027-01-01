@@ -5,10 +5,10 @@ import (
 	"context"
 	"database/sql"
 	"io"
-	"mime"
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/pkg/modulekit/forms"
@@ -18,11 +18,45 @@ import (
 // refused. A PDF is stored as a core file on the matter, visible to the client.
 
 const (
-	magicEXE = "MZ"
-	magicPDF = "%PDF-"
-	magicPNG = "\x89PNG\r\n\x1a\n"
-	magicJPG = "\xff\xd8\xff"
+	magicPDF  = "%PDF-"
+	magicPNG  = "\x89PNG\r\n\x1a\n"
+	magicJPG  = "\xff\xd8\xff"
+	magicZIP  = "PK"
+	magicOLE  = "\xd0\xcf\x11\xe0"
+	magicFTYP = "ftyp"
+	magicASF  = "\x30\x26\xb2\x75"
 )
+
+// programMagic starts a Windows, Linux or Mac program, or a script.
+var programMagic = []string{"MZ", "\x7fELF", "\xcf\xfa\xed\xfe", "\xca\xfe\xba\xbe", "#!"}
+
+// uploadKind is how a known file type starts. Empty magic means plain text. A type the
+// firm lists that isn't here is taken by its extension, unless it is a program.
+type uploadKind struct {
+	media string
+	at    int
+	magic []string
+}
+
+var uploadKinds = map[string]uploadKind{
+	"pdf":  {media: "application/pdf", magic: []string{magicPDF}},
+	"png":  {media: "image/png", magic: []string{magicPNG}},
+	"jpg":  {media: "image/jpeg", magic: []string{magicJPG}},
+	"jpeg": {media: "image/jpeg", magic: []string{magicJPG}},
+	"gif":  {media: "image/gif", magic: []string{"GIF8"}},
+	"heic": {media: "image/heic", at: four, magic: []string{magicFTYP}},
+	"heif": {media: "image/heif", at: four, magic: []string{magicFTYP}},
+	"mp4":  {media: "video/mp4", at: four, magic: []string{magicFTYP}},
+	"wmv":  {media: "video/x-ms-wmv", magic: []string{magicASF}},
+	"docx": {media: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", magic: []string{magicZIP}},
+	"xlsx": {media: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", magic: []string{magicZIP}},
+	"odt":  {media: "application/vnd.oasis.opendocument.text", magic: []string{magicZIP}},
+	"zip":  {media: "application/zip", magic: []string{magicZIP}},
+	"doc":  {media: "application/msword", magic: []string{magicOLE, "{\\rtf"}},
+	"xls":  {media: "application/vnd.ms-excel", magic: []string{magicOLE}},
+	"txt":  {media: "text/plain"},
+	"ics":  {media: "text/calendar"},
+}
 
 func (s *Server) uploadAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 	if s.c.DB == nil {
@@ -34,6 +68,9 @@ func (s *Server) uploadAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 		s.fail(w, r, err)
 		return
 	}
+	// One request carries the whole file here, and it is held in memory. A larger file
+	// goes in parts, which is how the questionnaire page sends every file.
+	maxMB = min(maxMB, wholeUploadMB)
 	if err := r.ParseMultipartForm(int64(maxMB) * int64(mbBytes)); err != nil {
 		s.fail(w, r, unprocessable("the upload could not be read", nil))
 		return
@@ -50,50 +87,57 @@ func (s *Server) uploadAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 		return
 	}
 	if int64(len(data)) > int64(maxMB)*int64(mbBytes) {
-		s.fail(w, r, &inputError{Status: http.StatusRequestEntityTooLarge, Code: "payload_too_large", Msg: "the file is larger than the firm's limit"})
+		s.fail(w, r, uploadTooLarge())
 		return
 	}
 	types, _ := s.settings(r.Context())
-	if err := checkUpload(hdr.Filename, hdr.Header.Get("Content-Type"), data, types["upload_types"]); err != nil {
+	if err := checkUpload(hdr.Filename, data, types["upload_types"]); err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	sendID := r.PathValue("id")
 	question := firstNonEmpty(r.FormValue("question_id"), "papers")
+	matterID, err := s.uploadPlace(r.Context(), sendID, question)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	name := path.Base(hdr.Filename)
+	up, err := s.stageUpload(r.Context(), v.Token, name, mimeFor(path.Ext(name)), matterID, data)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.finishUpload(w, r, v, sendID, question, matterID, up, name)
+}
+
+// uploadPlace checks that question takes a document on this send and answers its matter.
+func (s *Server) uploadPlace(ctx context.Context, sendID, question string) (string, error) {
+	def, _, err := s.sendForm(ctx, sendID)
+	if err != nil {
+		return "", err
+	}
+	if field, ok := fileField(definitionFields(def), question); !ok || field.Type != forms.TypeFile {
+		return "", unprocessable("Choose a document question from this questionnaire.", nil)
+	}
+	answers, err := s.loadAnswers(ctx, sendID)
+	if err != nil {
+		return "", err
+	}
+	if _, _, err := updateFileAnswer(definitionFields(def), answers, question, ""); err != nil {
+		return "", err
+	}
+	return s.sendMatter(ctx, sendID)
+}
+
+// finishUpload makes a staged upload a file on the matter and the question's answer.
+func (s *Server) finishUpload(w http.ResponseWriter, r *http.Request, v viewer, sendID, question, matterID, up, name string) {
 	def, _, err := s.sendForm(r.Context(), sendID)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	field, ok := fileField(definitionFields(def), question)
-	if !ok || field.Type != forms.TypeFile {
-		s.fail(w, r, unprocessable("Choose a document question from this questionnaire.", nil))
-		return
-	}
-	answers, err := s.loadAnswers(r.Context(), sendID)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	if _, _, err := updateFileAnswer(definitionFields(def), answers, question, ""); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	matterID, err := s.sendMatter(r.Context(), sendID)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	media := hdr.Header.Get("Content-Type")
-	if media == "" {
-		media = mimeFor(path.Ext(hdr.Filename))
-	}
-	up, err := s.stageUpload(r.Context(), v.Token, path.Base(hdr.Filename), media, matterID, data)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	fileID, err := s.publishFile(r.Context(), v.Token, up, path.Base(hdr.Filename), matterID, true)
+	fileID, err := s.publishFile(r.Context(), v.Token, up, name, matterID, true)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -105,7 +149,7 @@ func (s *Server) uploadAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 		s.fail(w, r, err)
 		return
 	}
-	answers, err = s.loadAnswers(r.Context(), sendID)
+	answers, err := s.loadAnswers(r.Context(), sendID)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -196,74 +240,64 @@ func (s *Server) deleteUploadAPI(w http.ResponseWriter, r *http.Request, v viewe
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
 }
 
-func checkUpload(name, contentType string, data []byte, allow string) error {
+// checkUpload refuses a file the firm doesn't take, or one whose first bytes show it is
+// something other than its name says. data is the file or its first part.
+func checkUpload(name string, data []byte, allow string) error {
 	ext := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
 	if ext == "" || !allowedExt(ext, allow) {
-		return unprocessable("this file type is not accepted", nil)
+		return uploadTypeRefused(allow)
 	}
-	if bytes.HasPrefix(data, []byte(magicEXE)) {
-		return unprocessable("this file is not an accepted document", nil)
-	}
-	switch ext {
-	case "pdf":
-		if !bytes.HasPrefix(data, []byte(magicPDF)) {
-			return unprocessable("this file is not a PDF", nil)
+	for _, magic := range programMagic {
+		if bytes.HasPrefix(data, []byte(magic)) {
+			return unprocessable("This file is a program, not a document. Choose another file.", nil)
 		}
-	case "png":
-		if !bytes.HasPrefix(data, []byte(magicPNG)) {
-			return unprocessable("this file is not a PNG", nil)
-		}
-	case "jpg", "jpeg":
-		if !bytes.HasPrefix(data, []byte(magicJPG)) {
-			return unprocessable("this file is not a JPEG", nil)
-		}
-	default:
-		return unprocessable("this file type is not accepted", nil)
 	}
-	mt, _, _ := mime.ParseMediaType(contentType)
-	if mt != "" && !mimeOK(ext, mt) {
-		return unprocessable("the file type does not match its contents", nil)
+	kind, known := uploadKinds[ext]
+	if !known {
+		return nil
 	}
-	return nil
+	at := data[min(kind.at, len(data)):]
+	for _, magic := range kind.magic {
+		if bytes.HasPrefix(at, []byte(magic)) {
+			return nil
+		}
+	}
+	if len(kind.magic) == zero && !bytes.ContainsRune(data, zero) {
+		return nil
+	}
+	return unprocessable("This file isn't a real ."+ext+" file. Open it, save it again, and choose it again.", nil)
 }
 
-func allowedExt(ext, allow string) bool {
+func uploadTypeRefused(allow string) error {
+	return unprocessable("The firm doesn't take this type of file. It takes "+strings.Join(uploadTypes(allow), ", ")+".", nil)
+}
+
+// uploadTypes lists the extensions the firm takes, each once, without dots.
+func uploadTypes(allow string) []string {
 	if strings.TrimSpace(allow) == "" {
 		allow = "pdf,jpg,png"
 	}
-	for _, part := range strings.Split(allow, ",") {
-		p := strings.ToLower(strings.TrimSpace(part))
-		if p == ext || (p == "jpg" && ext == "jpeg") || (p == "jpeg" && ext == "jpg") {
-			return true
+	var out []string
+	for _, part := range strings.FieldsFunc(allow, func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\n' }) {
+		if ext := strings.ToLower(strings.TrimLeft(part, ".")); ext != "" && !slices.Contains(out, ext) {
+			out = append(out, ext)
 		}
 	}
-	return false
+	return out
 }
 
-func mimeOK(ext, mt string) bool {
-	switch ext {
-	case "pdf":
-		return mt == "application/pdf"
-	case "png":
-		return mt == "image/png"
-	case "jpg", "jpeg":
-		return mt == "image/jpeg"
-	default:
-		return false
-	}
+func allowedExt(ext, allow string) bool {
+	types := uploadTypes(allow)
+	return slices.Contains(types, ext) || ext == "jpeg" && slices.Contains(types, "jpg") || ext == "jpg" && slices.Contains(types, "jpeg")
 }
 
+// mimeFor is the type a stored file is served with. It comes from the extension, never
+// from the browser that sent the file.
 func mimeFor(ext string) string {
-	switch strings.ToLower(ext) {
-	case ".pdf":
-		return "application/pdf"
-	case ".png":
-		return "image/png"
-	case ".jpg", ".jpeg":
-		return "image/jpeg"
-	default:
-		return "application/octet-stream"
+	if kind, ok := uploadKinds[strings.ToLower(strings.TrimPrefix(ext, "."))]; ok {
+		return kind.media
 	}
+	return "application/octet-stream"
 }
 
 func (s *Server) sendMatter(ctx context.Context, sendID string) (string, error) {

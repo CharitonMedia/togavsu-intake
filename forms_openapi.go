@@ -64,6 +64,18 @@ func questionnaireSchemas(rt route, op map[string]any) {
 			// Path parameters are added by routes.go; retain the header in that list there.
 			params, _ := op["parameters"].([]map[string]any)
 			op["parameters"] = append(params, map[string]any{"name": "Idempotency-Key", "in": "header", "required": false, "description": "Use this header or the idempotency_key body field. Reusing the key with the same details returns the original send.", "schema": str})
+		case rt.Op == "startSendUpload":
+			request = obj(map[string]any{"question_id": str, "file_name": str, "size_bytes": integer})
+			request["required"] = []string{"question_id", "file_name", "size_bytes"}
+			response = obj(map[string]any{"upload_id": str, "part_size_bytes": integer, "next_offset": integer})
+		case rt.Op == "sendUploadPart":
+			request = map[string]any{"type": "string", "format": "binary", "description": "The file's bytes from offset, at most part_size_bytes of them."}
+			response = obj(map[string]any{"next_offset": integer})
+			params, _ := op["parameters"].([]map[string]any)
+			op["parameters"] = append(params, map[string]any{"name": "offset", "in": "query", "required": true, "description": "Where this part starts: next_offset from the last answer.", "schema": integer})
+		case rt.Op == "finishSendUpload":
+			request = obj(map[string]any{})
+			response = obj(map[string]any{"id": str, "file_id": str, "question_id": str})
 		case strings.Contains(rt.Path, "/uploads"):
 			request = obj(map[string]any{"question_id": str, "file": map[string]any{"type": "string", "format": "binary"}})
 			request["required"] = []string{"file", "question_id"}
@@ -90,7 +102,9 @@ func questionnaireSchemas(rt route, op map[string]any) {
 		}
 		c := content(request)
 		c["application/x-www-form-urlencoded"] = map[string]any{"schema": request}
-		if strings.Contains(rt.Path, "/uploads") {
+		if rt.Op == "sendUploadPart" {
+			c = map[string]any{"application/octet-stream": map[string]any{"schema": request}}
+		} else if rt.Op == "uploadSendFile" {
 			c = map[string]any{"multipart/form-data": map[string]any{"schema": request}}
 		}
 		op["requestBody"] = map[string]any{"required": true, "content": c}
