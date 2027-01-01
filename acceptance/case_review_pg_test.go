@@ -257,7 +257,7 @@ func TestCaseReviewDeclinedByEmail(t *testing.T) {
 		t.Fatal(got)
 	}
 	page = k.want(k.do(coretest.Staff, "GET", "/review?lead="+first, "", nil), 200)
-	if !strings.Contains(page.Body, "were emailed to") || strings.Contains(page.Body, "Email them these words") {
+	if !strings.Contains(page.Body, "your words for declining were emailed") || strings.Contains(page.Body, "Email them these words") {
 		t.Fatal(page.Body)
 	}
 	// Once is enough, and a case declined without an email can still get one.

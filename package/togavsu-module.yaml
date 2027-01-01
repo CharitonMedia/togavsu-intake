@@ -487,6 +487,8 @@ help:
 
         A client signed in to the portal can book another visit from **Your questionnaire**. The booking page opens with their name, email, phone, and address filled in, and the new matter goes on the contact they already have. If they type someone else's name, it's treated as a new person. The link shows only while online booking is on.
 
+        If you count your website's visitors in Umami, fill in **Website statistics server**, your website's ID there and your website's sitemap on the Intake card. It's then told when an online intake starts and when one is paid, and never who it was. To count which page someone came from, end its link to the booking page with `#from=` and the first 24 characters of the SHA-256 of that page's path.
+
         To leave out the question about who else is involved, turn off **Ask people booking online who else is involved** on the Intake card. To let people skip what they need help with, name a practice area under **Practice area, by name, for people booking online who don't say what they need**.
 
         If they miss a required question, the page comes back with their answers kept and the missed question marked.
@@ -612,7 +614,7 @@ help:
 
         ### Read a case before you offer a time
 
-        For some kinds of help you may want to read the case first. On **Intake forms**, open the practice area under the part about reading cases first and pick the form people fill in. They send their case, get an email that it arrived, and wait. You accept or decline from Intake home. Someone you accept gets a link to pick a time for a free consultation.
+        For some kinds of help you may want to read the case first. On **Intake forms**, open the practice area under the part about reading cases first and pick the form people fill in. They send their case, get an email that it arrived, and wait. You accept or decline from Intake home. Someone you accept gets a link to pick a time for a free consultation. Someone you decline gets your words for declining, unless you untick the box beside **Decline**. You can also write a page with other places to turn: {help} in those words becomes its address.
 
         If those people have a deadline, such as time to appeal a decision, save the form first, then pick the date question it runs from. Under **How long they have**, write `120 days`, or one answer on each line, such as `Regional Office = 1 year`, and pick the question those answers belong to. Cases that run out first go to the top of your list, marked **Deadline passed**, **Critical**, **Urgent**, **Soon**, or **In time**. **Check the deadline** means their answers don't say. It's an estimate from what they typed, so check it against their papers. They never see it. The Intake card sets how many days count as critical, urgent, and soon.
 
