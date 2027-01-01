@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/pkg/modulekit"
+	"github.com/CharitonMedia/togavsu/pkg/modulekit/forms"
 )
 
 // viewer is the person (or agent) the core's context token names.
@@ -157,6 +158,9 @@ func statusOf(err error) (int, map[string]any) {
 		if ce.Code == "consult_fee_unset" {
 			return ce.Status, map[string]any{"code": ce.Code, "message": feeUnsetMessage}
 		}
+		if ce.Code == "calendar_unavailable" {
+			return http.StatusServiceUnavailable, map[string]any{"code": ce.Code, "message": "A connected calendar can't be read right now, so no times are shown. Try again in a minute, or ask an admin to check Connected calendars."}
+		}
 		switch ce.Status {
 		case http.StatusNotFound, http.StatusForbidden:
 			return http.StatusNotFound, map[string]any{"code": "not_found", "message": "This record is unavailable. Open Intake and choose another record."}
@@ -198,25 +202,37 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if status == http.StatusBadGateway {
 		s.c.Log.Printf("intake: %s %s: %v", r.Method, r.URL.Path, err)
 	}
-	public := strings.HasPrefix(r.URL.Path, "/api/public/") || r.URL.Path == "/start" || r.URL.Path == "/triage" || r.URL.Path == "/booking" || r.URL.Path == "/payment" || r.URL.Path == "/questionnaire"
+	public := strings.HasPrefix(r.URL.Path, "/api/public/") || r.URL.Path == "/start" || r.URL.Path == "/triage" || r.URL.Path == "/booking" || r.URL.Path == "/payment" || r.URL.Path == "/questionnaire" || r.URL.Path == "/case" || r.URL.Path == "/schedule" || r.URL.Path == "/today"
 	browserForm := strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") || strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")
 	if public && browserForm && r.Context().Value(publicProblemKey{}) == nil {
 		// Reuse the page renderer with the posted controls. The context marker
 		// prevents a failed page dependency from recursively rendering again.
 		_ = r.ParseForm()
-		pages := map[string]string{"/api/public/lead": "triage", "/api/public/book": "booking", "/api/public/pay": "payment", "/api/public/questionnaire": "questionnaire"}
+		pages := map[string]string{"/api/public/lead": "triage", "/api/public/book": "booking", "/api/public/pay": "payment", "/api/public/questionnaire": "questionnaire", "/api/public/questionnaire/answers": "questionnaire", "/api/public/questionnaire/choice": "questionnaire", "/api/public/case": "case", "/api/public/case/answers": "case", "/api/public/schedule": "schedule", "/api/public/today": "today", "/api/public/same-day": "booking"}
 		if page := pages[r.URL.Path]; page != "" && s.tokenOK(r) {
-			ctx := context.WithValue(r.Context(), publicProblemKey{}, publicFormProblem{Status: status, Message: fmt.Sprint(body["message"]), Code: str(body, "code")})
+			ctx := context.WithValue(r.Context(), publicProblemKey{}, publicFormProblem{Status: status, Message: kindProblem(str(body, "code"), fmt.Sprint(body["message"])), Code: str(body, "code"), Issues: body["issues"]})
 			ctx = withPublicStep(ctx, r.Header.Get(modulekit.PublicStepHeader))
 			csrf, csrfErr := s.csrfFor(ctx, stepString(r))
 			if csrfErr == nil {
-				s.renderPublicStep(w, r.WithContext(ctx), "public_"+page, "Continue your intake", page, stepString(r), csrf)
+				s.renderPublicStep(w, r.WithContext(ctx), "public_"+page, page, stepString(r), csrf)
 				return
 			}
 		}
 	}
 	if public && browserForm || wantsPage(r) != "" || (r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/")) {
-		s.render(w, status, "error", map[string]any{"Status": status, "Body": body, "Context": contextToken(r), "Public": public})
+		data := map[string]any{"Status": status, "Body": body, "Context": contextToken(r), "Public": public}
+		if public {
+			data["Title"], data["Firm"] = "Let's try that again", s.publicFirmDetails(r.Context())
+			data["Problem"], data["Code"] = kindProblem(str(body, "code"), fmt.Sprint(body["message"])), str(body, "code")
+		}
+		if strings.HasPrefix(r.URL.Path, "/client/") {
+			data["InPortal"] = s.publicFirmDetails(r.Context())
+			data["Title"] = "That didn't work"
+			if status == http.StatusNotFound {
+				data["Title"], data["Message"] = "We can't find that page", "It may have been closed. Go back to your portal and try again."
+			}
+		}
+		s.render(w, status, "error", data)
 		return
 	}
 	writeJSON(w, status, body)
@@ -294,7 +310,13 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(modulekit.CardCaptureJS))
 		return
 	}
-	if name != "style.css" && name != "app.js" && name != "staff.js" && name != "forms.js" && name != "public.js" {
+	if name == "form-kit.js" {
+		// The kit's scripts for Add, Remove and "I don't know".
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = io.WriteString(w, forms.RepeatingJS+"\n"+forms.UnknownToggleJS)
+		return
+	}
+	if name != "style.css" && name != "app.js" && name != "staff.js" && name != "forms.js" && name != "public.js" && name != "steps.js" {
 		http.NotFound(w, r)
 		return
 	}
@@ -327,6 +349,8 @@ func pageTemplates() (*template.Template, error) {
 		"paymentLabel": paymentLabel,
 		"statusLabel":  intakeStatusLabel,
 		"money":        money,
+		"phone":        showPhone,
+		"clientCSS":    clientCSS,
 		"link": func(ctx, p string) string {
 			u, _ := url.Parse(p)
 			q := u.Query()

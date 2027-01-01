@@ -345,7 +345,7 @@ func TestFormsBrowserConditionsFlagsAndMailPermission(t *testing.T) {
 	}
 	send := k.moduleString(`SELECT id FROM form_sends LIMIT 1`)
 	page = browserGet(t, k, coretest.ClientRole, "/client/questionnaire", "")
-	if strings.Contains(page, "Tell us more") {
+	if at := strings.Index(page, "Tell us more"); at < 0 || !strings.Contains(page[strings.LastIndex(page[:at], "<section "):at], ` data-off><fieldset class="tv-when-all" disabled>`) {
 		t.Fatal("condition did not hide unanswered screen")
 	}
 	cf := browserFormAt(t, page, "/submit")

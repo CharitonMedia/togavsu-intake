@@ -3,6 +3,7 @@ package intake
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -10,7 +11,8 @@ import (
 // Booking rules are module settings. Slots are civil times in the firm's zone, so a
 // daylight-saving change does not shift a 9:00 consult to 8:00 or 10:00. Weekends and
 // US federal holidays are closed. An all-day calendar entry whose title matches
-// video_day_title marks a video-only day.
+// video_day_title marks a video-only day. With all_day_closes on, every other all-day
+// entry closes its day.
 
 var bookingEventKey = ctxKey(two)
 
@@ -22,6 +24,8 @@ type slot struct {
 	Format   string   `json:"format"`
 	Formats  []string `json:"formats,omitempty"`
 	VideoDay bool     `json:"video_only_day"`
+	// held marks a time today that waits for the firm's approval. It is never offered.
+	held bool
 }
 
 type bookRules struct {
@@ -34,6 +38,10 @@ type bookRules struct {
 	VideoTitle       string
 	StartHour        int
 	EndHour          int
+	EmergencyNotice  int
+	AllDayCloses     bool
+	SameDayApproval  bool
+	OpenTitles       []string
 }
 
 func (s *Server) rules(ctx context.Context) (bookRules, error) {
@@ -68,6 +76,21 @@ func (s *Server) rules(ctx context.Context) (bookRules, error) {
 	if r.EndHour, err = s.intSetting(ctx, "workday_end_hour"); err != nil {
 		return r, err
 	}
+	if r.EmergencyNotice, err = s.intSetting(ctx, "emergency_notice_hours"); err != nil {
+		return r, err
+	}
+	if r.AllDayCloses, err = s.boolSetting(ctx, "all_day_closes"); err != nil {
+		return r, err
+	}
+	if r.SameDayApproval, err = s.boolSetting(ctx, "same_day_approval"); err != nil {
+		return r, err
+	}
+	for _, title := range strings.Split(st["all_day_open_titles"], ",") {
+		r.OpenTitles = append(r.OpenTitles, title)
+	}
+	if r.EmergencyNotice < zero {
+		return r, unprocessable("Set the emergency notice to 0 hours or more in Intake settings.", nil)
+	}
 	if r.StartHour < zero || r.EndHour > hoursPerDay || r.StartHour >= r.EndHour || r.StandardDuration < one || r.EmergencyDur < one {
 		return r, unprocessable("Set valid consultation hours and appointment lengths in Intake settings.", nil)
 	}
@@ -87,6 +110,15 @@ func (s *Server) slotsAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 }
 
 func (s *Server) offerSlots(ctx context.Context, tok string, emergency bool, attorneyID, format string, ignoreHolds ...bool) ([]slot, error) {
+	slots, err := s.openSlots(ctx, tok, emergency, attorneyID, format, ignoreHolds...)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(slots, func(sl slot) bool { return sl.held }), nil
+}
+
+// openSlots is every open time, those today that wait for the firm's approval included.
+func (s *Server) openSlots(ctx context.Context, tok string, emergency bool, attorneyID, format string, ignoreHolds ...bool) ([]slot, error) {
 	// Only video availability belongs to one attorney. Client-supplied ids on
 	// other formats must not hide another active user's appointments.
 	if format != "video" {
@@ -105,14 +137,22 @@ func (s *Server) offerSlots(ctx context.Context, tok string, emergency bool, att
 	}
 	loc := s.location(ctx, tok)
 	now := s.now().In(loc)
+	// Staff taking a call may book an emergency as soon as the calendar allows.
+	soonest := now
+	if tok == "" {
+		soonest = now.Add(durationMinutes(rules.EmergencyNotice * sixty))
+	}
+	holdToday := tok == "" && rules.SameDayApproval && !todayOpen(ctx)
 	startDay, endDay := s.window(now, rules, emergency)
 	from := time.Date(startDay.Year(), startDay.Month(), startDay.Day(), zero, zero, zero, zero, loc)
 	to := time.Date(endDay.Year(), endDay.Month(), endDay.Day(), rules.EndHour, zero, zero, zero, loc)
-	events, err := s.listCalendarEvents(withoutPublicStep(ctx), "", from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339))
+	// Busy times come first: the core reads connected outside calendars again for them, or
+	// refuses, and then no times are offered. The titles read next are then as new.
+	busy, err := s.calendarBusy(ctx, from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339))
 	if err != nil {
 		return nil, err
 	}
-	busy, err := s.calendarBusy(ctx, attorneyID, from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339))
+	events, err := s.listCalendarEvents(withoutPublicStep(ctx), "", from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339))
 	if err != nil {
 		return nil, err
 	}
@@ -131,6 +171,7 @@ func (s *Server) offerSlots(ctx context.Context, tok string, emergency bool, att
 		visible = append(visible, event)
 	}
 	events = visible
+	closed := closedDays(visible, busy, rules, loc)
 	for _, interval := range busy {
 		key := interval.StartsAt + "/" + interval.EndsAt
 		if !interval.AllDay && markers[key] > zero {
@@ -178,7 +219,7 @@ func (s *Server) offerSlots(ctx context.Context, tok string, emergency bool, att
 			continue
 		}
 		key := day.Format("2006-01-02")
-		if freeDates != nil && !freeDates[key] {
+		if freeDates != nil && !freeDates[key] || closed[key] {
 			continue
 		}
 		videoOnly := videoDay(events, key, rules.VideoTitle, loc)
@@ -187,7 +228,9 @@ func (s *Server) offerSlots(ctx context.Context, tok string, emergency bool, att
 		}
 		for mins := rules.StartHour * sixty; mins+slotDur(rules, emergency) <= rules.EndHour*sixty; mins += rules.Grid {
 			at := time.Date(day.Year(), day.Month(), day.Day(), mins/sixty, mins%sixty, zero, zero, loc)
-			if emergency && at.Before(now) {
+			// The firm decides about today itself, so its own hours of notice don't.
+			today := rules.SameDayApproval && sameDay(day, now)
+			if emergency && (today && at.Before(now) || !today && at.Before(soonest)) {
 				continue
 			}
 			if !emergency && businessDaysBetween(now, day) < rules.StandardFirst {
@@ -209,7 +252,7 @@ func (s *Server) offerSlots(ctx context.Context, tok string, emergency bool, att
 			}
 			out = append(out, slot{
 				Date: key, Time: at.Format("15:04"), Start: at.Format(time.RFC3339),
-				Duration: slotDur(rules, emergency), Format: primary, Formats: formats, VideoDay: videoOnly,
+				Duration: slotDur(rules, emergency), Format: primary, Formats: formats, VideoDay: videoOnly, held: today && holdToday,
 			})
 		}
 	}
@@ -265,10 +308,78 @@ func videoDay(events []coreEvent, day, title string, loc *time.Location) bool {
 		return false
 	}
 	for _, ev := range events {
-		if !ev.AllDay || strings.TrimSpace(ev.Title) != title {
+		if !ev.AllDay || !titleNames(ev.Title, title) {
 			continue
 		}
-		if civilKey(ev.StartsAt, loc) == day {
+		for _, covered := range eventDays(ev, loc) {
+			if covered == day {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// eventDays lists the firm's dates an all-day entry covers. It ends at midnight, so the
+// date it ends on isn't one of them.
+func eventDays(ev coreEvent, loc *time.Location) []string {
+	start, err := time.Parse(time.RFC3339, ev.StartsAt)
+	if err != nil {
+		return []string{civilKey(ev.StartsAt, loc)}
+	}
+	start = start.In(loc)
+	days := []string{start.Format("2006-01-02")}
+	end, err := time.Parse(time.RFC3339, ev.EndsAt)
+	if err != nil {
+		return days
+	}
+	day := time.Date(start.Year(), start.Month(), start.Day(), zero, zero, zero, zero, loc)
+	for day = day.AddDate(zero, zero, one); day.Before(end); day = day.AddDate(zero, zero, one) {
+		days = append(days, day.Format("2006-01-02"))
+	}
+	return days
+}
+
+// closedDays are the dates an all-day entry closes. Intake sees some entries with their
+// titles and the rest as bare intervals. An interval is an open entry's own only as many
+// times as that entry is there, so a second entry on the same dates still closes them.
+func closedDays(visible, occupancy []coreEvent, rules bookRules, loc *time.Location) map[string]bool {
+	out := map[string]bool{}
+	if !rules.AllDayCloses {
+		return out
+	}
+	open := map[string]int{}
+	for _, ev := range visible {
+		if ev.AllDay && (titleNames(ev.Title, rules.VideoTitle) || titleListed(rules.OpenTitles, ev.Title)) {
+			open[ev.StartsAt+"/"+ev.EndsAt]++
+		}
+	}
+	for _, ev := range occupancy {
+		if !ev.AllDay {
+			continue
+		}
+		if key := ev.StartsAt + "/" + ev.EndsAt; open[key] > zero {
+			open[key]--
+			continue
+		}
+		for _, day := range eventDays(ev, loc) {
+			out[day] = true
+		}
+	}
+	return out
+}
+
+// titleNames reports whether an entry's title has the video-day words in it, so "Pat
+// available for Zoom" marks the day as plainly as the words alone.
+func titleNames(title, words string) bool {
+	words = strings.TrimSpace(words)
+	return words != "" && strings.Contains(strings.ToLower(title), strings.ToLower(words))
+}
+
+func titleListed(titles []string, title string) bool {
+	title = strings.TrimSpace(title)
+	for _, listed := range titles {
+		if listed = strings.TrimSpace(listed); listed != "" && strings.EqualFold(listed, title) {
 			return true
 		}
 	}
@@ -318,6 +429,21 @@ func (s *Server) slotInstant(ctx context.Context, tok, date, clock string, emerg
 }
 
 func (s *Server) slotAllowed(ctx context.Context, tok, date, clock, format string, emergency bool, attorney string) error {
+	if tok == "" && !todayOpen(ctx) {
+		rules, err := s.rules(ctx)
+		if err != nil {
+			return err
+		}
+		if rules.SameDayApproval {
+			// Without the firm's zone nobody can say which day is today.
+			if _, err := s.firmZone(ctx, tok); err != nil {
+				return err
+			}
+			if date == firmDay(s.now(), s.location(ctx, tok)) {
+				return conflictErr("same_day_approval", sameDayRefused, nil)
+			}
+		}
+	}
 	slots, err := s.offerSlots(ctx, tok, emergency, attorney, format, true)
 	if err != nil {
 		return err

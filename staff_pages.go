@@ -46,10 +46,20 @@ func (s *Server) homePage(w http.ResponseWriter, r *http.Request, v viewer) {
 		s.fail(w, r, err)
 		return
 	}
+	today, err := s.sameDayWaiting(r.Context(), v)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	reviews, err := s.waitingReviews(r.Context(), v)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 
 	s.renderScreen(w, r, v, http.StatusOK, "home", layoutHome, r.URL.Path, map[string]any{
 		"Title": "Intake", "Context": contextToken(r), "CSRF": r.Header.Get(modulekit.FrameSessionCSRFHeader), "Message": r.URL.Query().Get("message"),
-		"Leads": leads, "Next": staffHomeURL(v.Token, next), "Submitted": submitted, "Flags": flags, "Unfinished": unfinished, "Abandoned": abandoned, "LeadCards": leadCards, "Admin": v.admin(),
+		"Leads": leads, "Next": staffHomeURL(v.Token, next), "Submitted": submitted, "Flags": flags, "Unfinished": unfinished, "Abandoned": abandoned, "LeadCards": leadCards, "Reviews": reviews, "Today": today, "Admin": v.admin(),
 	}, false)
 }
 
@@ -92,13 +102,18 @@ func (s *Server) phoneDetailPage(w http.ResponseWriter, r *http.Request, v viewe
 		return
 	}
 	view := s.callView(r.Context(), v, row, false)
-	data := map[string]any{"Title": "Intake call saved", "Context": contextToken(r), "CSRF": r.Header.Get(modulekit.FrameSessionCSRFHeader), "Call": view, "ID": row.ID, "Portal": view["message"], "Retry": view["retry"], "Deferred": row.Portal == portalDeferred, "Payment": paymentLabel(row.Method), "Paid": row.PaymentID.Valid, "Declined": row.Decline != ""}
+	data := map[string]any{"Title": "Intake call saved", "Context": contextToken(r), "CSRF": r.Header.Get(modulekit.FrameSessionCSRFHeader), "Call": view, "ID": row.ID, "Portal": view["message"], "Retry": view["retry"], "Deferred": row.Portal == portalDeferred, "Existing": row.Portal == portalExisting, "Off": row.Portal == portalOff, "Payment": paymentLabel(row.Method), "Paid": row.PaymentID.Valid, "Declined": row.Decline != ""}
 	var contact coreContact
 	if err := s.call(r.Context(), http.MethodGet, "/api/v1/contacts/"+url.PathEscape(row.ContactID), v.Token, nil, &contact); err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	data["Caller"] = contact.label()
+	if row.Method == "card" && row.PaymentID.Valid && row.Decline == "" {
+		if terms, ok, err := s.loadTerms(r.Context(), row.Key); err == nil && ok && terms.Fee > zero {
+			data["PaidAmount"] = money(terms.Fee)
+		}
+	}
 	if row.MatterID.Valid {
 		var matter coreMatter
 		if err := s.call(r.Context(), http.MethodGet, "/api/v1/matters/"+url.PathEscape(row.MatterID.String), v.Token, nil, &matter); err != nil {

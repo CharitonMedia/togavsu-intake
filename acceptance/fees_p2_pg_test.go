@@ -179,9 +179,7 @@ func TestPass2PublicRenderedFlows(t *testing.T) {
 			if mode == "off" && mentionsFeeP2(page.Body) {
 				t.Fatal("off flow mentioned fees")
 			}
-			f := publicFormP2(t, page.Body, "/p/intake/triage")
-			page = k.want(p.browser("GET", f.action+"?"+f.values.Encode(), nil), 200)
-			f = publicFormP2(t, page.Body, "/p/intake/api/public/lead")
+			f := publicFormP2(t, page.Body, "/p/intake/api/public/lead")
 			choices := publicAreaChoicesP3(page.Body)
 			if len(choices) == 0 || choices[k.PracticeArea] == "" {
 				t.Fatalf("no named core practice-area choice: %v", choices)
@@ -212,7 +210,7 @@ func TestPass2PublicRenderedFlows(t *testing.T) {
 				if mode == "emergency" {
 					amount = "$427.00"
 				}
-				if !strings.Contains(page.Body, "Consultation fee: "+amount) {
+				if !strings.Contains(page.Body, `<p class="amount">`+amount+"</p>") {
 					t.Fatal(page.Body)
 				}
 				f = publicFormP2(t, page.Body, "/p/intake/api/public/pay")
@@ -358,7 +356,8 @@ func TestPass2PublicServerFees(t *testing.T) {
 			k.coreFees(enabled, 16300, 42700)
 			p := k.public("pass2-agent")
 			p.start()
-			lead := k.str(k.want(p.lead(k.email("server"), k.phone(), "Avery", "Sample"), 201), "lead_id")
+			mail := k.email("server")
+			lead := k.str(k.want(p.lead(mail, k.phone(), "Avery", "Sample"), 201), "lead_id")
 			date, clock := k.bookable(urgent)
 			booked := k.want(p.do("POST", "/p/intake/api/public/book", map[string]any{"step_token": p.tok, "lead_id": lead, "date": date, "time": clock, "format": "in_person", "emergency": urgent}), 200)
 			p.tok = k.str(booked, "step_token")
@@ -369,7 +368,7 @@ func TestPass2PublicServerFees(t *testing.T) {
 				if urgent {
 					amount = "$427.00"
 				}
-				if !strings.Contains(paymentPage.Body, "Consultation fee: "+amount) || !strings.Contains(paymentPage.Body, "/static/module-card.js") {
+				if !strings.Contains(paymentPage.Body, `<p class="amount">`+amount+"</p>") || !strings.Contains(paymentPage.Body, "/payments/module-card.js") || !strings.Contains(paymentPage.Body, `data-name="Avery Sample" data-email="`+mail+`"`) {
 					t.Fatal(paymentPage.Body)
 				}
 				body["method"], body["payment_token"] = "card", fakeCardToken(t)
@@ -453,13 +452,13 @@ func TestPass2PublicUnsetFee(t *testing.T) {
 			booked := k.want(p.do("POST", "/p/intake/api/public/book", map[string]any{"step_token": p.tok, "lead_id": lead, "date": date, "time": clock, "format": "in_person", "emergency": urgent}), 200)
 			p.tok = k.str(booked, "step_token")
 			page := k.want(p.browser("GET", "/p/intake/payment?lead="+lead+"&step_token="+p.tok, nil), 200)
-			if !strings.Contains(page.Body, "The firm will contact you about the consultation fee.") || strings.Contains(page.Body, "Admin") || !strings.Contains(page.Body, "id=\"public-payment\"") || len(k.LawPay.Charges()) != 0 {
+			if !strings.Contains(page.Body, "we&#39;ll contact you about the consultation fee.") || strings.Contains(page.Body, "Admin") || !strings.Contains(page.Body, "id=\"public-payment\"") || len(k.LawPay.Charges()) != 0 {
 				t.Fatal(page.Body)
 			}
 			beforeM := k.matters()
 			f := publicFormP2(t, page.Body, "/p/intake/api/public/pay")
 			page = k.want(p.browser("POST", "", &f), 200)
-			if !strings.Contains(page.Body, "Your appointment is confirmed.") || k.moduleString(`SELECT fee_status FROM leads WHERE id=$1`, lead) != "fee due" || k.matters() != beforeM+1 || len(k.LawPay.Charges()) != 0 || k.Count(`SELECT count(*) FROM core.notifications WHERE title='Public intake booked; contact the client about the consultation fee'`) == 0 {
+			if !strings.Contains(page.Body, "on our calendar") || k.moduleString(`SELECT fee_status FROM leads WHERE id=$1`, lead) != "fee due" || k.matters() != beforeM+1 || len(k.LawPay.Charges()) != 0 || k.Count(`SELECT count(*) FROM core.notifications WHERE title='Public intake booked; contact the client about the consultation fee'`) == 0 {
 				t.Fatal(page.Body)
 			}
 		})

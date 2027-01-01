@@ -22,7 +22,7 @@ func TestStaffPhoneNormalization(t *testing.T) {
 	} {
 		got, err := normalizePhone(tc.raw, tc.country)
 		if tc.want == "" {
-			if err == nil || !strings.Contains(err.Error(), "Enter the phone number with area code") {
+			if err == nil || !strings.Contains(err.Error(), "Please enter the phone number with its area code") {
 				t.Errorf("%q accepted or missing plain instruction: %q %v", tc.raw, got, err)
 			}
 		} else if err != nil || got != tc.want {

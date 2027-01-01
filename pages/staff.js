@@ -84,8 +84,9 @@
     const query = new URLSearchParams({context:field('context').value,format:field('format').value,emergency:String(field('emergency').checked)});
     try {
       const response=await fetch(form.dataset.prefix+'/api/slots?'+query.toString(),{credentials:'include'});
-      if (!response.ok) throw new Error();
       const data=await response.json();if(n!==loadNumber)return;
+      if (response.status===503 && data.message) {slotMessage.textContent=data.message;return;}
+      if (!response.ok) throw new Error();
       slots=data.slots || [];zone=data.time_zone;
       slotMessage.textContent=slots.length ? 'Times are in '+zone+'. Video-only dates are available when Video is selected.' : 'No times are available for this format. Choose another format or save with no appointment yet.';
       showDates();
@@ -102,34 +103,136 @@
     if (event.target.name==='appointment_choice' && event.target.value==='none') {clearSlot();times.replaceChildren();}
     payment();
   });
-  form.addEventListener('submit',async event=>{
-    event.preventDefault();if(saving)return;
-    if(field('appointment_choice').value==='book' && (!field('date').value||!field('time').value)) {problem.hidden=false;problem.textContent='Choose a date and time, or choose No appointment yet.';return;}
-    saving=true;problem.hidden=true;
-    const submitter=event.submitter;
-    const buttons=form.querySelectorAll('button[type=submit]');buttons.forEach(b=>b.disabled=true);
-    try {
-      // A card already sent for this intake is recovered by the server; never collect another.
-      if(field('method').value==='card' && !form.dataset.cardSent) {
-        if(config) {
-          if (!field('payment_token').value) {
-            const card = await TogavsuCard.collect({coreOrigin: new URL(document.baseURI).origin, module: 'intake', context: field('context').value, purpose: field('emergency').checked ? 'emergency_consultation' : 'standard_consultation'});
-            field('payment_token').value = card.token_id;
-          }
-        } else {field('payment_token').value=field('processor_token').value; if(!field('payment_token').value)throw new Error('Enter a secure token from the linked payment processor.');}
+  // Who is calling, and which matter: asked before a card is taken, in the background once
+  // the details are in, so the card window can open from the press on Save the call.
+  const question = document.getElementById('caller-question');
+  const save = document.getElementById('save-call');
+  const saveLabel = save.textContent;
+  const caller = ['first_name', 'last_name', 'email', 'phone', 'practice_area_id'];
+  const choices = ['contact_id', 'new_contact', 'attach_matter_id', 'force_matter'];
+  const started = !!document.getElementById('unfinished-note');
+  let checked = {about: '', answer: null}, asked = false;
+  function choose(name, value) {
+    let input = form.querySelector('input[type=hidden][name=' + name + ']');
+    if (!input) { input = document.createElement('input'); input.type = 'hidden'; input.name = name; form.appendChild(input); }
+    input.value = value;
+  }
+  function entered() {
+    const body = new URLSearchParams(new FormData(form));
+    ['_return', 'payment_token', 'notes', 'situation'].forEach(name => body.delete(name));
+    return body;
+  }
+  function check() {
+    const body = entered(), about = body.toString();
+    if (checked.about === about) return checked.answer;
+    checked = {about: about, answer: fetch(form.dataset.prefix + '/api/phone-intake/check', {method: 'POST', credentials: 'include', body: body}).then(async response => {
+      const answer = await response.json().catch(() => ({}));
+      if (response.ok) return {ready: true};
+      if (response.status === 409 && (answer.contacts || answer.matters)) return answer;
+      checked.about = '';
+      if (response.status === 401) refreshContext();
+      throw new Error(answer.message || 'The caller could not be checked. Nothing was saved or charged. Try again.');
+    }, () => { checked.about = ''; throw new Error('Togavsu could not be reached. Nothing was saved or charged. Try again.'); })};
+    return checked.answer;
+  }
+  function ask(answer) {
+    return new Promise(resolve => {
+      const legend = document.createElement('legend');
+      const people = answer.contacts;
+      legend.textContent = people ? 'Is this someone you already have?' : 'This caller already has a matter here';
+      question.replaceChildren(legend);
+      const option = (text, hint, name, value) => {
+        const line = document.createElement('p'), button = document.createElement('button');
+        button.type = 'button'; button.textContent = text;
+        button.onclick = () => { choose(name, value); question.hidden = true; question.replaceChildren(); resolve(); };
+        line.appendChild(button); if (hint) line.append(' ' + hint);
+        question.appendChild(line);
+      };
+      if (people) {
+        people.forEach(p => option('Use ' + p.name, p.shares, 'contact_id', p.id));
+        option('None of these: a new person', '', 'new_contact', 'true');
+      } else {
+        answer.matters.forEach(m => option('Add to ' + m.number + ' ' + m.name, '', 'attach_matter_id', m.id));
+        option('Open a new matter', '', 'force_matter', 'true');
       }
-      if(submitter && submitter.name) {const input=document.createElement('input');input.type='hidden';input.name=submitter.name;input.value=submitter.value;form.appendChild(input);}
+      question.hidden = false;
+      question.scrollIntoView({block: 'center'});
+      question.querySelector('button').focus({preventScroll: true});
+    });
+  }
+  async function settle() {
+    for (;;) { const answer = await check(); if (answer.ready) return; save.textContent = 'Answer above to go on'; await ask(answer); }
+  }
+  const filled = () => caller.every(name => field(name).value && field(name).checkValidity());
+  form.addEventListener('change', event => {
+    if (saving || !caller.includes(event.target.name)) return;
+    choices.forEach(name => form.querySelectorAll('input[type=hidden][name=' + name + ']').forEach(input => input.remove()));
+    if (!started && filled()) check().catch(() => {});
+  });
+  const cardNote = text => { if (cardMessage) cardMessage.textContent = text; };
+  const price = () => dollars(feeData[field('emergency').checked ? 'emergency_cents' : 'standard_cents']);
+  async function card() {
+    const open = () => TogavsuCard.collect({coreOrigin: new URL(document.baseURI).origin, module: 'intake', context: field('context').value, purpose: field('emergency').checked ? 'emergency_consultation' : 'standard_consultation', fill: {name: (field('first_name').value + ' ' + field('last_name').value).trim(), email: field('email').value}});
+    // A browser lets a page open a window only right after a press.
+    if (navigator.userActivation && !navigator.userActivation.isActive) {
+      await new Promise(resolve => {
+        save.type = 'button'; save.disabled = false; save.textContent = 'Enter the card'; save.focus();
+        save.onclick = () => { save.onclick = null; save.type = 'submit'; resolve(); };
+      });
+    }
+    save.disabled = true; save.textContent = 'Waiting for the card';
+    return (await open()).token_id;
+  }
+  function failed(message) {
+    saving = false; form.querySelectorAll('button[type=submit]').forEach(b => { b.disabled = false; }); save.textContent = saveLabel;
+    problem.hidden = false; problem.textContent = message; problem.scrollIntoView({block: 'center'});
+  }
+  form.addEventListener('submit', async event => {
+    event.preventDefault(); if (saving) return;
+    if (field('appointment_choice').value === 'book' && (!field('date').value || !field('time').value)) { failed('Choose a date and time, or choose No appointment yet.'); return; }
+    saving = true; problem.hidden = true;
+    const submitter = event.submitter;
+    if (submitter && submitter.name) choose(submitter.name, submitter.value);
+    form.querySelectorAll('button[type=submit]').forEach(b => { b.disabled = true; });
+    // A card already sent for this intake is recovered by the server; never collect another.
+    const paying = field('method').value === 'card' && !form.dataset.cardSent;
+    let sent = false;
+    try {
+      if (!started) { save.textContent = 'Checking the caller'; await settle(); }
+      if (paying && config && !field('payment_token').value) field('payment_token').value = await card();
+      if (paying && !config) { field('payment_token').value = field('processor_token').value; if (!field('payment_token').value) throw new Error('Enter a secure token from the linked payment processor.'); }
+      save.textContent = paying ? 'Paying ' + price() : 'Saving the call';
+      if (paying) cardNote('Paying ' + price() + ' and saving the call. Keep this page open.');
+      sent = true;
       const response = await fetch(form.action, {method: 'POST', credentials: 'include', body: new URLSearchParams(new FormData(form))});
-      if (response.ok) { window.location.assign(response.url); return; }
+      if (response.ok) { save.textContent = paying ? 'Paid ' + price() : 'Saved'; cardNote(''); window.location.assign(response.url); return; }
       if (response.status === 401) refreshContext();
       const markup = await response.text();
       const result = new DOMParser().parseFromString(markup, 'text/html');
-      if (response.status === 402 || result.querySelector('.guard') || result.querySelector('[data-code=card_rejected]') || result.querySelector('[data-code=consult_fee_changed]') || result.querySelector('[data-code=consult_fee_off]') || result.querySelector('[data-code=consult_fee_unset]')) {
-        document.open(); document.write(markup); document.close(); return;
+      const told = result.querySelector('.problem'), code = told ? told.dataset.code : '';
+      if (response.status === 402 || ['card_rejected', 'consult_fee_changed', 'consult_fee_off', 'consult_fee_unset'].includes(code)) {
+        document.open(); document.write(markup); document.close();
+        const shown = document.querySelector('.problem'); if (shown) shown.scrollIntoView({block: 'center'});
+        return;
       }
-      const message = result.querySelector('.problem');
-      throw new Error(message ? message.textContent : 'The call could not be saved. Retry with the same details; do not pay again.');
-    } catch(error) {saving=false;buttons.forEach(b=>b.disabled=false);problem.hidden=false;problem.textContent=error.message;if(config && !field('payment_token').value)refreshContext();}
+      if (result.querySelector('.guard') && !asked) {
+        asked = true;
+        // Someone added the same person or matter since the check. Nothing was charged, and
+        // the card entered stays with the form.
+        checked.about = ''; saving = false; save.disabled = false; save.type = 'submit';
+        cardNote(paying ? 'The card is entered and has not been charged.' : '');
+        form.requestSubmit(save); return;
+      }
+      const refusal = new Error(told ? told.textContent : 'The call could not be saved. Retry with the same details; do not pay again.');
+      refusal.kept = told && ['slot_unavailable', 'validation_failed'].includes(code);
+      throw refusal;
+    } catch (error) {
+      const unsure = sent && error instanceof TypeError;
+      const entered = paying && !!field('payment_token').value;
+      cardNote(!paying ? '' : entered && (!sent || error.kept) ? 'The card is entered and has not been charged. Saving again uses it.' : sent ? '' : 'Nothing was charged. A secure card window opens when you save the call.');
+      failed(unsure ? 'The connection dropped while saving. Press Save the call again with the same details. It will not charge twice.' : error.message);
+      if (config && !field('payment_token').value) refreshContext();
+    }
   });
   payment();loadSlots(false);
 })();

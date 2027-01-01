@@ -5,126 +5,219 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
 {{if .Layout}}<link rel="stylesheet" href="{{coreCSS}}">{{end}}
-<link rel="stylesheet" href="{{if .Public}}/p/intake{{else}}{{prefix}}{{end}}/static/style.css">
-<script src="{{if .Public}}/p/intake{{else}}{{prefix}}{{end}}/static/app.js" defer></script>
+{{if or .Public .InPortal}}<style>{{clientCSS}}</style>{{else}}<link rel="stylesheet" href="{{prefix}}/static/style.css">{{end}}{{if not .Public}}
+<script src="{{prefix}}/static/app.js" defer></script>{{end}}
 </head>
-<body>
-<main>
+<body{{if .Public}} class="public"{{with .Firm}}{{with .Color}} style="{{.}}"{{end}}{{end}}{{else if .InPortal}} class="in-portal"{{with .InPortal.Color}} style="{{.}}"{{end}}{{end}}>
+{{if .Public}}{{template "welcome" .}}<main>{{else}}<main>
 <h1>{{.Title}}</h1>
+{{if .Message}}<p class="note">{{.Message}}</p>{{end}}{{end}}
+{{end}}
+
+{{/* The top of every page a client sees: who they're talking to, where they are, and what this page is for. */}}
+{{define "welcome"}}{{if .Preview}}<p class="preview" role="status">{{.Preview}}</p>{{end}}
+<header class="hero"><div>
+{{if .Tag}}<p class="tag"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>{{.Tag}}</p>{{else}}{{with .Firm}}{{if .Name}}<p class="firm-name">{{.Name}}</p>{{end}}{{end}}{{end}}
+<h1>{{.Title}}</h1>
+{{range .Intro}}<p class="lead">{{.}}</p>{{end}}
+{{if .Steps}}<ol class="steps" aria-label="Steps">{{range .Steps}}<li{{if .Current}} aria-current="step"{{else if .Done}} class="done"{{end}}>{{.Name}}</li>{{end}}</ol>{{end}}
+</div></header>
 {{if .Message}}<p class="note">{{.Message}}</p>{{end}}
-{{if and .Public .Problem}}<p class="problem" data-code="{{.Code}}" role="alert">{{.Problem}}</p><p><a href="/p/intake/start">Go back to the start</a></p>{{end}}
+{{if .Problem}}<p class="problem" data-code="{{.Code}}" role="alert">{{.Problem}}{{if ne .Code "validation_failed"}}{{with .Firm}}{{if .Phone}} You can reach us at <a href="tel:{{.Phone}}">{{phone .Phone}}</a>.{{end}}{{end}}{{end}}{{if or (eq .Code "csrf_required") (eq .Code "unauthenticated")}} <a href="/p/intake/start">Start again</a>{{end}}</p>{{end}}
 {{end}}
 
 {{define "foot"}}</main>
+{{if .Public}}{{with .Firm}}{{if .Name}}<footer class="firm"><p>{{.Name}}{{if .Address}}<br>{{.Address}}{{end}}{{if .Phone}}<br><a href="tel:{{.Phone}}">{{phone .Phone}}</a>{{end}}</p>{{if or .Terms .Privacy}}<p>{{if .Privacy}}<a href="{{.Privacy}}" target="_blank" rel="noopener">Privacy policy</a> {{end}}{{if .Terms}}<a href="{{.Terms}}" target="_blank" rel="noopener">Terms of service</a>{{end}}</p>{{end}}</footer>{{end}}{{end}}{{end}}
 </body>
 </html>
 {{end}}
 
-{{define "error"}}<!doctype html>
+{{define "error"}}{{if .Public}}{{template "head" .}}
+{{if and (ne .Code "csrf_required") (ne .Code "unauthenticated")}}<p><a class="button" href="/p/intake/start">Start again</a></p>{{end}}
+{{template "foot" .}}{{else if .InPortal}}{{template "head" .}}
+{{if ne .Status 404}}<p class="problem" role="alert">{{index .Body "message"}}</p>{{end}}
+{{template "foot" .}}{{else}}<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Intake</title>
-<link rel="stylesheet" href="{{if .Public}}/p/intake{{else}}{{prefix}}{{end}}/static/style.css">
+<link rel="stylesheet" href="{{prefix}}/static/style.css">
 </head>
 <body>
 <main>
 {{if eq .Status 404}}<h1>Not found</h1><p>This page isn't available to you.</p>
 {{else}}<h1>That didn't work</h1><p class="problem">{{index .Body "message"}}</p>{{end}}
-{{if .Public}}<p><a href="/p/intake/start">Go back to the start</a></p>{{end}}
 </main>
 </body>
-</html>
+</html>{{end}}
 {{end}}
 
 {{define "public_fields"}}
 <input type="hidden" name="step_token" value="{{.Token}}"><input type="hidden" name="csrf" value="{{.CoreCSRF}}"><input type="hidden" name="module_csrf" value="{{.CSRF}}"><input type="hidden" name="lead_id" value="{{.Lead}}"><input type="hidden" name="_return" value="/start">
 {{end}}
 
+{{/* With scripts the whole visit is on this page: details, a time, and the fee. Without, each comes on its own page. */}}
 {{define "public_start"}}{{template "head" .}}
-<p>Tell us a little about what you need.</p>
-<form method="get" action="/p/intake/triage">
-<input type="hidden" name="step_token" value="{{.Token}}"><input type="hidden" name="module_csrf" value="{{.CSRF}}">
-<button type="submit">Continue</button>
-</form>
+<section><h2>What to expect</h2>
+<ol class="expect">{{range .Expect}}<li><p><strong>{{.Lead}}</strong> {{.Rest}}</p></li>{{end}}</ol></section>
+<section><h2>{{.W.about_title}}</h2>{{template "public_about" .}}</section>
+<div id="visit" hidden data-processor="{{.Processor}}" data-step="{{.PublicStep}}" data-enabled="{{.Enabled}}" data-card="{{.Card}}" data-preview="{{if .Preview}}true{{end}}">
+<section id="visit-time"><h2>{{.W.time_title}}</h2><p class="hint">{{.W.time_text}}</p>
+<fieldset class="picks thirds"><legend>How would you like to meet?</legend><label><input type="radio" name="visit_format" value="in_person" checked> In person</label><label><input type="radio" name="visit_format" value="video"> {{.W.video_name}}</label><label><input type="radio" name="visit_format" value="telephone"> Telephone</label></fieldset>
+<div class="box" id="visit-today" hidden><div>{{template "today_words" .}}<button type="button" class="quiet" id="visit-ask">Ask for today</button></div><p class="problem" role="alert"></p><p id="visit-asked" role="status"></p></div>
+<p class="hint" id="visit-wait" role="status">Looking up open times...</p>
+<div id="visit-open" hidden><h3 id="visit-day">Day</h3><div class="days" role="group" aria-labelledby="visit-day"></div>
+<fieldset class="picks quarters"><legend></legend></fieldset></div></section>
+<section id="visit-pay"><h2>{{if .Enabled}}{{.W.pay_title}}{{else}}{{.W.confirm_title}}{{end}}</h2><p class="hint">{{if .Enabled}}{{.W.pay_text}}{{else}}{{.W.confirm_text}}{{end}}</p>
+{{range .Prices}}<div class="box price" data-tier="{{.Tier}}" data-cents="{{.Cents}}"{{if ne .Tier "standard"}} hidden{{end}}><p><strong>{{.Name}}</strong><br>{{$.W.fee_note}}</p><p class="amount">{{money .Cents}}</p></div>{{end}}
+<p class="when" id="visit-when" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg><span></span></p>
+{{if and .Enabled .Card}}{{if .Preview}}<p class="hint">Clients enter their card here. A preview takes no card.</p>{{else if eq .Processor "lawpay"}}<p class="hint">When you press the button, a secure window opens for your card. We never see or keep your card number.</p>{{else}}<label><span>Secure payment token</span><input id="visit-token" autocomplete="off"></label>{{end}}{{end}}
+<p class="problem" id="visit-problem" role="alert"></p>
+<button type="button" id="visit-go">Confirm my appointment</button></section></div>
+<script src="/payments/module-card.js" defer></script><script src="/p/intake/static/public.js" defer></script>
 {{template "foot" .}}{{end}}
 
+{{define "star"}}<span class="star" aria-hidden="true">*</span>{{end}}
 {{define "public_triage"}}{{template "head" .}}
-<form method="post" action="/p/intake/api/public/lead">
-{{template "public_fields" .}}
-<label>First name <input name="first_name" value="{{if .Values}}{{.Values.Get "first_name"}}{{end}}" autocomplete="given-name" required></label>
-<label>Last name <input name="last_name" value="{{if .Values}}{{.Values.Get "last_name"}}{{end}}" autocomplete="family-name" required></label>
-<label>Email <input name="email" value="{{if .Values}}{{.Values.Get "email"}}{{end}}" type="email" autocomplete="email" required></label>
-<label>Phone <input name="phone" value="{{if .Values}}{{.Values.Get "phone"}}{{end}}" type="tel" autocomplete="tel" required></label>
-<label>Street address <input name="street_address" value="{{if .Values}}{{.Values.Get "street_address"}}{{end}}" autocomplete="address-line1"></label>
-<label>City <input name="city" value="{{if .Values}}{{.Values.Get "city"}}{{end}}" autocomplete="address-level2"></label>
-<label>State <input name="region" value="{{if .Values}}{{.Values.Get "region"}}{{end}}" autocomplete="address-level1"></label>
-<label>ZIP <input name="postal_code" value="{{if .Values}}{{.Values.Get "postal_code"}}{{end}}" autocomplete="postal-code"></label>
-<label>How did you hear about the firm? <select name="referral_source"><option value="">Choose a source</option>{{range .Referrals}}<option value="{{.}}" {{if $.Values}}{{if eq ($.Values.Get "referral_source") .}}selected{{end}}{{end}}>{{.}}</option>{{end}}<option value="Other" {{if $.Values}}{{if eq ($.Values.Get "referral_source") "Other"}}selected{{end}}{{end}}>Other</option></select></label>
-<label>Other referral source <input name="referral_other" value="{{if .Values}}{{.Values.Get "referral_other"}}{{end}}"></label>
-<fieldset><legend>What brings you here?</legend>
-<label><input type="radio" name="track" value="a_dispute" {{if $.Values}}{{if eq ($.Values.Get "track") "a_dispute"}}checked{{end}}{{end}} required> A dispute</label>
-<label><input type="radio" name="track" value="a_deadline" {{if $.Values}}{{if eq ($.Values.Get "track") "a_deadline"}}checked{{end}}{{end}}> A deadline</label>
-<label><input type="radio" name="track" value="something_else" {{if $.Values}}{{if eq ($.Values.Get "track") "something_else"}}checked{{end}}{{end}}> Something else</label>
+{{template "public_about" .}}{{template "foot" .}}{{end}}
+{{define "public_about"}}<form method="post" action="/p/intake/api/public/lead" id="public-about">
+{{template "public_fields" .}}<input type="hidden" name="track" value="{{if .Values}}{{.Values.Get "track"}}{{end}}">{{if .Values}}{{with .Values.Get "again"}}<input type="hidden" name="again" value="{{.}}">{{end}}{{end}}
+{{if .Again}}<p class="note" role="status">{{.W.again_text}}</p>{{end}}
+<p class="hint">Please fill in everything marked {{template "star"}}</p>
+<div class="two"><label><span>First name {{template "star"}}</span><input name="first_name" value="{{if .Values}}{{.Values.Get "first_name"}}{{end}}" autocomplete="given-name" placeholder="Jane" required></label>
+<label><span>Last name {{template "star"}}</span><input name="last_name" value="{{if .Values}}{{.Values.Get "last_name"}}{{end}}" autocomplete="family-name" placeholder="Doe" required></label></div>
+<div class="thirds-in"><label><span>Email address {{template "star"}}</span><input name="email" value="{{if .Values}}{{.Values.Get "email"}}{{end}}" type="email" autocomplete="email" placeholder="jane@example.com" required></label>
+<label><span>Phone number {{template "star"}}</span><input name="phone" value="{{if .Values}}{{.Values.Get "phone"}}{{end}}" type="tel" autocomplete="tel" placeholder="(555) 123-4567" required></label>
+<label><span>Date of birth</span><input name="date_of_birth" type="date" value="{{if .Values}}{{.Values.Get "date_of_birth"}}{{end}}" autocomplete="bday"></label></div>
+<label><span>Street address{{if .AddressRequired}} {{template "star"}}{{end}}</span><input name="street_address" value="{{if .Values}}{{.Values.Get "street_address"}}{{end}}" autocomplete="address-line1" placeholder="123 Main St"{{if .AddressRequired}} required{{end}}></label>
+<div class="three"><label><span>City</span><input name="city" value="{{if .Values}}{{.Values.Get "city"}}{{end}}" autocomplete="address-level2"{{with .Home.City}} placeholder="{{.}}"{{end}}></label>
+<label><span>State</span><input name="region" value="{{if .Values}}{{.Values.Get "region"}}{{else}}{{.Home.State}}{{end}}" autocomplete="address-level1"></label>
+<label><span>ZIP code{{if .AddressRequired}} {{template "star"}}{{end}}</span><input name="postal_code" value="{{if .Values}}{{.Values.Get "postal_code"}}{{end}}" autocomplete="postal-code" inputmode="numeric"{{with .Home.ZIP}} placeholder="{{.}}"{{end}}{{if .AddressRequired}} required{{end}}></label></div>
+<fieldset class="cards"><legend>What are you looking for help with?{{if not .AreaOptional}} {{template "star"}}{{end}}</legend>
+{{range .Areas}}<label><input type="radio" name="practice_area_id" value="{{.ID}}"{{if .Party}} data-party{{end}}{{if .ReadFirst}} data-read-first{{end}} {{if $.Values}}{{if eq ($.Values.Get "practice_area_id") .ID}}checked{{end}}{{else if eq .ID $.Picked}}checked{{end}}{{if not $.AreaOptional}} required{{end}}> {{.Shown}}{{with .Says}} <small>{{.}}</small>{{end}}</label>{{end}}
 </fieldset>
-<fieldset class="practice-areas"><legend>What kind of help do you need?</legend>
-{{range .Areas}}<label><input type="radio" name="practice_area_id" value="{{.ID}}" {{if $.Values}}{{if eq ($.Values.Get "practice_area_id") .ID}}checked{{end}}{{end}} required> {{.Name}}</label>{{end}}
+<fieldset class="box party"><legend>The other party</legend><p>{{.W.party}}</p>
+<label><span>Full name {{template "star"}}</span><input name="other_party_name" value="{{if .Values}}{{.Values.Get "other_party_name"}}{{end}}" placeholder="Jane Smith"></label>
+<div class="two"><label><span>Their date of birth</span><input name="other_party_date_of_birth" type="date" value="{{if .Values}}{{.Values.Get "other_party_date_of_birth"}}{{end}}"></label>
+<label><span>Their address</span><input name="other_party_address" value="{{if .Values}}{{.Values.Get "other_party_address"}}{{end}}" placeholder="123 Main St, City, State"></label></div></fieldset>
+<label><span>{{.W.situation}}</span><textarea name="situation" maxlength="{{.Limit}}" rows="4" placeholder="Whatever you'd like us to know before we talk">{{if .Values}}{{.Values.Get "situation"}}{{end}}</textarea></label>
+{{if .AskOthers}}<label><span>Is anyone else involved?</span><input name="others" value="{{if .Values}}{{.Values.Get "others"}}{{end}}" placeholder="Their name, if you'd like to share it"><small>{{.W.others}}</small></label>{{end}}
+<div class="two refer"><label><span>How did you hear about us?</span><select name="referral_source"><option value="">Choose one</option>{{range .Referrals}}<option value="{{.}}" {{if $.Values}}{{if eq ($.Values.Get "referral_source") .}}selected{{end}}{{end}}>{{.}}</option>{{end}}<option value="Other" {{if $.Values}}{{if eq ($.Values.Get "referral_source") "Other"}}selected{{end}}{{end}}>Somewhere else</option></select></label>
+<label class="refer-other"><span>Where was that?</span><input name="referral_other" value="{{if .Values}}{{.Values.Get "referral_other"}}{{end}}"></label></div>
+<fieldset class="box urgent"{{if .CaseOnly}} hidden{{end}}><legend>{{.W.urgent}}</legend>{{with .UrgentCost}}<p>{{.}}</p>{{end}}
+<div class="yesno"><label><input type="radio" name="emergency" value="" {{if .Values}}{{if ne (.Values.Get "emergency") "true"}}checked{{end}}{{else}}checked{{end}}> No</label><label><input type="radio" name="emergency" value="true" {{if .Values}}{{if eq (.Values.Get "emergency") "true"}}checked{{end}}{{end}}> Yes</label></div>
 </fieldset>
-<label>Tell us what happened <textarea name="situation" maxlength="{{.Limit}}" required>{{if .Values}}{{.Values.Get "situation"}}{{end}}</textarea></label>
-<label>Other people involved <input name="others" value="{{if .Values}}{{.Values.Get "others"}}{{end}}"></label>
-<label>Other party's date of birth (family law, if known) <input name="other_party_date_of_birth" type="date" value="{{if .Values}}{{.Values.Get "other_party_date_of_birth"}}{{end}}"></label>
-<label><input type="checkbox" name="emergency" value="true" {{if $.Values}}{{if eq ($.Values.Get "emergency") "true"}}checked{{end}}{{end}}> Emergency</label>
-<label><input type="checkbox" name="consent" value="true" {{if $.Values}}{{if eq ($.Values.Get "consent") "true"}}checked{{end}}{{end}} required> I agree you may use these details to see whether you can help me.</label>
-<button type="submit">Choose an appointment</button>
+<label class="box check"><input type="checkbox" name="consent" value="true" {{if $.Values}}{{if eq ($.Values.Get "consent") "true"}}checked{{end}}{{end}} required> <span>{{.W.consent}}{{if .Legal}} I agree to the firm's {{range $i, $l := .Legal}}{{if $i}} and {{end}}{{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener">{{.Name}}</a>{{else}}<a href="#{{.ID}}-text" data-opens="{{.ID}}-text">{{.Name}}</a>{{end}}{{end}}.{{end}}</span></label>
+{{range .Legal}}{{if .Lines}}<details class="legal" id="{{.ID}}-text"><summary>Read our {{.Name}}</summary><div>{{range .Lines}}{{with .Heading}}<h3>{{.}}</h3>{{end}}{{with .Item}}<p class="item">{{.}}</p>{{end}}{{with .Text}}<p>{{.}}</p>{{end}}{{end}}</div></details>{{end}}{{end}}
+<button type="submit">Next: pick a time</button>
 </form>
-{{template "foot" .}}{{end}}
+{{end}}
 
 {{define "public_booking"}}{{template "head" .}}
-{{if .FinishURL}}<p>Your appointment is on the calendar. <a href="{{.FinishURL}}">Finish your intake</a></p>{{else}}
-<form method="get" action="/p/intake/booking">
+{{if .AskedToday}}<p class="note" role="status">{{.W.today_asked}}</p>{{else if .AskToday}}<form class="box" method="post" action="/p/intake/api/public/same-day">{{template "public_fields" .}}{{template "today_words" .}}<button type="submit" class="quiet">Ask for today</button></form>{{end}}
+{{if .FinishURL}}<p>Your appointment is already on our calendar. There's just a little left to do.</p><p><a class="button" href="{{.FinishURL}}">Finish up</a></p>{{else}}
+<form method="get" action="/p/intake/booking" id="public-format">
 <input type="hidden" name="step_token" value="{{.Token}}"><input type="hidden" name="lead" value="{{.Lead}}">
-<label>Format <select name="format"><option value="in_person" {{if eq .Format "in_person"}}selected{{end}}>In person</option><option value="telephone" {{if eq .Format "telephone"}}selected{{end}}>Telephone</option><option value="video" {{if eq .Format "video"}}selected{{end}}>Video</option></select></label><button type="submit">Show times</button>
+<fieldset class="picks thirds"><legend>How would you like to meet?</legend><label><input type="radio" name="format" value="in_person" {{if eq .Format "in_person"}}checked{{end}}> In person</label><label><input type="radio" name="format" value="video" {{if eq .Format "video"}}checked{{end}}> {{.W.video_name}}</label><label><input type="radio" name="format" value="telephone" {{if eq .Format "telephone"}}checked{{end}}> Telephone</label></fieldset> <button type="submit" class="quiet">Show times</button>
 </form>
-<form method="post" action="/p/intake/api/public/book">
+{{with .Picker}}{{if .Days}}<h3 id="day">Day</h3>
+<nav class="days" aria-labelledby="day">{{range .Days}}<a href="{{.URL}}"{{if .Chosen}} aria-current="date"{{end}}><span>{{.Weekday}}</span>{{.Label}}</a>{{end}}</nav>
+{{else}}<p class="note">We don't have any open times for that right now. Please try another way to meet, or call us and we'll find a time together.</p>{{end}}{{end}}
+{{if .Picker.Days}}<form method="post" action="/p/intake/api/public/book" id="times">
 {{template "public_fields" .}}
 <input type="hidden" name="format" value="{{.Format}}"><input type="hidden" name="emergency" value="{{.Emergency}}">
-<label>Appointment <select name="starts_at" required>{{range .Slots}}<option value="{{.Start}}" {{if $.Values}}{{if eq ($.Values.Get "starts_at") .Start}}selected{{end}}{{end}}>{{.Date}} at {{.Time}}</option>{{else}}<option value="">No times available. Choose another format.</option>{{end}}</select></label>
-<button type="submit">Continue</button>
-</form>
+<fieldset class="picks quarters"><legend>{{.Picker.Day}}</legend>
+{{range .Picker.Morning}}<label><input type="radio" name="starts_at" value="{{.Start}}" {{if .Chosen}}checked{{end}} required> {{.Label}}</label>{{end}}
+{{range .Picker.Afternoon}}<label><input type="radio" name="starts_at" value="{{.Start}}" {{if .Chosen}}checked{{end}} required> {{.Label}}</label>{{end}}
+</fieldset>
+<button type="submit">Next: confirm your time</button>
+</form>{{end}}
+<script src="/p/intake/static/public.js" defer></script>
 {{end}}{{template "foot" .}}{{end}}
 
 {{define "public_payment"}}{{template "head" .}}
-{{if and .Enabled (not .FeeDue)}}<p>Consultation fee: {{money .Amount}}.</p>{{end}}
-<script src="/p/intake/static/module-card.js" defer></script><script src="/p/intake/static/public.js" defer></script>
-<form method="post" action="/p/intake/api/public/pay" id="public-payment" data-processor="{{.Processor}}" data-step="{{.PublicStep}}" data-purpose="{{if .Emergency}}emergency_consultation{{else}}standard_consultation{{end}}">
+{{if .When}}<p class="when"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg><span><strong>{{.When}}</strong>, {{.FormatName}}</span></p>{{end}}
+{{if and .Enabled (not .FeeDue)}}<div class="box price"><p><strong>{{if .Emergency}}Emergency consultation{{else}}Standard consultation{{end}}</strong><br>{{.W.fee_note}}</p><p class="amount">{{money .Amount}}</p></div>{{end}}
+<script src="/payments/module-card.js" defer></script><script src="/p/intake/static/public.js" defer></script>
+<form method="post" action="/p/intake/api/public/pay" id="public-payment" data-processor="{{.Processor}}" data-step="{{.PublicStep}}" data-purpose="{{if .Emergency}}emergency_consultation{{else}}standard_consultation{{end}}"{{with .Payer}} data-name="{{.First}} {{.Last}}" data-email="{{.Email}}" data-address="{{.StreetAddress}}" data-postal="{{.PostalCode}}"{{end}}>
 {{template "public_fields" .}}
-{{if and .Enabled .Card}}<input type="hidden" name="amount_cents" value="{{.Amount}}"><input type="hidden" name="method" value="card"><input type="hidden" name="payment_token" value="">
-{{if eq .Processor "lawpay"}}<p>A secure card window opens when you pay.</p>{{else}}<label>Secure payment token <input name="processor_token" autocomplete="off" required></label>{{end}}
-<button type="submit">Pay {{money .Amount}} and confirm appointment</button>
-{{else}}<button type="submit">Confirm appointment</button>{{end}}
+{{if .Preview}}{{if and .Enabled .Card}}<p>Clients enter their card here. A preview takes no card.</p>{{end}}<button type="submit">Continue without paying</button>
+{{else if and .Enabled .Card}}<input type="hidden" name="amount_cents" value="{{.Amount}}"><input type="hidden" name="method" value="card"><input type="hidden" name="payment_token" value="">
+{{if eq .Processor "lawpay"}}<p>When you press the button, a secure window opens for your card. We never see or keep your card number.</p>{{else}}<label><span>Secure payment token</span><input name="processor_token" autocomplete="off" required></label>{{end}}
+<button type="submit">Pay {{money .Amount}} and confirm</button>
+{{else}}<button type="submit">Confirm my appointment</button>{{end}}
 <p id="payment-problem" class="problem" role="alert"></p>
 </form>
 {{template "foot" .}}{{end}}
 
 {{define "public_questionnaire"}}{{template "head" .}}
-<p>Your appointment is confirmed. Please complete the questionnaire.</p>
-{{if .Submitted}}<p>These answers are already submitted. Call the firm to change them.</p><fieldset disabled>{{.Questions}}</fieldset>{{else}}
-<form method="post" action="/p/intake/api/public/questionnaire">
+{{if .Submitted}}<p class="note">We have your answers, thank you. To change one, just call us.</p><fieldset disabled>{{.Questions}}</fieldset>{{else if .Choosing}}
+<form method="post" action="/p/intake/api/public/questionnaire/choice">
+{{template "public_fields" .}}<h2>{{.W.pick_title}}</h2><p class="hint">{{.W.pick_text}}</p>
+{{template "pick_list" .}}
+<button type="submit">Start my questions</button>
+</form>{{else}}
+<form method="post" action="/p/intake/api/public/questionnaire" id="questionnaire-form" data-at="{{.At}}" data-steps="/p/intake/api/public/questionnaire/answers">
 {{template "public_fields" .}}
 {{.Questions}}
-{{if .DocumentsNote}}<p class="note" id="documents-note">{{.DocumentsNote}}</p>{{end}}
-<button type="submit">Submit questionnaire</button>
-</form>{{end}}
+{{if .DocumentsNote}}<p class="note" id="documents-note" data-last>{{.DocumentsNote}}</p>{{end}}
+{{template "step_nav"}}
+<div data-last><button type="submit">Send my answers</button></div>
+</form>
+<script src="/p/intake/static/form-kit.js" defer></script><script src="/p/intake/static/steps.js" defer></script>{{end}}
 {{template "foot" .}}{{end}}
+
+{{/* What a client needs, as cards to tick. Several kinds of help open one at a time. */}}
+{{define "pick_list"}}{{with .Choosing}}{{$many := gt (len .) 1}}{{range .}}{{$folded := and $many .Name}}{{if $folded}}<details class="pick-area" name="pick-area"><summary>{{.Name}}</summary>{{end}}
+<div class="cards">{{range .Choices}}<label><input type="checkbox" name="choice" value="{{.ID}}"> {{.Label}}{{with .About}} <small>{{.}}</small>{{end}}</label>{{end}}</div>
+{{if $folded}}</details>{{end}}{{end}}{{end}}{{end}}
+
+{{/* One section at a time. steps.js shows this; with no scripts every section is on the page. */}}
+{{define "step_nav"}}<div class="step-nav" hidden><p class="step-problem problem" role="alert"></p><button type="button" class="quiet" data-go="back">Back</button> <button type="button" data-go="next">Save and continue</button></div>{{end}}
+
+{{define "public_case"}}{{template "head" .}}
+{{if .Received}}
+{{with .NextURL}}<div class="preview"><p>A real client stops here until you accept the case. Togavsu then emails them a link to pick a time.</p><p><a href="{{.}}">See what they see after you accept</a></p></div>{{end}}{{else}}
+<form method="post" action="/p/intake/api/public/case" id="questionnaire-form" data-steps="/p/intake/api/public/case/answers">
+{{template "public_fields" .}}
+{{.Questions}}
+{{if .DocumentsNote}}<p class="note" id="documents-note" data-last>{{.DocumentsNote}}</p>{{end}}
+{{template "step_nav"}}
+<div data-last><button type="submit">Send my case</button></div>
+</form>
+<script src="/p/intake/static/form-kit.js" defer></script><script src="/p/intake/static/steps.js" defer></script>{{end}}
+{{template "foot" .}}{{end}}
+
+{{define "public_schedule"}}{{template "head" .}}
+<form method="post" action="/p/intake/api/public/schedule">
+{{template "public_fields" .}}
+<input type="hidden" name="code" value="{{.LinkCode}}">
+<button type="submit">Pick a time</button>
+</form>
+{{template "foot" .}}{{end}}
+
+{{define "public_today"}}{{template "head" .}}
+<form method="post" action="/p/intake/api/public/today">
+{{template "public_fields" .}}
+<input type="hidden" name="code" value="{{.LinkCode}}">
+<button type="submit">Pick a time today</button>
+</form>
+{{template "foot" .}}{{end}}
+
+{{define "today_words"}}<p>{{.W.today_ask}}</p>{{with .Firm}}{{if .Phone}}<p><a class="button quiet" href="tel:{{.Phone}}">Call {{phone .Phone}}</a></p>{{end}}{{end}}{{end}}
 
 {{define "public_submitted"}}{{template "head" .}}
-<p>Thank you. Your answers have been submitted.</p>
+{{if .Preview}}<div class="preview"><p>That is the whole visit. For a real client, Togavsu also:</p><ul><li>adds the client and opens a matter</li><li>puts the consultation on the calendar</li><li>records the payment</li><li>emails the client a confirmation and, for a new client, portal sign-in details</li><li>saves these answers on the matter</li></ul><p>You can close this tab.</p></div>{{end}}
 {{if .DocumentsNote}}<p class="note" id="documents-note">{{.DocumentsNote}}</p>{{end}}
-<p><a href="/p/intake/questionnaire?lead={{.Lead}}&amp;step_token={{.Token}}">Review your answers</a></p>
+{{if not .Preview}}<p><a href="/p/intake/questionnaire?lead={{.Lead}}&amp;step_token={{.Token}}">Look over my answers</a></p>{{end}}
 {{template "foot" .}}{{end}}
 
-{{define "public_off"}}{{template "head" .}}{{template "foot" .}}{{end}}
+{{define "public_help"}}{{template "head" .}}
+<section>{{range .Body}}<p>{{.}}</p>{{end}}</section>
+{{with .Firm}}{{if .Phone}}<p><a class="button" href="tel:{{.Phone}}">Call us at {{phone .Phone}}</a></p>{{end}}{{end}}{{template "foot" .}}{{end}}
+
+{{define "public_off"}}{{template "head" .}}{{with .Firm}}{{if .Phone}}<p><a class="button" href="tel:{{.Phone}}">Call us at {{phone .Phone}}</a></p>{{end}}{{end}}{{template "foot" .}}{{end}}
 
 {{/* Screen layouts: the setup bar, the panels in the viewer's order, and in Customize the
 hidden panels. A form screen draws layout_bar and layout_hidden outside its form. */}}

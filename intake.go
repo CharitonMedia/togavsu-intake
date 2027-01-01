@@ -8,6 +8,7 @@
 package intake
 
 import (
+	"context"
 	"database/sql"
 	"embed"
 	"io"
@@ -25,7 +26,7 @@ import (
 const ID = "intake"
 
 // Version is the module version from the manifest.
-const Version = "1.0.7"
+const Version = "1.0.14"
 
 // Prefix is where the core serves the module's pages.
 const Prefix = "/m/" + ID
@@ -52,7 +53,9 @@ type Config struct {
 	WebhookSecret string
 	DB            *sql.DB
 	HTTP          *http.Client
-	Now           func() time.Time
+	// Web calls a server outside Togavsu, such as website statistics, through the core's proxy.
+	Web *http.Client
+	Now func() time.Time
 	// SkewSeconds is how far a webhook timestamp may be from the module's clock; zero
 	// means five minutes.
 	SkewSeconds int
@@ -64,13 +67,20 @@ type Server struct {
 	c Config
 	// Active requests own dedicated advisory-lock sessions. Durable
 	// call_progress and intake_calls rows govern crash recovery.
-	calls sync.Map
+	calls  sync.Map
+	public publicCache
+	pages  websitePages
+	// One staff request at a time looks for a client's portal account and makes it.
+	portal sync.Mutex
 }
 
 // New returns the server.
 func New(c Config) *Server {
 	if c.HTTP == nil {
 		c.HTTP = http.DefaultClient
+	}
+	if c.Web == nil {
+		c.Web = modulekit.HTTPClient()
 	}
 	if c.Now == nil {
 		c.Now = time.Now
@@ -85,7 +95,12 @@ func New(c Config) *Server {
 func (s *Server) Handler() http.Handler {
 	m := http.NewServeMux()
 	for _, rt := range s.routes() {
-		m.HandleFunc(rt.Method+" "+rt.Path, rt.handler)
+		// A request reads the settings, the signing key, the firm's profile and the payment
+		// setup once. Each read is a call the core records and counts against a module's limit
+		// for the minute, and a page made a dozen of them to learn the same things.
+		m.HandleFunc(rt.Method+" "+rt.Path, func(w http.ResponseWriter, r *http.Request) {
+			rt.handler(w, r.WithContext(context.WithValue(r.Context(), pollSettingsKey{}, &pollSettings{})))
+		})
 	}
 	m.HandleFunc("POST /events", s.events)
 	m.HandleFunc("POST /contracts/intake.handoff.v1/start_from_call", s.startFromCall)

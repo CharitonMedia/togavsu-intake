@@ -258,6 +258,15 @@ func splitRequest(path string, body any) (map[string]json.RawMessage, map[string
 		if (path == "/api/v1/payments" || path == "/api/v1/payments/processor-initializations") && field == "method" {
 			server = true
 		}
+		if path == "/api/v1/calendar-events" && (field == "title" || field == "notes") {
+			// The firm's own wording can change in settings between two tries of one
+			// booking. The digest keeps the title every version of Intake has sent.
+			derived[field] = value
+			if delete(caller, field); field == "title" {
+				caller[field], _ = json.Marshal(consultTitle)
+			}
+			continue
+		}
 		if server {
 			derived[field] = value
 			delete(caller, field)

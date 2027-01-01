@@ -13,7 +13,6 @@ import (
 
 type pass8ReadFault struct {
 	mode     atomic.Int32
-	zone     atomic.Bool
 	settings atomic.Int32
 	hits     atomic.Int32
 }
@@ -25,15 +24,10 @@ func (f *pass8ReadFault) RoundTrip(r *http.Request) (*http.Response, error) {
 	mode := f.mode.Load()
 	if mode != 0 && r.Method == http.MethodGet {
 		path := r.URL.Path
-		if path == "/api/v1/firm-profile" {
-			f.zone.Store(true)
-		}
 		fail := false
 		switch mode {
-		case 1, 2: // holdSlot's settings read, then slotAllowed's settings read.
-			if f.zone.Load() && path == "/api/v1/modules/intake/settings" {
-				fail = f.settings.Add(1) == mode
-			}
+		case 1, 2: // The one settings read holdSlot and slotAllowed share: refused, then cut off.
+			fail = path == "/api/v1/modules/intake/settings" && f.settings.Add(1) == 1
 		case 3, 4, 6:
 			fail = path == "/api/v1/calendar-events" && r.URL.Query().Get("view") == "occupancy"
 		case 5:
@@ -41,8 +35,8 @@ func (f *pass8ReadFault) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		if fail {
 			f.hits.Add(1)
-			if mode == 4 {
-				return nil, errors.New("synthetic availability transport failure")
+			if mode == 2 || mode == 4 {
+				return nil, errors.New("synthetic transport failure")
 			}
 			if mode == 6 {
 				return pass4Response(r, http.StatusUnprocessableEntity), nil
@@ -83,9 +77,8 @@ func TestFixPass8StaffTransientHold(t *testing.T) {
 	beforeM, beforeP, beforeE := k.matters(), k.payments(), k.events()
 	k.want(k.do(coretest.Staff, "POST", "/api/phone-intake", "", body), http.StatusBadGateway)
 	matter := k.moduleString(`SELECT matter_id FROM call_progress WHERE idempotency_key=$1`, key)
-	for i, phase := range []string{"hold settings", "availability settings", "availability server", "availability transport", "firm zone"} {
+	for i, phase := range []string{"settings", "settings transport", "availability server", "availability transport", "firm zone"} {
 		t.Run(phase, func(t *testing.T) {
-			fault.zone.Store(false)
 			fault.settings.Store(0)
 			fault.hits.Store(0)
 			if phase == "firm zone" {

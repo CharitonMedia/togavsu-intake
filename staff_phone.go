@@ -87,6 +87,12 @@ func intakeStatusLabel(status string) string {
 		return "Caller details saved"
 	case "booking":
 		return "Choosing an appointment"
+	case stepReview:
+		return "Writing their case"
+	case stepReviewing:
+		return "Waiting for the firm to read"
+	case stepDeclined:
+		return "Case declined"
 	case "processing":
 		return "Payment in progress"
 	case "booked":

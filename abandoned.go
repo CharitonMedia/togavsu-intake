@@ -343,7 +343,7 @@ func (s *Server) finishAbandoned(ctx context.Context, v viewer, lead leadRow, da
 	if p.Format, p.Attorney, err = s.bookingChoice(ctx, "", p.Date, p.Format, p.Attorney); err != nil {
 		return nil, err
 	}
-	if err := s.holdCheckedSlot(ctx, lead.ID, "", p.Date, p.Time, p.Format, p.Emergency, p.Attorney, lead.ID); err != nil {
+	if err := s.holdCheckedSlot(withToday(ctx), lead.ID, "", p.Date, p.Time, p.Format, p.Emergency, p.Attorney, lead.ID); err != nil {
 		gone := isInputCode(err, "slot_unavailable") || isInputCode(err, "validation_failed") || isStatus(err, http.StatusUnprocessableEntity)
 		if gone && date != "" {
 			return nil, conflictErr("slot_unavailable", "That time is not available. Choose another date and time with the client.", nil)

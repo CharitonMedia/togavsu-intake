@@ -73,7 +73,7 @@ func bookingVideo(format, attorney string) *modulekit.CalendarVideo {
 }
 
 func consultEventBody(matter string, start, end time.Time, format, attorney string) map[string]any {
-	body := map[string]any{"title": "Consult", "kind": "client_meeting", "starts_at": start.Format(time.RFC3339), "ends_at": end.Format(time.RFC3339), "matter_id": matter}
+	body := map[string]any{"title": consultTitle, "kind": "client_meeting", "starts_at": start.Format(time.RFC3339), "ends_at": end.Format(time.RFC3339), "matter_id": matter}
 	if video := bookingVideo(format, attorney); video != nil {
 		body["video"] = video
 	}

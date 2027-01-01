@@ -29,9 +29,14 @@ type hostedConfig struct {
 
 // Hosted configuration chooses the processor only. Fees come from consult-fees.
 func (s *Server) hostedFields(ctx context.Context, tok string) (hostedConfig, error) {
-	var cfg hostedConfig
-	err := s.call(ctx, http.MethodGet, "/api/v1/payments/hosted-fields", tok, nil, &cfg)
-	return cfg, err
+	read := func() (cfg hostedConfig, err error) {
+		err = s.call(ctx, http.MethodGet, "/api/v1/payments/hosted-fields", tok, nil, &cfg)
+		return cfg, err
+	}
+	if poll, _ := ctx.Value(pollSettingsKey{}).(*pollSettings); poll != nil {
+		return poll.hosted.get(s.now(), read)
+	}
+	return read()
 }
 
 func (s *Server) cardProcessor(ctx context.Context, tok string) (string, bool) {

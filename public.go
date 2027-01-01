@@ -11,10 +11,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/pkg/modulekit"
+	"github.com/CharitonMedia/togavsu/pkg/modulekit/forms"
 )
 
 // Public intake: orientation, triage, booking, payment, questionnaire.
@@ -38,65 +40,82 @@ type leadRow struct {
 }
 
 type leadPayload struct {
-	StreetAddress string   `json:"street_address,omitempty"`
-	City          string   `json:"city,omitempty"`
-	Region        string   `json:"region,omitempty"`
-	PostalCode    string   `json:"postal_code,omitempty"`
-	Referral      string   `json:"referral_source,omitempty"`
-	OtherPartyDOB string   `json:"other_party_date_of_birth,omitempty"`
-	Attorney      string   `json:"attorney_user_id,omitempty"`
-	Nonce         string   `json:"nonce"`
-	Track         string   `json:"track"`
-	Date          string   `json:"date"`
-	Time          string   `json:"time"`
-	Format        string   `json:"format"`
-	Emergency     bool     `json:"emergency"`
-	Paid          bool     `json:"paid"`
-	Attempts      int      `json:"attempts"`
-	CardTries     int      `json:"card_tries"`
-	LastCardOK    bool     `json:"last_card_ok"`
-	MatterID      string   `json:"matter_id"`
-	First         string   `json:"first"`
-	Last          string   `json:"last"`
-	Email         string   `json:"email"`
-	Phone         string   `json:"phone"`
-	Situation     string   `json:"situation"`
-	Others        []string `json:"others"`
+	StreetAddress string        `json:"street_address,omitempty"`
+	City          string        `json:"city,omitempty"`
+	Region        string        `json:"region,omitempty"`
+	PostalCode    string        `json:"postal_code,omitempty"`
+	Referral      string        `json:"referral_source,omitempty"`
+	FormID        string        `json:"form_id,omitempty"`
+	Tried         forms.Answers `json:"preview_answers,omitempty"`
+	TriedAt       string        `json:"preview_screen,omitempty"`
+	DOB           string        `json:"date_of_birth,omitempty"`
+	OtherPartyDOB string        `json:"other_party_date_of_birth,omitempty"`
+	OtherPartyAt  string        `json:"other_party_address,omitempty"`
+	Attorney      string        `json:"attorney_user_id,omitempty"`
+	// Article is the code of the website page that sent them here, for the firm's statistics.
+	Article    string   `json:"article,omitempty"`
+	Nonce      string   `json:"nonce"`
+	Track      string   `json:"track"`
+	Date       string   `json:"date"`
+	Time       string   `json:"time"`
+	Format     string   `json:"format"`
+	Emergency  bool     `json:"emergency"`
+	Paid       bool     `json:"paid"`
+	Attempts   int      `json:"attempts"`
+	CardTries  int      `json:"card_tries"`
+	LastCardOK bool     `json:"last_card_ok"`
+	MatterID   string   `json:"matter_id"`
+	First      string   `json:"first"`
+	Last       string   `json:"last"`
+	Email      string   `json:"email"`
+	Phone      string   `json:"phone"`
+	Situation  string   `json:"situation"`
+	Others     []string `json:"others"`
+	// Free is set when the firm accepted the case after reading it.
+	Free bool `json:"free_consult,omitempty"`
+	// Again is the contact of a client who came from the portal to book another visit.
+	Again string `json:"again_contact_id,omitempty"`
+	// SameDay is the one day the firm approved a same-day visit for.
+	SameDay string `json:"same_day,omitempty"`
 }
 
 func (s *Server) publicStart(w http.ResponseWriter, r *http.Request) {
-	s.publicPage(w, r, "public_start", "Start", "orientation")
+	s.publicPage(w, r, "public_start", "orientation")
 }
 
 func (s *Server) publicTriage(w http.ResponseWriter, r *http.Request) {
-	s.publicPage(w, r, "public_triage", "Triage", "triage")
+	s.publicPage(w, r, "public_triage", "triage")
 }
 
 func (s *Server) publicBooking(w http.ResponseWriter, r *http.Request) {
-	s.publicPage(w, r, "public_booking", "Booking", "booking")
+	s.publicPage(w, r, "public_booking", "booking")
 }
 
 func (s *Server) publicPayment(w http.ResponseWriter, r *http.Request) {
-	s.publicPage(w, r, "public_payment", "Payment", "payment")
+	s.publicPage(w, r, "public_payment", "payment")
 }
 
 func (s *Server) publicQuestionnaire(w http.ResponseWriter, r *http.Request) {
-	s.publicPage(w, r, "public_questionnaire", "Questionnaire", "questionnaire")
+	s.publicPage(w, r, "public_questionnaire", "questionnaire")
 }
 
-func (s *Server) publicPage(w http.ResponseWriter, r *http.Request, tmpl, title, step string) {
+func (s *Server) publicPage(w http.ResponseWriter, r *http.Request, tmpl, step string) {
 	r = r.WithContext(withPublicStep(r.Context(), r.Header.Get(modulekit.PublicStepHeader)))
 	if s.c.DB == nil {
-		s.render(w, http.StatusOK, "public_off", map[string]any{"Title": title, "Public": true, "Message": "Public intake is not available right now."})
+		s.publicClosed(w, r, http.StatusOK)
 		return
 	}
-	on, err := s.publicOn(r.Context())
-	if err != nil || !on {
-		s.render(w, http.StatusOK, "public_off", map[string]any{"Title": title, "Public": true, "Message": "The public intake flow is off."})
-		return
-	}
-	if s.limited(w, r) {
-		return
+	r, preview := s.withPreview(r)
+	var err error
+	if !preview {
+		on, err := s.publicOn(r.Context())
+		if err != nil || !on {
+			s.publicClosed(w, r, http.StatusOK)
+			return
+		}
+		if s.limited(w, r) {
+			return
+		}
 	}
 	tok := r.URL.Query().Get("step_token")
 	if tok == "" {
@@ -113,7 +132,7 @@ func (s *Server) publicPage(w http.ResponseWriter, r *http.Request, tmpl, title,
 		s.fail(w, r, err)
 		return
 	}
-	s.renderPublicStep(w, r, tmpl, title, step, tok, csrf)
+	s.renderPublicStep(w, r, tmpl, step, tok, csrf)
 
 }
 
@@ -145,7 +164,7 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !truth(m, "consent") {
-		s.fail(w, r, unprocessable("Check the consent box to continue.", nil))
+		s.fail(w, r, unprocessable("Please read the note beside the last box, then check it to continue.", nil))
 		return
 	}
 	stg, err := s.settings(r.Context())
@@ -164,32 +183,86 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len([]rune(str(m, "situation"))) > limit {
-		s.fail(w, r, unprocessable("Your description is too long. Shorten it and try again.", nil))
+		s.fail(w, r, unprocessable("That's a little more than we can take here. Please shorten it. You can tell us the rest when we meet.", nil))
 		return
 	}
-	if err := s.validatePublicPracticeArea(r.Context(), str(m, "practice_area_id")); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	if dob := str(m, "other_party_date_of_birth"); dob != "" {
-		if _, err := time.Parse(time.DateOnly, dob); err != nil {
-			s.fail(w, r, unprocessable("Enter the other party's date of birth as a valid date.", nil))
+	area := str(m, "practice_area_id")
+	if area == "" {
+		if area, err = s.unsureArea(r.Context()); err != nil {
+			s.fail(w, r, err)
 			return
 		}
 	}
-	id := newID()
+	if err := s.validatePublicPracticeArea(r.Context(), area); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	for _, dob := range []struct{ key, whose string }{{"date_of_birth", "your"}, {"other_party_date_of_birth", "their"}} {
+		if text := str(m, dob.key); text != "" {
+			if day, err := time.Parse(time.DateOnly, text); err != nil || day.After(s.now()) {
+				s.fail(w, r, unprocessable("Please check "+dob.whose+" date of birth, or leave it empty.", nil))
+				return
+			}
+		}
+	}
+	others := othersOf(m)
+	party := strings.TrimSpace(str(m, "other_party_name"))
+	if party != "" {
+		others = append([]string{party}, others...)
+	}
+	if asks, err := s.asksForParty(r.Context(), area); err != nil {
+		s.fail(w, r, err)
+		return
+	} else if asks && len(others) == zero {
+		s.fail(w, r, unprocessable("Please tell us the other person's full name, so we can check for conflicts before we meet.", nil))
+		return
+	}
 	payload := leadPayload{Nonce: st.Nonce, Track: str(m, "track"),
-		StreetAddress: str(m, "street_address"), City: str(m, "city"), Region: str(m, "region"), PostalCode: str(m, "postal_code"), Referral: firstNonEmpty(str(m, "referral_other"), str(m, "referral_source")), OtherPartyDOB: str(m, "other_party_date_of_birth"),
+		StreetAddress: str(m, "street_address"), City: str(m, "city"), Region: str(m, "region"), PostalCode: str(m, "postal_code"), Referral: firstNonEmpty(str(m, "referral_other"), str(m, "referral_source")), DOB: str(m, "date_of_birth"), OtherPartyDOB: str(m, "other_party_date_of_birth"), OtherPartyAt: str(m, "other_party_address"),
 		First: firstNonEmpty(str(m, "given_name"), str(m, "first_name")), Last: firstNonEmpty(str(m, "family_name"), str(m, "last_name")),
 		Email: strings.ToLower(str(m, "email")), Phone: str(m, "phone"), Situation: str(m, "situation"), Emergency: truth(m, "emergency"),
-		Others: othersOf(m)}
+		Others: others, Again: s.anotherVisitContact(r.Context(), str(m, "again")), Article: s.articleOf(r.Context(), str(m, "article"))}
+	if err := s.checkPublicContact(r.Context(), &payload); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	review, err := s.reviewAreaFor(r.Context(), area)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	step, nextPage := "lead", "booking"
+	if review != nil {
+		step, nextPage, payload.Emergency = stepReview, "case", false
+	}
+	if preview := previewNonce(r.Context()); preview != "" {
+		if err := s.savePreview(r.Context(), preview, step, area, payload); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		s.previewNext(w, r, nextPage)
+		return
+	}
 	payloadJSON, err := json.Marshal(payload)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
+	id, err := s.correctLead(r, st, str(m, "lead_id"), version, area, string(payloadJSON), review != nil)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if id != "" {
+		s.leadRecorded(w, r, id, nextPage)
+		return
+	}
+	id = newID()
 	_, err = s.c.DB.ExecContext(r.Context(), `WITH born AS (INSERT INTO continuation_births(workflow_key) VALUES ('public:' || $1)) INSERT INTO leads (id,nonce,source,step_reached,consent_version,consent_ip,consent_user_agent,practice_area_id,payload_json,created_at,updated_at)
- VALUES ($1,$2,'public','lead',$3,$4,$5,NULLIF($6,''),$7,$8,$8)`, id, st.Nonce, version, clientIP(r), r.UserAgent(), str(m, "practice_area_id"), string(payloadJSON), s.now())
+ VALUES ($1,$2,'public',$9,$3,$4,$5,NULLIF($6,''),$7,$8,$8)`, id, st.Nonce, version, clientIP(r), r.UserAgent(), area, string(payloadJSON), s.now(), step)
+	if err == nil && review != nil {
+		err = s.startReview(r.Context(), id, review)
+	}
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -198,6 +271,50 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	if str(m, "lead_id") == "" {
+		s.tellStatistics(r.Context(), statisticsStart, payload.Article, zero)
+	}
+	s.leadRecorded(w, r, id, nextPage)
+}
+
+// correctLead keeps one lead for a visitor who changes their details before paying. Once a
+// payment has been tried, or the firm approved a same-day visit, those details stay with it: a changed visit is a new lead, and
+// gives up the time the first one held. So is a visit whose case the firm reads first.
+func (s *Server) correctLead(r *http.Request, st modulekit.StepToken, id, version, area, payload string, readFirst bool) (string, error) {
+	if id == "" {
+		return "", nil
+	}
+	lead, err := s.loadLead(r.Context(), id)
+	if err != nil {
+		return "", err
+	}
+	if err := s.bindStep(st, lead); err != nil {
+		return "", err
+	}
+	var charged, tried bool
+	key := "public:" + id
+	if err := s.c.DB.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM bookings WHERE lead_id=$1) OR EXISTS(SELECT 1 FROM card_intents WHERE workflow_key=$2 AND COALESCE(NULLIF(result_json,'')::jsonb->>'status','')<>'declined' AND NOT EXISTS(SELECT 1 FROM card_rejections r WHERE r.intent_id=card_intents.intent_id)),
+		EXISTS(SELECT 1 FROM retry_workflows WHERE workflow_key=$2) OR EXISTS(SELECT 1 FROM same_day_requests WHERE lead_id=$1 AND state='accepted')`, id, key).Scan(&charged, &tried); err != nil {
+		return "", err
+	}
+	if charged {
+		return "", conflictErr("payment_continuation_pending", "This visit is already being finished with the details you gave first. Retry the payment step; do not pay again.", nil)
+	}
+	if tried || readFirst || withFirm(lead.Step) {
+		return "", s.releaseSlot(r.Context(), id)
+	}
+	res, err := s.c.DB.ExecContext(r.Context(), `UPDATE leads SET consent_version=$2,consent_ip=$3,consent_user_agent=$4,practice_area_id=NULLIF($5,''),payload_json=$6,updated_at=$7 WHERE id=$1 AND step_reached IN ('lead','booking')`, id, version, clientIP(r), r.UserAgent(), area, payload, s.now())
+	if err != nil {
+		return "", err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == int64(zero) {
+		return "", errors.Join(err, conflictErr("step_claimed", "This booking is already being processed.", nil))
+	}
+	return id, nil
+}
+
+// leadRecorded answers a recorded lead with the token for its next step.
+func (s *Server) leadRecorded(w http.ResponseWriter, r *http.Request, id, nextPage string) {
 	next, err := s.rotateLead(r.Context(), id)
 	if err != nil {
 		s.fail(w, r, err)
@@ -209,10 +326,10 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if wantsPage(r) != "" {
-		s.publicRedirect(w, r, "booking", id, next)
+		s.publicRedirect(w, r, nextPage, id, next)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"lead_id": id, "step_token": next, "csrf": csrf, "recorded_before_payment": true})
+	writeJSON(w, http.StatusCreated, map[string]any{"lead_id": id, "step_token": next, "csrf": csrf, "recorded_before_payment": true, "next": nextPage})
 }
 
 func (s *Server) publicBook(w http.ResponseWriter, r *http.Request) {
@@ -227,6 +344,10 @@ func (s *Server) publicBook(w http.ResponseWriter, r *http.Request) {
 	m, err := formOrJSON(r)
 	if err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	if previewNonce(r.Context()) != "" {
+		s.previewBook(w, r, m)
 		return
 	}
 	lead, err := s.leadForStep(r, str(m, "lead_id"))
@@ -258,6 +379,10 @@ func (s *Server) publicBook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if withFirm(lead.Step) {
+		s.fail(w, r, unprocessable("The firm reads your case before it sets a time.", nil))
+		return
+	}
 	if lead.Step != "lead" && lead.Step != "booking" {
 		s.fail(w, r, conflictErr("step_claimed", "This booking is already being processed.", nil))
 		return
@@ -297,7 +422,7 @@ func (s *Server) publicBook(w http.ResponseWriter, r *http.Request) {
 	if track := str(m, "track"); track != "" {
 		p.Track = track
 	}
-	p.Date, p.Time, p.Format, p.Emergency = date, clock, format, truth(m, "emergency")
+	p.Date, p.Time, p.Format, p.Emergency = date, clock, format, truth(m, "emergency") && !p.Free
 	p.Format, p.Attorney, err = s.bookingChoice(r.Context(), "", date, format, str(m, "attorney_user_id"))
 	if err != nil {
 		s.fail(w, r, err)
@@ -308,7 +433,11 @@ func (s *Server) publicBook(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, unprocessable("The practice area is fixed on the lead.", nil))
 		return
 	}
-	if err := s.holdCheckedSlot(r.Context(), lead.ID, "", date, clock, p.Format, p.Emergency, p.Attorney, lead.ID); err != nil {
+	if err := s.freeDay(r.Context(), p); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if err := s.holdCheckedSlot(s.withApprovedDay(r.Context(), p), lead.ID, "", date, clock, p.Format, p.Emergency, p.Attorney, lead.ID); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -337,9 +466,9 @@ func (s *Server) publicBook(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, conflictErr("step_claimed", "This booking is already being processed.", nil))
 		return
 	}
-	nextPage := "payment"
+	nextPage, bookedNow := "payment", map[string]any(nil)
 	if wantsPage(r) != "" {
-		fees, err := s.consultFees(r.Context(), "")
+		fees, err := s.publicFees(r.Context(), p)
 		if err != nil {
 			s.fail(w, r, err)
 			return
@@ -347,7 +476,7 @@ func (s *Server) publicBook(w http.ResponseWriter, r *http.Request) {
 		if !fees.Enabled {
 			lead, err = s.loadLead(r.Context(), lead.ID)
 			if err == nil {
-				_, err = s.payPublic(r.Context(), lead, p, map[string]any{})
+				bookedNow, err = s.payPublic(r.Context(), lead, p, map[string]any{})
 			}
 			if err != nil {
 				s.fail(w, r, err)
@@ -367,15 +496,28 @@ func (s *Server) publicBook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if wantsPage(r) != "" {
+		if nextPage == "questionnaire" {
+			s.publicBooked(w, r, lead.ID, next, bookedNow)
+			return
+		}
 		s.publicRedirect(w, r, nextPage, lead.ID, next)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"lead_id": lead.ID, "step_token": next, "csrf": csrf, "date": date, "time": clock, "format": format})
+	// Someone booking for the client, such as an AI agent, can hand them this page to pay on.
+	payURL := "/p/intake/payment?" + url.Values{"lead": {lead.ID}, "step_token": {next}}.Encode()
+	if host := firmHost(r); host != "" {
+		payURL = "https://" + host + payURL
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"lead_id": lead.ID, "step_token": next, "csrf": csrf, "date": date, "time": clock, "format": format, "pay_url": payURL})
 }
 
 func (s *Server) publicPay(w http.ResponseWriter, r *http.Request) {
 	st, ok := s.publicPostToken(w, r)
 	if !ok {
+		return
+	}
+	if previewNonce(r.Context()) != "" {
+		s.previewPay(w, r)
 		return
 	}
 	m, err := formOrJSON(r)
@@ -419,7 +561,7 @@ func (s *Server) publicPay(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if lead.ConsentV == "" {
-		s.fail(w, r, unprocessable("Check the consent box to continue.", nil))
+		s.fail(w, r, unprocessable("Please read the note beside the last box, then check it to continue.", nil))
 		return
 	}
 	var p leadPayload
@@ -436,7 +578,7 @@ func (s *Server) publicPay(w http.ResponseWriter, r *http.Request) {
 	if lead.Step == "booked" || lead.Step == "paid" {
 		followup := s.publicBookingFollowup(r.Context(), lead, p)
 		if wantsPage(r) != "" {
-			s.publicRedirect(w, r, "questionnaire", lead.ID, stepString(r))
+			s.publicBooked(w, r, lead.ID, stepString(r), followup)
 			return
 		}
 		for k, v := range map[string]any{"lead_id": lead.ID, "matter_id": p.MatterID, "paid": p.Paid, "replayed": true} {
@@ -458,7 +600,7 @@ func (s *Server) publicPay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if wantsPage(r) != "" {
-		s.publicRedirect(w, r, "questionnaire", lead.ID, stepString(r))
+		s.publicBooked(w, r, lead.ID, stepString(r), out)
 		return
 	}
 	writeJSON(w, http.StatusCreated, out)
@@ -523,7 +665,7 @@ func (s *Server) payPublic(ctx context.Context, lead leadRow, p leadPayload, m m
 		fee = terms.Fee
 		feesEnabled = terms.Method != "none"
 	} else if !hadCard {
-		fees, feeErr := s.consultFees(ctx, "")
+		fees, feeErr := s.publicFees(ctx, p)
 		if feeErr != nil {
 			return nil, feeErr
 		}
@@ -602,7 +744,15 @@ func (s *Server) payPublic(ctx context.Context, lead leadRow, p leadPayload, m m
 		if _, err = s.c.DB.ExecContext(ctx, `UPDATE leads SET payload_json=$2 WHERE id=$1`, lead.ID, string(raw)); err != nil {
 			return nil, err
 		}
-		if err := s.holdCheckedSlot(ctx, lead.ID, "", p.Date, p.Time, p.Format, p.Emergency, p.Attorney, lead.ID); err != nil {
+		if err := s.freeDay(ctx, p); err != nil {
+			return nil, err
+		}
+		slotCtx := s.withApprovedDay(ctx, p)
+		if approved {
+			// A card approved just before midnight still gets the time it paid for.
+			slotCtx = withToday(ctx)
+		}
+		if err := s.holdCheckedSlot(slotCtx, lead.ID, "", p.Date, p.Time, p.Format, p.Emergency, p.Attorney, lead.ID); err != nil {
 			return nil, err
 		}
 	}
@@ -649,7 +799,7 @@ func (s *Server) payPublic(ctx context.Context, lead leadRow, p leadPayload, m m
 		}
 		if receipt.Status == "declined" {
 			approved = false
-			return nil, &inputError{Status: http.StatusPaymentRequired, Code: "card_declined", Msg: "The card was declined. Please contact the firm."}
+			return nil, &inputError{Status: http.StatusPaymentRequired, Code: "card_declined", Msg: "Your card wasn't approved. Please call us and we'll work it out with you."}
 		}
 		if receipt.Status != "approved" {
 			return nil, conflictErr("payment_pending", "The processor is confirming this card attempt. Retry with the same key; do not pay again.", nil)
@@ -667,59 +817,83 @@ func (s *Server) payPublic(ctx context.Context, lead leadRow, p leadPayload, m m
 	return out, resultErr
 }
 
+// openPublicMatter opens a visitor's contact and matter, or finds the ones an earlier try
+// opened, and answers the contact.
+func (s *Server) openPublicMatter(ctx context.Context, lead leadRow, p *leadPayload) (string, error) {
+	phone, err := normalizeE164(p.Phone)
+	if err != nil {
+		return "", err
+	}
+	opened, err := s.openingDate(ctx, "", "public:"+lead.ID)
+	if err != nil {
+		return "", err
+	}
+	contact, returning, err := s.publicContact(ctx, lead, *p)
+	if err != nil {
+		return "", err
+	}
+	if !returning {
+		if err := s.saveContactDetails(ctx, lead, *p, contact, phone); err != nil {
+			return "", err
+		}
+	}
+	matter, err := s.createMatter(ctx, "", lead.ID+":matter", strings.TrimSpace(p.First+" "+p.Last), areaOf(lead), opened)
+	if err != nil {
+		return "", err
+	}
+	p.MatterID = matter.ID
+	resumePayload, err := json.Marshal(p)
+	if err != nil {
+		return "", err
+	}
+	if _, err := s.c.DB.ExecContext(ctx, `UPDATE leads SET matter_id=$2,contact_id=$3,payload_json=$4 WHERE id=$1`, lead.ID, matter.ID, contact, string(resumePayload)); err != nil {
+		return "", err
+	}
+	if err := s.createParty(ctx, "", lead.ID+":party", matter.ID, contact); err != nil {
+		return "", err
+	}
+	if returning {
+		if err := s.createNote(ctx, "", lead.ID+":returning", matter.ID, "Returning client", returningNote(*p, phone)); err != nil {
+			return "", err
+		}
+	}
+	if p.Referral != "" {
+		if err := s.createNote(ctx, "", lead.ID+":referral", matter.ID, "Intake referral", "How the client heard about the firm: "+p.Referral); err != nil {
+			return "", err
+		}
+	}
+	return contact, nil
+}
+
+// publicConflicts runs the conflict check on a visitor's matter, or answers the one staff
+// read before they accepted the case.
+func (s *Server) publicConflicts(ctx context.Context, lead leadRow, p leadPayload) ([]any, error) {
+	if !p.Free {
+		return s.conflictPeople(ctx, "", p.MatterID, lead.ID, append([]string{p.First + " " + p.Last}, p.Others...), p.DOB, p.OtherPartyDOB)
+	}
+	c, err := s.loadReview(ctx, lead.ID)
+	if err != nil {
+		return nil, err
+	}
+	hits := []any{}
+	return hits, json.Unmarshal(c.Conflicts, &hits)
+}
+
 func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, method, proc string, fee int) (map[string]any, error) {
 	terms, err := s.saveTerms(ctx, "", "public:"+lead.ID, method, proc, fee)
 	if err != nil {
 		return nil, err
 	}
 	method, fee = terms.Method, terms.Fee
-	phone, err := normalizeE164(p.Phone)
+	// A case the firm accepted has all this from then. The core forgets a request's key
+	// long before a link to pick a time runs out, so it can't be asked for again here.
+	contact := lead.ContactID.String
+	opened, err := s.openedForToday(ctx, lead.ID)
 	if err != nil {
 		return nil, err
 	}
-	opened, err := s.openingDate(ctx, "", "public:"+lead.ID)
-	if err != nil {
-		return nil, err
-	}
-	contact, err := s.createContact(ctx, "", lead.ID+":contact", p.First, p.Last)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.createPhone(ctx, "", lead.ID+":phone", contact.ID, phone); err != nil {
-		return nil, err
-	}
-	if err := s.createEmail(ctx, "", lead.ID+":email", contact.ID, p.Email); err != nil {
-		return nil, err
-	}
-	if p.StreetAddress != "" {
-		err := s.callIdem(ctx, http.MethodPost, "/api/v1/contact-addresses", "", lead.ID+":address", map[string]any{"contact_id": contact.ID, "label": "home", "primary": true, "line1": p.StreetAddress, "city": p.City, "region": p.Region, "postal_code": p.PostalCode}, nil)
-		status, reason := "made", ""
-		if err != nil {
-			status, reason = "not_made", followupReason(err)+" The street address is saved on this lead. Add it from the contact."
-			s.c.Log.Printf("intake: public contact address not saved: %v", err)
-			s.alertIntakeFollowup(ctx, "address:"+lead.ID, "Street address saved on the intake lead. Add it from the contact.", "/modules/intake/tabs/start?lead="+lead.ID)
-		}
-		if _, err := s.c.DB.ExecContext(ctx, `INSERT INTO lead_contact_details(lead_id,address_status,address_reason) VALUES($1,$2,$3) ON CONFLICT(lead_id) DO UPDATE SET address_status=EXCLUDED.address_status,address_reason=EXCLUDED.address_reason`, lead.ID, status, reason); err != nil {
-			s.c.Log.Print("intake: contact address outcome could not be saved")
-		}
-	}
-	matter, err := s.createMatter(ctx, "", lead.ID+":matter", strings.TrimSpace(p.First+" "+p.Last), areaOf(lead), opened)
-	if err != nil {
-		return nil, err
-	}
-	p.MatterID = matter.ID
-	resumePayload, err := json.Marshal(p)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := s.c.DB.ExecContext(ctx, `UPDATE leads SET matter_id=$2,contact_id=$3,payload_json=$4 WHERE id=$1`, lead.ID, matter.ID, contact.ID, string(resumePayload)); err != nil {
-		return nil, err
-	}
-	if err := s.createParty(ctx, "", lead.ID+":party", matter.ID, contact.ID); err != nil {
-		return nil, err
-	}
-	if p.Referral != "" {
-		if err := s.createNote(ctx, "", lead.ID+":referral", matter.ID, "Intake referral", "How the client heard about the firm: "+p.Referral); err != nil {
+	if !p.Free && !opened {
+		if contact, err = s.openPublicMatter(ctx, lead, &p); err != nil {
 			return nil, err
 		}
 	}
@@ -727,9 +901,9 @@ func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, 
 	var paymentID string
 	if method == "card" {
 		if proc == coreLawPay {
-			paymentID, err = s.recordLawPayCard(ctx, "", "public:"+lead.ID, contact.ID, matter.ID, fee)
+			paymentID, err = s.recordLawPayCard(ctx, "", "public:"+lead.ID, contact, p.MatterID, fee)
 		} else {
-			paymentID, err = s.recordPublicCard(ctx, "public:"+lead.ID, contact.ID, matter.ID, fee)
+			paymentID, err = s.recordPublicCard(ctx, "public:"+lead.ID, contact, p.MatterID, fee)
 		}
 		if err != nil {
 			return nil, err
@@ -758,10 +932,10 @@ func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, 
 			return nil, err
 		}
 	}
-	if err := s.insertBooking(ctx, lead.ID, "", matter.ID, eventID, p.Format, start, dur); err != nil {
+	if err := s.insertBooking(ctx, lead.ID, "", p.MatterID, eventID, p.Format, start, dur); err != nil {
 		return nil, err
 	}
-	hits, err := s.conflictPeople(ctx, "", matter.ID, lead.ID, append([]string{p.First + " " + p.Last}, p.Others...), "", p.OtherPartyDOB)
+	hits, err := s.publicConflicts(ctx, lead, p)
 	if err != nil {
 		return nil, err
 	}
@@ -773,11 +947,10 @@ func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, 
 	if method == "card" {
 		summary = "Public intake booked; consult fee paid"
 	}
-	if err := s.writeEvent(ctx, "", lead.ID+":booked", "intake.lead_recorded", matter.ID, summary); err != nil {
+	if err := s.writeEvent(ctx, "", lead.ID+":booked", "intake.lead_recorded", p.MatterID, summary); err != nil {
 		return nil, err
 	}
 	p.Paid = method == "card"
-	p.MatterID = matter.ID
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return nil, err
@@ -794,16 +967,19 @@ func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, 
 			s.c.Log.Print("intake: fee due notification failed; booking saved")
 		}
 	}
-	if _, err := s.c.DB.ExecContext(ctx, `UPDATE leads SET contact_id=$2,matter_id=$3,step_reached=$7,payload_json=$4,conflict_hits_json=$5,fee_status=$8,paid=$9,updated_at=$6 WHERE id=$1`, lead.ID, contact.ID, matter.ID, string(raw), string(hitsRaw), s.now(), step, feeStatus, p.Paid); err != nil {
+	if _, err := s.c.DB.ExecContext(ctx, `UPDATE leads SET contact_id=$2,matter_id=$3,step_reached=$7,payload_json=$4,conflict_hits_json=$5,fee_status=$8,paid=$9,updated_at=$6 WHERE id=$1`, lead.ID, contact, p.MatterID, string(raw), string(hitsRaw), s.now(), step, feeStatus, p.Paid); err != nil {
 		return nil, err
+	}
+	if p.Paid && fee > zero && lead.Step != "paid" {
+		s.tellStatistics(ctx, statisticsBooked, p.Article, fee)
 	}
 
 	if err := s.releaseSlot(ctx, lead.ID); err != nil {
 		s.c.Log.Print("intake: completed booking slot release failed")
 	}
-	lead.ContactID = sql.NullString{String: contact.ID, Valid: true}
+	lead.ContactID = sql.NullString{String: contact, Valid: true}
 	out := s.publicBookingFollowup(ctx, lead, p)
-	for k, v := range map[string]any{"lead_id": lead.ID, "matter_id": matter.ID, "contact_id": contact.ID, "paid": p.Paid, "fee_status": feeStatus, "amount_cents": fee, "payment_method": method, "payment_id": paymentID, "video_join_url": videoJoin, "video_message": videoMessage} {
+	for k, v := range map[string]any{"lead_id": lead.ID, "matter_id": p.MatterID, "contact_id": contact, "paid": p.Paid, "fee_status": feeStatus, "amount_cents": fee, "payment_method": method, "payment_id": paymentID, "video_join_url": videoJoin, "video_message": videoMessage} {
 		out[k] = v
 	}
 	return out, nil
@@ -830,13 +1006,22 @@ func (s *Server) publicSlots(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	slots, err := s.offerSlots(ctx, "", q.Get("emergency") == "true" || q.Get("emergency") == "1", q.Get("attorney_user_id"), q.Get("format"))
+	urgent := q.Get("emergency") == "true" || q.Get("emergency") == "1"
+	// A visitor who names no attorney sees the times the pages show.
+	var slots []slot
+	var heldToday bool
+	var err error
+	if attorney := q.Get("attorney_user_id"); attorney != "" {
+		slots, err = s.offerSlots(ctx, "", urgent, attorney, q.Get("format"))
+	} else {
+		slots, heldToday, err = s.visitorSlots(ctx, urgent, q.Get("format"), false)
+	}
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	loc := s.location(ctx, "")
-	writeJSON(w, http.StatusOK, map[string]any{"time_zone": loc.String(), "slots": slots})
+	writeJSON(w, http.StatusOK, map[string]any{"time_zone": loc.String(), "slots": slots, "ask_for_today": heldToday})
 }
 
 func (s *Server) publicOn(ctx context.Context) (bool, error) {
@@ -848,13 +1033,22 @@ func (s *Server) publicPost(w http.ResponseWriter, r *http.Request) bool {
 		s.fail(w, r, &inputError{Status: http.StatusUnauthorized, Code: "unauthenticated", Msg: "This page expired. Go back to the start and try again."})
 		return false
 	}
-	on, err := s.publicOn(r.Context())
-	if err != nil || !on {
-		s.fail(w, r, &inputError{Status: http.StatusForbidden, Code: "public_off", Msg: "Public intake is unavailable. Call the firm to arrange a consultation."})
-		return false
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+		// The step token may be a form field; the preview check below reads it.
+		_ = r.ParseForm()
 	}
-	if s.limited(w, r) {
-		return false
+	marked, preview := s.withPreview(r)
+	if preview {
+		*r = *marked
+	} else {
+		on, err := s.publicOn(r.Context())
+		if err != nil || !on {
+			s.fail(w, r, &inputError{Status: http.StatusForbidden, Code: "public_off", Msg: "We aren't booking online right now. Please call us and we'll find a time together."})
+			return false
+		}
+		if s.limited(w, r) {
+			return false
+		}
 	}
 	if !s.csrfOK(w, r) {
 		return false
@@ -964,6 +1158,9 @@ func othersOf(m map[string]any) []string {
 }
 
 func (s *Server) leadForStep(r *http.Request, id string) (leadRow, error) {
+	if nonce := previewNonce(r.Context()); nonce != "" {
+		return s.previewLead(r.Context(), nonce)
+	}
 	if id != "" {
 		return s.loadLead(r.Context(), id)
 	}

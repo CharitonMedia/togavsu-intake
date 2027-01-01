@@ -14,6 +14,7 @@ var (
 	eight               = seven + one
 	nine                = eight + one
 	ten                 = nine + one
+	twelveNoon          = ten + two
 	hundred             = ten * ten
 	thousand            = hundred * ten
 	million             = thousand * thousand
@@ -27,6 +28,7 @@ var (
 	e164MaxDigits       = ten + five
 	pdfMagicLen         = five
 	idempotencyKeyBytes = four * four
+	wholeUploadMB       = hundred
 	coreIdempotencyMax  = two * hundred
 	mbBytes             = (thousand + hoursPerDay) * (thousand + hoursPerDay)
 )

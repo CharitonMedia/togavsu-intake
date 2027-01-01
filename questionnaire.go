@@ -329,7 +329,9 @@ func (s *Server) submitAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 		return
 	}
 	if wantsPage(r) != "" {
-		s.render(w, http.StatusOK, "questionnaire_result", map[string]any{"Title": "Questionnaire submitted", "Context": v.Token, "Message": "Thank you. Your answers have been submitted. You can still change them.", "Client": true, "SendID": sendID})
+		d := map[string]any{"Title": "Questionnaire submitted", "Context": v.Token, "Message": "Thank you. Your answers have been submitted. You can still change them.", "Client": true, "SendID": sendID, "InPortal": s.publicFirmDetails(r.Context())}
+		s.offerAnotherVisit(r.Context(), v, d)
+		s.render(w, http.StatusOK, "questionnaire_result", d)
 		return
 	}
 	writeJSON(w, http.StatusOK, view)
@@ -431,6 +433,15 @@ func (s *Server) applyAnswers(r *http.Request, v viewer, submit, public bool) er
 		}
 		if issues := forms.Validate(def, merged, aud); len(issues) > zero {
 			extra := map[string]any{"issues": issues}
+			if public {
+				// A website visitor has no autosave. Keep what they typed, so the
+				// page drawn again, or opened again later, still has it.
+				for id, ans := range merged {
+					if err := s.upsertAnswer(r.Context(), sendID, id, ans, v, true); err != nil {
+						return err
+					}
+				}
+			}
 			return unprocessable("Please answer the required questions, then submit again.", extra)
 		}
 	}
@@ -455,6 +466,11 @@ func (s *Server) applyAnswers(r *http.Request, v viewer, submit, public bool) er
 		}
 	} else {
 		if _, err := s.c.DB.ExecContext(r.Context(), `UPDATE form_sends SET updated_at = $2 WHERE id = $1`, sendID, s.now()); err != nil {
+			return err
+		}
+	}
+	if at := r.PostFormValue("at_screen"); at != "" {
+		if _, err := s.c.DB.ExecContext(r.Context(), `INSERT INTO form_send_places (send_id,at_screen) VALUES ($1,$2) ON CONFLICT (send_id) DO UPDATE SET at_screen=EXCLUDED.at_screen`, sendID, at); err != nil {
 			return err
 		}
 	}

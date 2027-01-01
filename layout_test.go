@@ -18,7 +18,7 @@ import (
 // screenTemplates maps each layout page to the template that draws it.
 var screenTemplates = map[string]string{
 	layoutHome: "home", layoutLead: "lead", layoutPhone: "phone", layoutCall: "phone_detail",
-	layoutQuestionnaires: "matter_q", layoutForms: "forms", layoutForm: "form", layoutAnswers: "answers", layoutSettings: "settings",
+	layoutQuestionnaires: "matter_q", layoutForms: "forms", layoutForm: "form", layoutAnswers: "answers", layoutReview: "review", layoutSettings: "settings",
 }
 
 func TestLayoutPagesDeclaredAndDrawn(t *testing.T) {

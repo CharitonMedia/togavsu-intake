@@ -203,7 +203,7 @@ func (s *Server) leadView(ctx context.Context, v viewer, id string) (map[string]
 	caller := parsePhone(payload)
 	name := firstNonEmpty(caller.First+" "+caller.Last, caller.Phone, "Caller details not entered")
 	out := map[string]any{"name": name, "lead_id": lead.ID, "phone": payload["phone"], "contact_id": lead.ContactID.String, "matter_id": matter.String, "source": lead.Source, "step": lead.Step}
-	for _, field := range []string{"street_address", "city", "region", "postal_code", "referral_source", "other_party_date_of_birth"} {
+	for _, field := range []string{"street_address", "city", "region", "postal_code", "referral_source", "date_of_birth", "other_party_date_of_birth", "other_party_address"} {
 		if value := str(payload, field); value != "" {
 			out[field] = value
 		}

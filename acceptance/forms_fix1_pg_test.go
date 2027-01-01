@@ -276,6 +276,12 @@ func TestFormsFix1ClientSelectionAndDates(t *testing.T) {
 	if strings.Count(page, ", sent Dec. 8, 2026,") != 2 || !strings.Contains(page, "Waiting for your answers") || !strings.Contains(page, "Submitted") {
 		t.Fatalf("client list dates and states: %s", page)
 	}
+	// Sent here for one matter, the client lands on the questionnaire that still waits.
+	waiting := k.moduleString(`SELECT id FROM form_sends WHERE contact_id=$1 AND state='sent'`, k.ClientContact)
+	direct := k.want(k.do(coretest.ClientRole, "GET", "/client/questionnaire?matter_id="+k.Open, k.Open, nil), http.StatusOK).Body
+	if !strings.Contains(direct, waiting) || !strings.Contains(direct, ">Submit questionnaire</button>") || strings.Contains(direct, "Choose a questionnaire.") {
+		t.Fatalf("one waiting questionnaire didn't open: %s", direct)
+	}
 	transport.mu.Lock()
 	transport.failZone = true
 	transport.mu.Unlock()

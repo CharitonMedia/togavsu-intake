@@ -214,6 +214,10 @@ type coreContact struct {
 	GivenName  string `json:"given_name"`
 	FamilyName string `json:"family_name"`
 	FullName   string `json:"full_name"`
+	Archived   bool   `json:"archived"`
+	// What the contact shares with a caller, set by matchContacts.
+	SameEmail bool `json:"-"`
+	SamePhone bool `json:"-"`
 }
 
 func (c coreContact) label() string {
@@ -259,6 +263,11 @@ type corePayment struct {
 }
 
 type firmProfile struct {
+	Phone        string `json:"phone"`
+	Email        string `json:"email"`
+	ClientPortal struct {
+		Header string `json:"client_header"`
+	} `json:"client_portal"`
 	Address  string `json:"address"`
 	TimeZone string `json:"time_zone"`
 	Name     string `json:"name"`
@@ -278,6 +287,14 @@ func withoutPublicStep(ctx context.Context) context.Context {
 }
 
 func (s *Server) settings(ctx context.Context) (map[string]string, error) {
+	poll, _ := ctx.Value(pollSettingsKey{}).(*pollSettings)
+	if poll != nil {
+		poll.mu.Lock()
+		defer poll.mu.Unlock()
+		if poll.values != nil && s.now().Sub(poll.at) < durationMinutes(one) {
+			return poll.values, nil
+		}
+	}
 	ctx = withoutPublicStep(ctx)
 	var rows []struct {
 		Key   string `json:"key"`
@@ -289,6 +306,9 @@ func (s *Server) settings(ctx context.Context) (map[string]string, error) {
 	out := map[string]string{}
 	for _, r := range rows {
 		out[r.Key] = r.Value
+	}
+	if poll != nil {
+		poll.at, poll.values = s.now(), out
 	}
 	return out, nil
 }
@@ -325,7 +345,16 @@ func (s *Server) boolSetting(ctx context.Context, key string) (bool, error) {
 	}
 }
 
+// firmZone is the firm's time zone, read once a request.
 func (s *Server) firmZone(ctx context.Context, tok string) (string, error) {
+	poll, _ := ctx.Value(pollSettingsKey{}).(*pollSettings)
+	if poll == nil {
+		return s.readFirmZone(ctx, tok)
+	}
+	return poll.zone.get(s.now(), func() (string, error) { return s.readFirmZone(ctx, tok) })
+}
+
+func (s *Server) readFirmZone(ctx context.Context, tok string) (string, error) {
 	ctx = withoutPublicStep(ctx)
 	var f firmProfile
 	if err := s.call(ctx, http.MethodGet, "/api/v1/firm-profile", tok, nil, &f); err == nil {
@@ -371,11 +400,13 @@ func (s *Server) listContactsByPhone(ctx context.Context, tok, phone string) ([]
 	return listAll[coreContact](ctx, s, "/api/v1/contacts", q, tok)
 }
 
-func (s *Server) createContact(ctx context.Context, tok, idem, given, family string) (coreContact, error) {
+func (s *Server) createContact(ctx context.Context, tok, idem, given, family string, dob ...string) (coreContact, error) {
 	var c coreContact
-	err := s.callIdem(ctx, http.MethodPost, "/api/v1/contacts", tok, idem, map[string]any{
-		"kind": "person", "given_name": given, "family_name": family, "source": "intake",
-	}, &c)
+	body := map[string]any{"kind": "person", "given_name": given, "family_name": family, "source": "intake"}
+	if len(dob) > zero && dob[zero] != "" {
+		body["date_of_birth"] = dob[zero]
+	}
+	err := s.callIdem(ctx, http.MethodPost, "/api/v1/contacts", tok, idem, body, &c)
 	return c, err
 }
 
@@ -439,34 +470,12 @@ func (s *Server) listCalendarEvents(ctx context.Context, tok, from, to string) (
 	return listAll[coreEvent](ctx, s, "/api/v1/calendar-events", q, tok)
 }
 
-// Firm occupancy gives events as bare intervals. Per-user busy reads add each
-// active user's assigned events, so an occupied slot is never offered.
-func (s *Server) calendarBusy(ctx context.Context, attorneyID, from, to string) ([]coreEvent, error) {
-	ctx = withoutPublicStep(ctx)
-	busy, err := listAll[coreEvent](ctx, s, "/api/v1/calendar-events", url.Values{"view": {"occupancy"}, "from_time": {from}, "to_time": {to}}, "")
-	if err != nil {
-		return nil, err
-	}
-	users := []struct {
-		ID string `json:"id"`
-	}{{ID: attorneyID}}
-	if attorneyID == "" {
-		var err error
-		users, err = listAll[struct {
-			ID string `json:"id"`
-		}](ctx, s, "/api/v1/user-directory", url.Values{"active": {"true"}}, "")
-		if err != nil {
-			return nil, err
-		}
-	}
-	for _, user := range users {
-		rows, err := listAll[coreEvent](ctx, s, "/api/v1/calendar-events", url.Values{"view": {"busy"}, "user_id": {user.ID}, "from_time": {from}, "to_time": {to}}, "")
-		if err != nil {
-			return nil, err
-		}
-		busy = append(busy, rows...)
-	}
-	return busy, nil
+// calendarBusy is every event the firm has in the range, whoever is on it, as bare
+// intervals. The core builds its per-person busy view from the same events, so asking for
+// each person's as well found nothing more and, in a firm of any size, used up the
+// calendar reads the core allows a module in a minute.
+func (s *Server) calendarBusy(ctx context.Context, from, to string) ([]coreEvent, error) {
+	return listAll[coreEvent](withoutPublicStep(ctx), s, "/api/v1/calendar-events", url.Values{"view": {"occupancy"}, "from_time": {from}, "to_time": {to}}, "")
 }
 
 func (s *Server) previewDates(ctx context.Context, tok string, body map[string]any) ([]string, error) {
@@ -525,10 +534,35 @@ func (s *Server) createConflictRecord(ctx context.Context, tok, idem, name, matt
 	return s.callIdem(ctx, http.MethodPost, "/api/v1/conflict-records", tok, idem, body, nil)
 }
 
-func (s *Server) grantPortal(ctx context.Context, tok, idem, contactID, email string) error {
-	return s.callIdem(ctx, http.MethodPost, "/api/v1/client-access", tok, idem, map[string]any{
+// staffPortal gives a client their portal account as the staff member whose work needs it,
+// and says how it stands after. The core reads a staff request for someone who has an
+// account as "set a new temporary password": it ends their sessions and emails them. So an
+// account that is there is left exactly as it is, turned off or not, and a check that fails
+// makes nothing.
+func (s *Server) staffPortal(ctx context.Context, tok, idem, contactID, email string) (string, error) {
+	// Two requests at once for one new client would both find no account.
+	s.portal.Lock()
+	defer s.portal.Unlock()
+	var have struct {
+		Active bool `json:"active"`
+	}
+	err := s.call(ctx, http.MethodGet, "/api/v1/client-access?contact_id="+url.QueryEscape(contactID), tok, nil, &have)
+	if err == nil && !have.Active {
+		return portalOff, nil
+	}
+	if err == nil {
+		return portalExisting, nil
+	}
+	if !isStatus(err, http.StatusNotFound) {
+		return portalNotMade, err
+	}
+	err = s.callIdem(ctx, http.MethodPost, "/api/v1/client-access", tok, idem, map[string]any{
 		"contact_id": contactID, "email": email,
 	}, nil)
+	if err != nil {
+		return portalNotMade, err
+	}
+	return portalMade, nil
 }
 
 func (s *Server) notifyAdmins(ctx context.Context, title, link string) error {
@@ -678,6 +712,14 @@ var _ forms.CreateIfAbsentStore = (*Server)(nil)
 // Public flow signing material is independent of event delivery credentials and
 // created once in the core secret store, including across concurrent starts.
 func (s *Server) stepKey(ctx context.Context) ([]byte, error) {
+	kept, _ := ctx.Value(pollSettingsKey{}).(*pollSettings)
+	if kept != nil {
+		kept.keyMu.Lock()
+		defer kept.keyMu.Unlock()
+		if kept.stepKey != nil && s.now().Sub(kept.keyAt) < durationMinutes(one) {
+			return kept.stepKey, nil
+		}
+	}
 	ctx = withoutPublicStep(ctx)
 	const name = "public-step-signing"
 	key, err := s.GetSecret(ctx, name)
@@ -697,6 +739,9 @@ func (s *Server) stepKey(ctx context.Context) ([]byte, error) {
 	decoded, err := hex.DecodeString(key)
 	if err != nil || len(decoded) != sha256.Size {
 		return nil, errors.New("intake: public signing key unavailable")
+	}
+	if kept != nil {
+		kept.stepKey, kept.keyAt = decoded, s.now()
 	}
 	return decoded, nil
 }

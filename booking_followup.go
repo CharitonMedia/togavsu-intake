@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -43,22 +44,23 @@ func followupReason(err error) string {
 
 // The caller holds the public workflow claim. Use this request's renewed core
 // step, and only retry invitations whose core outcome is still unavailable.
-func (s *Server) publicPortalInvitation(ctx context.Context, lead leadRow) (status, reason, mail string) {
+func (s *Server) publicPortalInvitation(ctx context.Context, lead leadRow) (status, reason, mail, choose string) {
 	status = portalDeferred
 	err := s.c.DB.QueryRowContext(ctx, `SELECT p.portal_status,p.portal_reason,COALESCE(d.mail_status,'') FROM lead_portal_access p LEFT JOIN lead_portal_delivery d ON d.lead_id=p.lead_id WHERE p.lead_id=$1`, lead.ID).Scan(&status, &reason, &mail)
 	if err != nil && err != sql.ErrNoRows {
 		s.c.Log.Print("intake: public portal outcome could not be read")
-		return "core_unavailable", "Portal outcome unavailable. Check the contact before giving access.", ""
+		return "core_unavailable", "Portal outcome unavailable. Check the contact before giving access.", "", ""
 	}
 	if status == portalDeferred || status == "core_unavailable" {
 		var out struct {
 			Created    bool   `json:"created"`
 			MailStatus string `json:"mail_status"`
+			Choose     string `json:"choose_password_path"`
 		}
 		err = s.call(ctx, http.MethodPost, "/api/v1/client-access", "", map[string]string{"contact_id": lead.ContactID.String}, &out)
 		status, reason, mail = "core_unavailable", "Core could not create portal access. Give portal access from the contact.", ""
 		if err == nil && out.Created {
-			status, mail = "created", out.MailStatus
+			status, mail, choose = "created", out.MailStatus, out.Choose
 			reason = "Portal account created."
 			if mail == "sent" {
 				reason += " Sign-in details sent by the firm."
@@ -71,6 +73,11 @@ func (s *Server) publicPortalInvitation(ctx context.Context, lead leadRow) (stat
 				switch ce.Code {
 				case "conflict":
 					status, reason = "conflict", "An account already exists or the email is in use. Check the contact and reset the password if the client needs help signing in."
+					// The core answers the same code when this contact can already sign in
+					// and when the email signs in someone else, who is not on this matter.
+					if !strings.Contains(ce.Detail, "contact already has portal access") {
+						status, reason = portalEmailInUse, emailInUseReason
+					}
 				case "validation", "validation_failed":
 					status, reason = "validation", "No usable primary email. Add an email and give portal access from the contact."
 				case "scope_denied", "not_found":
@@ -78,18 +85,7 @@ func (s *Server) publicPortalInvitation(ctx context.Context, lead leadRow) (stat
 				}
 			}
 		}
-		// Save account outcome and mail status together before attempting confirmation.
-		tx, saveErr := s.c.DB.BeginTx(context.WithoutCancel(ctx), nil)
-		if saveErr == nil {
-			defer tx.Rollback()
-			_, saveErr = tx.ExecContext(context.WithoutCancel(ctx), `INSERT INTO lead_portal_access(lead_id,portal_status,portal_reason) VALUES($1,$2,$3) ON CONFLICT(lead_id) DO UPDATE SET portal_status=EXCLUDED.portal_status,portal_reason=EXCLUDED.portal_reason`, lead.ID, status, reason)
-			if saveErr == nil {
-				_, saveErr = tx.ExecContext(context.WithoutCancel(ctx), `INSERT INTO lead_portal_delivery(lead_id,mail_status) VALUES($1,$2) ON CONFLICT(lead_id) DO UPDATE SET mail_status=EXCLUDED.mail_status`, lead.ID, mail)
-			}
-			if saveErr == nil {
-				saveErr = tx.Commit()
-			}
-		}
+		saveErr := s.savePortalOutcome(ctx, lead.ID, status, reason, mail)
 		if saveErr != nil {
 			s.c.Log.Print("intake: public portal outcome could not be saved")
 		}
@@ -100,8 +96,70 @@ func (s *Server) publicPortalInvitation(ctx context.Context, lead leadRow) (stat
 	return
 }
 
+// savePortalOutcome keeps whether a client got a portal account, and whether the core sent
+// their sign-in details, together.
+func (s *Server) savePortalOutcome(ctx context.Context, lead, status, reason, mail string) error {
+	ctx = context.WithoutCancel(ctx)
+	tx, err := s.c.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO lead_portal_access(lead_id,portal_status,portal_reason) VALUES($1,$2,$3) ON CONFLICT(lead_id) DO UPDATE SET portal_status=EXCLUDED.portal_status,portal_reason=EXCLUDED.portal_reason`, lead, status, reason); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO lead_portal_delivery(lead_id,mail_status) VALUES($1,$2) ON CONFLICT(lead_id) DO UPDATE SET mail_status=EXCLUDED.mail_status`, lead, mail); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// approvedPortalAccess gives someone the firm said yes to their portal account, as the
+// staff member who said it. The core lets a visitor's own page invite only a contact that
+// same visit made, and this person books from a link. An account that is already there is
+// left alone. Without one, booking goes on and staff are told then, as for any client.
+func (s *Server) approvedPortalAccess(ctx context.Context, v viewer, lead, contact, email string, until time.Time) {
+	var known bool
+	if err := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM lead_portal_access WHERE lead_id=$1)`, lead).Scan(&known); err != nil || known {
+		return
+	}
+	err := s.call(ctx, http.MethodGet, "/api/v1/client-access?contact_id="+url.QueryEscape(contact), v.Token, nil, nil)
+	if !isStatus(err, http.StatusNotFound) {
+		if err == nil {
+			err = s.savePortalOutcome(ctx, lead, portalExisting, returningReason, "")
+		}
+		if err != nil {
+			s.c.Log.Print("intake: portal access was not checked for an approved client")
+		}
+		return
+	}
+	var out struct {
+		MailStatus string `json:"mail_status"`
+		Choose     string `json:"choose_password_path"`
+	}
+	until = s.passwordLinkUntil(until)
+	body := map[string]any{"contact_id": contact, "email": email, "choose_password_until": until.UTC()}
+	err = s.callIdem(ctx, http.MethodPost, "/api/v1/client-access", v.Token, lead+":approved-portal", body, &out)
+	if isStatus(err, http.StatusBadRequest) {
+		// A core without this page refuses the field. They answer on the website.
+		delete(body, "choose_password_until")
+		err = s.callIdem(ctx, http.MethodPost, "/api/v1/client-access", v.Token, lead+":approved-portal-plain", body, &out)
+	}
+	if err == nil {
+		err = s.savePortalOutcome(ctx, lead, "created", "Portal account created.", out.MailStatus)
+	}
+	if err == nil && out.Choose != "" {
+		if sealErr := s.keepPasswordLink(ctx, lead, out.Choose, until); sealErr != nil {
+			s.c.Log.Print("intake: the address to choose a password was not kept; the client answers on the website")
+		}
+	}
+	if err != nil {
+		s.c.Log.Print("intake: portal access was not made for an approved client")
+	}
+}
+
 func (s *Server) publicBookingFollowup(ctx context.Context, lead leadRow, p leadPayload) map[string]any {
-	status, reason, mail := s.publicPortalInvitation(ctx, lead)
+	status, reason, mail, choose := s.publicPortalInvitation(ctx, lead)
 	link := "/modules/intake/tabs/start?lead=" + lead.ID
 	var event, method string
 	var fee int
@@ -121,7 +179,54 @@ func (s *Server) publicBookingFollowup(ctx context.Context, lead leadRow, p lead
 	} else {
 		s.c.Log.Print("intake: booked consultation follow-up lookup failed")
 	}
-	return map[string]any{"portal_status": status, "portal_reason": reason, "portal_mail_status": mail, "confirmation_status": mailStatus, "confirmation_reason": mailReason}
+	out := map[string]any{"portal_status": status, "portal_reason": reason, "portal_mail_status": mail, "confirmation_status": mailStatus, "confirmation_reason": mailReason}
+	if choose == "" && status == "created" && (p.Free || p.SameDay != "") {
+		choose = s.passwordLink(ctx, lead.ID)
+	}
+	if to := s.choosePassword(ctx, lead, p, choose); to != "" {
+		out["choose_password_path"] = to
+	} else if p.Again != "" && status == portalExisting {
+		if err := s.ensurePublicQuestionnaire(ctx, lead, p); err != nil {
+			s.c.Log.Print("intake: the questionnaire for the portal was not ready; the client answers on the website")
+		} else {
+			out["portal_path"] = portalQuestions(p.MatterID)
+		}
+	}
+	return out
+}
+
+// choosePassword is where a client the core just gave access goes next: to choose their own
+// password, and from there to their questionnaire in the portal, which takes documents. It
+// is empty for a returning client, for a firm that turned this off, and on a core that has
+// no such page; they answer on the website. The address works once and is never saved.
+func (s *Server) choosePassword(ctx context.Context, lead leadRow, p leadPayload, path string) string {
+	// Only a page of the core's own.
+	if on, err := s.boolSetting(ctx, "password_after_booking"); err != nil || !on || !strings.HasPrefix(path, "/choose-password?") {
+		return ""
+	}
+	if err := s.ensurePublicQuestionnaire(ctx, lead, p); err != nil {
+		s.c.Log.Print("intake: the questionnaire for the portal was not ready; the client answers on the website")
+		return ""
+	}
+	with := url.Values{"next": {portalQuestions(p.MatterID)}}
+	if color, ok := strings.CutPrefix(string(s.publicFirmDetails(ctx).Color), firmColorMark); ok {
+		with.Set("color", color) // the core's page then looks like the one they came from
+	}
+	return path + "&" + with.Encode()
+}
+
+func portalQuestions(matter string) string {
+	return "/portal/intake/questionnaire?" + url.Values{"matter_id": {matter}}.Encode()
+}
+
+// publicBooked sends a visitor whose visit is booked to their questions, in the portal if
+// they already sign in there.
+func (s *Server) publicBooked(w http.ResponseWriter, r *http.Request, lead, token string, out map[string]any) {
+	if to := firstNonEmpty(str(out, "choose_password_path"), str(out, "portal_path")); to != "" {
+		publicGo(w, r, to)
+		return
+	}
+	s.publicRedirect(w, r, "questionnaire", lead, token)
 }
 
 func (s *Server) consultationConfirmation(ctx context.Context, tok, event, contact, matter, method string, fee int, portal, staffLink string, portalMail ...string) (status, reason string) {
@@ -235,9 +340,17 @@ func (s *Server) confirmationRequest(ctx context.Context, tok, event, contact, m
 	}
 	var start time.Time
 	var format string
-	if err := s.c.DB.QueryRowContext(ctx, `SELECT starts_at,format FROM bookings WHERE calendar_event_id=$1`, event).Scan(&start, &format); err != nil {
+	var payload sql.NullString
+	if err := s.c.DB.QueryRowContext(ctx, `SELECT b.starts_at,b.format,l.payload_json FROM bookings b LEFT JOIN leads l ON l.id=b.lead_id WHERE b.calendar_event_id=$1`, event).Scan(&start, &format, &payload); err != nil {
 		return "", err
 	}
+	var person leadPayload
+	if payload.Valid {
+		if err := json.Unmarshal([]byte(payload.String), &person); err != nil {
+			return "", err
+		}
+	}
+	words := s.clientWords(ctx, map[string]string{"firm": firm.Name, "first": person.First})
 	location, _, err := s.calendarVideoLink(ctx, tok, event)
 	if err != nil {
 		return "", err
@@ -245,11 +358,11 @@ func (s *Server) confirmationRequest(ctx context.Context, tok, event, contact, m
 	if location == "" {
 		switch format {
 		case "in_person":
-			location = firstNonEmpty(firm.Address, "The firm will confirm the location.")
+			location = firstNonEmpty(firm.Address, "We'll confirm where with you.")
 		case "telephone":
-			location = "The firm will call you."
+			location = "We'll call you."
 		case "video":
-			location = firstNonEmpty(location, "The firm will send the video link.")
+			location = firstNonEmpty(location, "We'll send you the video link.")
 		}
 	}
 	paid := "no charge"
@@ -259,19 +372,34 @@ func (s *Server) confirmationRequest(ctx context.Context, tok, event, contact, m
 	if method == "card" || method == "check" || method == "cash" {
 		paid = money(fee)
 	}
-	text := firm.Name + "\nConsultation Confirmed\nDate and time: " + start.In(loc).Format("Monday, January 2, 2006 at 3:04 PM MST") + " (" + loc.String() + ")\nFormat: " + strings.ReplaceAll(format, "_", " ") + "\nLocation: " + location + "\nAmount paid: " + paid + "."
+	said := strings.ReplaceAll(format, "_", " ")
+	if format == "video" {
+		said = videoWord(words)
+	}
+	greeting := "Hello,"
+	if person.First != "" {
+		greeting = "Hi " + person.First + ","
+	}
+	text := greeting + "\n\n" + words["mail_opening"] + "\n\nDate and time: " + start.In(loc).Format("Monday, January 2, 2006 at 3:04 PM MST") + " (" + loc.String() + ")\nFormat: " + said + "\nLocation: " + location + "\nAmount paid: " + paid + "."
 	if method == "unpaid" {
-		text += "\nThe consultation fee is due. The firm will contact you."
+		text += "\nThe consultation fee is due. We'll contact you about it."
+	}
+	switch {
+	case portal == "created" && portalMail == "sent":
+		text += "\n\nYour sign-in details arrive in a separate email from the firm."
+	case portal == "created":
+		text += "\n\nWe'll help you sign in to our client portal."
+	case portal == portalExisting:
+		text += "\n\nYou can see this matter in our client portal. Sign in with your usual email. If you haven't signed in before, we'll help you."
+	case portal == portalEmailInUse:
+		text += "\n\nWe'll contact you about signing in to our client portal."
+	}
+	text += "\n\n" + words["mail_closing"] + "\n\n" + firm.Name
+	if firm.Phone != "" {
+		text += "\n" + showPhone(firm.Phone)
 	}
 	body := map[string]any{"subject": firm.Name + ": Consultation Confirmed", "text": text, "matter_id": matter, "to_contact_ids": []string{contact}}
-	if portal == "created" {
-		if portalMail == "sent" {
-			body["text"] = text + "\nYour sign-in details arrive in a separate email from the firm."
-		} else {
-			body["text"] = text + "\nThe firm will help you sign in."
-		}
-	}
-	if portal == portalMade || portal == "created" || portal == "conflict" {
+	if portal == portalMade || portal == "created" || portal == "conflict" || portal == portalExisting {
 		body["link_path"] = "/portal/intake/questionnaire?matter_id=" + matter
 	}
 	raw, err := json.Marshal(body)

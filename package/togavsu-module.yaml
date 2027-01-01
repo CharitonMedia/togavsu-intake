@@ -1,7 +1,7 @@
 # Intake: staff phone intake, public intake flow, and questionnaires with uploads.
 id: intake
 name: Intake
-version: "1.0.7"
+version: "1.0.14"
 author: Chariton Media
 homepage: https://github.com/CharitonMedia/togavsu-intake
 license: Same as Togavsu
@@ -11,7 +11,15 @@ container:
   digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
   port: 8080
   events: /events
-network: []
+network:
+  - host_setting: statistics_address
+    port: 443
+    required: false
+    reason: Tell your website statistics that an online intake started or was paid, if you enter a server. It never names the person.
+  - host_setting: statistics_sitemap
+    port: 443
+    required: false
+    reason: Read your website's list of pages, if you enter it, to see which page people came from.
 permissions:
   - scope: profile:read
     reason: Check the client owns the questionnaire send.
@@ -97,13 +105,26 @@ public_pages:
   - path: /booking
   - path: /payment
   - path: /questionnaire
+  - path: /case
+  - path: /api/public/case
+  - path: /api/public/case/answers
+  - path: /today
+  - path: /api/public/today
+  - path: /api/public/same-day
+  - path: /schedule
+  - path: /help
+  - path: /api/public/schedule
   - path: /api/public/questionnaire
+  - path: /api/public/questionnaire/answers
+  - path: /api/public/questionnaire/choice
   - path: /api/public/step
   - path: /api/public/lead
   - path: /api/public/book
   - path: /api/public/pay
   - path: /api/public/slots
   - path: /static/public.js
+  - path: /static/steps.js
+  - path: /static/form-kit.js
   - path: /static/module-card.js
   - path: /static/style.css
   - path: /static/app.js
@@ -120,6 +141,7 @@ public_operations:
   - createContactEmail
   - createContactAddress
   - listContact
+  - listContactEmail
   - createMatter
   - createMatterParty
   - listMatter
@@ -135,6 +157,7 @@ public_operations:
   - createEvent
   - createNote
   - getFirmProfile
+  - sendModuleMail
 staff_operations:
   - adoptIntakeWorkflow
 widgets:
@@ -162,6 +185,11 @@ tabs:
     title: Intake
     placement: home
     path: /home
+  - id: review
+    title: Case to review
+    placement: home
+    path: /review
+    params: [lead]
   - id: questionnaires
     title: Questionnaires
     placement: matter
@@ -204,12 +232,24 @@ layout_pages:
         title: Start a call
       - id: unfinished
         title: Unfinished
+      - id: reviews
+        title: Waiting for your answer
       - id: leads
         title: Calls and leads
       - id: submitted
         title: Submitted questionnaires
       - id: flagged
         title: Flagged answers
+  - id: review
+    title: Case to review
+    panels:
+      - id: person
+        title: Who sent it
+      - id: answers
+        title: Their case
+      - id: decide
+        title: Your decision
+        side: true
   - id: lead
     title: Intake lead
     panels:
@@ -260,6 +300,10 @@ layout_pages:
     panels:
       - id: list
         title: Forms
+      - id: online
+        title: Forms used online
+      - id: review
+        title: Cases you read first
       - id: seed
         title: General intake questionnaire
       - id: module
@@ -287,6 +331,10 @@ layout_pages:
     panels:
       - id: online
         title: Online intake
+      - id: areas
+        title: What clients can ask for help with
+      - id: words
+        title: Words clients read
       - id: fees
         title: Consultation fees
       - id: module
@@ -415,19 +463,58 @@ help:
         4. Open **Intake settings** from Intake home. **Online intake** says whether it's ready or what is missing.
         5. Put a link on your website to your Togavsu address followed by `/p/intake/start`.
 
-        At least one practice area must be active, or visitors are asked to call the firm. Go through the page yourself before you post the link.
+        At least one practice area must be active, or visitors are asked to call the firm.
+
+        ### See what clients see before you open it
+
+        An admin clicks **See what clients see** on Intake home or in Intake settings. Your online intake opens in a new tab, from the first page to the questionnaire, whether or not it's turned on. It shows your real practice areas, fees, and open times. Type made-up details. No card is charged, no time is booked, no one is emailed, and what you typed is deleted within a day. The yellow bar at the top of each page says it's a preview.
+
+        ### Put the pages in your own words
+
+        An admin opens **Intake settings**. **Words clients read** has every heading, introduction, and question on the pages clients see, and the opening and closing of the confirmation email. Write over any of them and press **Save the words**. Clear a box to go back to the words Intake came with.
+
+        Write `{firm}` for your firm's name, `{first}` for the client's first name, `{fee}` and `{emergency_fee}` for your prices, and `{zone}` for your time zone, and Intake fills them in. In **What to expect**, each line is one step, and a step that names a price is left out when you don't charge.
+
+        **What clients can ask for help with** is your practice areas as clients read them. Give one a plainer name or a few words about it, put the ones you want first at the top, or leave one off. **Ask for the other party** shows boxes for that person's name, date of birth, and address, and the name is required. Family law starts with it on. Your practice areas themselves don't change.
+
+        The color of the buttons is **Color of the buttons and marks on the pages clients see**, under Settings on the Intake card in [Administrative > Modules and marketplace](/admin?tab=modules).
 
         ### What a visitor does in online intake
 
-        They give their name, email, phone, and address, pick a practice area, and say what happened. Then they choose in person, telephone, or video, pick a time, and pay by card if the firm charges a fee. Last, they answer the general questionnaire.
+        They give their name, email, phone, and address, pick what they want help with, and can say what happened. Then they choose in person, telephone, or video, pick a time, and pay by card if the firm charges a fee, all on one page. Last, they answer your questionnaire, one part at a time. A follow-up question shows when an answer calls for it. They can go to any part, answers are saved as they type, and they look everything over before sending it.
 
-        A visitor can't pay by check or cash online. When fees are off, the payment step is left out. The questionnaire has no upload questions, because visitors aren't signed in. It tells them to bring documents to the consultation. The client gets a confirmation email with the appointment and what they paid, and separate sign-in details for the portal.
+        Once they book, a new client chooses a password for your client portal and answers the questionnaire there, with their details filled in and boxes for their documents. To keep everyone on the website instead, turn off **New clients choose a portal password right after booking online** on the Intake card. Someone you approved for a same-day visit or after reading their case gets the same page once they pick a time. A returning client answers on the website, or in the portal if that's where they came from.
+
+        A client signed in to the portal can book another visit from **Your questionnaire**. The booking page opens with their name, email, phone, and address filled in, and the new matter goes on the contact they already have. If they type someone else's name, it's treated as a new person. The link shows only while online booking is on.
+
+        If you count your website's visitors in Umami, fill in **Website statistics server**, your website's ID there and your website's sitemap on the Intake card. It's then told when an online intake starts and when one is paid, and never who it was. To count which page someone came from, end its link to the booking page with `#from=` and the first 24 characters of the SHA-256 of that page's path.
+
+        To leave out the question about who else is involved, turn off **Ask people booking online who else is involved** on the Intake card. To let people skip what they need help with, name a practice area under **Practice area, by name, for people booking online who don't say what they need**.
+
+        If they miss a required question, the page comes back with their answers kept and the missed question marked.
+
+        When someone with the same name and email is already a contact, the new matter goes on that contact, so a client who already signs in to the portal sees it there. Admins get a notice to check that it's them. The matter has a note with the phone and address they typed, because their contact isn't changed.
+
+        A visitor can't pay by check or cash online. When fees are off, the payment step is left out. On the website the questionnaire has no upload questions, because visitors aren't signed in. It tells them to bring documents to the consultation. The client gets a confirmation email with the appointment and what they paid, and separate sign-in details for the portal.
 
         ### Which appointment times are offered
 
         Times come from the firm's calendar, with busy times left out. By default a standard consult is 30 minutes, between 9 a.m. and 5 p.m., from the 5th business day on, up to 34 days out. An emergency consult is 60 minutes, within 4 days.
 
+        To show fewer times, turn on **Show online times one after another, a consult apart**. A 30-minute consult is then offered every half hour, starting where your calendar opens up.
+
         An admin changes these on the Intake card under [Administrative > Modules and marketplace](/admin?tab=modules), such as **Standard consults start on business day**, **Standard consult length (minutes)**, and **Consult workday start hour**. An all-day calendar event titled "Video only" makes that day video only. To block a day, put a busy event on the calendar.
+
+        To have every other all-day entry close its day, such as a vacation or a trial, turn on **An all-day calendar entry closes the day to new consults**. List entries that shouldn't, such as a birthday, under **All-day entries that don't close the day**. To keep a client from booking an emergency an hour from now, set **Hours of notice for an emergency consult booked online**. Staff on the phone can still book sooner.
+
+        ### Approve same-day visits yourself
+
+        Turn on **No one books today online until the firm approves it** on the Intake card. No time today is then shown or taken online, emergencies included, and it's checked again before the card is charged. Staff can still book today by phone.
+
+        Someone who needs to meet soon sees your phone number and an **Ask for today** button when today has an open time. Asking costs them nothing. Admins get a notice and an email at once, and the request shows on Intake home under **Waiting for your answer**.
+
+        - **Approve and send the link** opens a matter and emails them a link to pick a time today and pay. It stops working at midnight.
+        - **Decline** sends nothing, so let them know yourself. They can still pick another day online.
 
         ### Deal with a web booking that wasn't finished
 
@@ -449,9 +536,9 @@ help:
 
         ### If online intake or payment stops working
 
-        - "Public intake is unavailable. Call the firm to arrange a consultation.": **Public intake flow on** isn't ticked, or no practice area is active. **Intake settings** says which.
+        - "We aren't booking online right now.": **Public intake flow on** isn't ticked, or no practice area is active. **Intake settings** says which.
         - "No times available. Choose another format.": the calendar is full, or the booking days and hours are too tight.
-        - "This page expired. Go back to the start and try again.": the visitor waited too long between steps, 30 minutes by default.
+        - "This page was open for a while": the visitor waited too long between steps, 30 minutes by default.
         - Cards keep failing: admins get a payment outage notice. Check LawPay in [Administrative > Payments](/admin?tab=payments).
 
         A visitor told "do not pay again" may or may not have been charged. Don't take another card. Look at the entry under **Unfinished**: if the card was approved, finish the booking for them. If it has no final answer, an admin checks LawPay first, as in "When a card has no final answer".
@@ -499,13 +586,13 @@ help:
 
         In the portal, the client opens **Your questionnaire**. Answers save as they go, so they can stop and come back. They must press **Submit questionnaire** at the end, or it stays "Waiting for your answers" on your side. They can change answers and submit again later.
 
-        Uploads can be PDF, JPG, or PNG files of up to 10 MB each. An admin changes that with **Allowed upload extensions** and **Upload size limit (MB)** in Intake's settings. "The file is too large." means the client needs a smaller file, or can send it on the portal's Documents tab.
+        Uploads can be PDF, JPG, or PNG files of up to 10 MB each. An admin changes that with **Allowed upload extensions** and **Upload size limit (MB)** in Intake's settings. List any types you take, such as `pdf, docx, jpg, heic, mp4, zip`. Programs are always refused. A large file goes in parts, and the page shows how much has gone. The firm's own **Largest upload** limit under Administrative > Files also applies, 2 GB unless an admin changes it. "The file is larger than the firm takes" means the client needs a smaller file, or can send it on the portal's Documents tab.
     - id: forms
       title: Forms and questionnaires
       keywords: [form, questionnaire, upload, SSN, form builder, edit questions, custom form, new form, add question, change intake form, conditional question, copy form, archive form, flag rule, required question, track, screen]
       covers: [/modules/intake/tabs/forms]
       body: |
-        **Intake forms** is where an admin builds the firm's questionnaires. Attorneys and staff can read and preview forms, but only admins can change them. Intake comes with one general intake questionnaire, which online intake also uses. A form is made of tracks, each track has screens, and each screen has questions.
+        **Intake forms** is where an admin builds the firm's questionnaires. Attorneys and staff can read and preview forms, but only admins can change them. Intake comes with one general intake questionnaire, which online intake uses until you pick your own. A form is made of tracks, each track has screens, and each screen has questions.
 
         ### Make or change a questionnaire form
 
@@ -516,6 +603,22 @@ help:
         5. Press **Create form** or **Save new version**.
 
         Nothing is saved until you press that last button. Check it with the **Staff**, **Client**, and **Public** previews. Answers you type in a preview aren't saved.
+
+        ### Pick the form people answer online
+
+        On **Intake forms**, **Forms used online** lists your practice areas. Pick a form beside each one and press **Save**. Someone who books online and asks for that kind of help answers that form, one section at a time. **Any other area** covers the areas with no form of their own.
+
+        One kind of help can mean several forms: a business client may be starting an LLC or a nonprofit. Under **Choices before the questions**, open the practice area and write what the client reads, a few more words if you like, and the form each one leads to. After booking, the client ticks what they need and gets the questions for it. Someone who ticks two gets one questionnaire with the questions of both, and anything the two share is asked once. Staff see it under both names, and it is listed with your archived forms. Someone whose kind of help has neither a form nor choices picks from every choice you offer, or **None of these**, which leads to the general questionnaire. To leave **None of these** out, turn off **also offer None of these** on the Intake card. A client who closes the page before choosing is asked again in the portal.
+
+        To see it as a client does, press **See what clients see** on the Intake home page.
+
+        ### Read a case before you offer a time
+
+        For some kinds of help you may want to read the case first. On **Intake forms**, open the practice area under the part about reading cases first and pick the form people fill in. They send their case, get an email that it arrived, and wait. You accept or decline from Intake home. Someone you accept gets a link to pick a time for a free consultation. Someone you decline gets your words for declining, unless you untick the box beside **Decline**. You can also write a page with other places to turn: {help} in those words becomes its address.
+
+        If those people have a deadline, such as time to appeal a decision, save the form first, then pick the date question it runs from. Under **How long they have**, write `120 days`, or one answer on each line, such as `Regional Office = 1 year`, and pick the question those answers belong to. Cases that run out first go to the top of your list, marked **Deadline passed**, **Critical**, **Urgent**, **Soon**, or **In time**. **Check the deadline** means their answers don't say. It's an estimate from what they typed, so check it against their papers. They never see it. The Intake card sets how many days count as critical, urgent, and soon.
+
+        Forms are for information a person can give on a website. Document questions are left out online, because visitors aren't signed in.
 
         ### What happens to questionnaires already sent
 
@@ -541,7 +644,7 @@ help:
       keywords: [intake settings, consultation length, default attorney, referral source list, country code, billing type, booking rules, office hours, video host, page size, set up intake, hourly or flat]
       covers: [/modules/intake/tabs/settings]
       body: |
-        **Intake settings**, linked from Intake home, shows how intake is set up: whether online intake is ready, whether consultation fees are on, and the two prices. You can't change anything on that page. An admin changes the numbers in two places.
+        **Intake settings**, linked from Intake home, shows how intake is set up: whether online intake is ready, whether consultation fees are on, and the two prices. An admin also writes the words clients read there, and the list of what they can ask for help with. The numbers are changed in two places.
 
         ### Change consultation fees
 
@@ -574,10 +677,11 @@ help:
         Staff can mark an approved attempt or a card processing rejection resolved on the Leads list or with POST /m/intake/api/leads/{id}/resolve. This records the resolving staff member; it does not alter the payment or booking. A card processing rejection means no charge was sent; the lead can try a fresh card. Pending payments must be recovered with the same key.
         Open a phone handoff on the Intake lead tab, or GET /m/intake/api/leads/{id}. Linked phone modules call intake.handoff.v1/start_from_call through the core broker.
         Every action on an Intake screen is a JSON endpoint under `/m/intake/api/`, including GET `/api/phone-intake/options` (the practice areas, referral sources, situation length and default booking attorney the call form offers), POST `/api/phone-intake`, GET `/api/phone-intake/{id}`, POST `/api/phone-intake/{id}/portal-retry` (alias `/api/calls/{id}/portal`), GET `/api/slots`, GET `/api/payment-methods`, GET `/api/home` (use next_cursor as cursor for older calls and leads), and GET `/api/widget/week`. List their request and response schemas at `/m/intake/api/openapi.json`. Send Idempotency-Key or idempotency_key for a phone intake and keep that key on retries.
-        Public: POST /m/intake/api/public/lead, /book, /pay and /questionnaire; GET /m/intake/api/public/slots. Carry step_token and csrf on each action. Plain forms also carry the core csrf field and module_csrf. Fees and receipt amounts come from core. Every card request needs the amount the caller reviewed. Staff send quoted_standard_cents or quoted_emergency_cents for the chosen fee type, read from GET /m/intake/api/payment-methods. Public callers send amount_cents from the payment page. This applies to JSON and forms, including retries. A missing quote returns 400 validation. A changed quote returns 409 consult_fee_changed with amount_cents and enabled; review those terms and confirm again before paying.
-        Forms: GET/POST /m/intake/api/forms; GET/POST /m/intake/api/forms/{id}; POST /m/intake/api/forms/{id}/versions, /copy and /archive; GET /m/intake/api/forms/{id}/preview?audience=staff|client|public. Create, copy and new versions accept an Idempotency-Key header or idempotency_key body field. Reusing a key returns the first result; changed details return 409.
+        Preview of the public pages (admins only): POST /m/intake/api/public-preview answers `url` and `expires_at`. Open the url, or send its step_token to the public endpoints below; they check the details and save, charge, book and email nothing.
+        Public: POST /m/intake/api/public/lead, /book, /pay, /questionnaire/choice, /questionnaire/answers and /questionnaire; GET /m/intake/api/public/slots. Carry step_token and csrf on each action. Plain forms also carry the core csrf field and module_csrf. Fees and receipt amounts come from core. Every card request needs the amount the caller reviewed. Staff send quoted_standard_cents or quoted_emergency_cents for the chosen fee type, read from GET /m/intake/api/payment-methods. Public callers send amount_cents from the payment page. This applies to JSON and forms, including retries. A missing quote returns 400 validation. A changed quote returns 409 consult_fee_changed with amount_cents and enabled; review those terms and confirm again before paying.
+        Forms: GET/POST /m/intake/api/forms; GET/POST /m/intake/api/forms/{id}; POST /m/intake/api/forms/{id}/versions, /copy and /archive; GET /m/intake/api/forms/{id}/preview?audience=staff|client|public. GET/POST /m/intake/api/online-forms and /m/intake/api/online-choices read and set what people who book online answer. Create, copy and new versions accept an Idempotency-Key header or idempotency_key body field. Reusing a key returns the first result; changed details return 409.
         Questionnaires: GET/POST /m/intake/api/matters/{matter_id}/questionnaires; GET /m/intake/api/sends lists the open questionnaires you can see (add matter_id for one matter; a client sees only their own); POST /m/intake/api/sends; GET /m/intake/api/sends/{id}; POST /m/intake/api/sends/{id}/autosave, /answers and /submit; GET/POST /m/intake/api/sends/{id}/answers/{question_id}; POST /m/intake/api/matters/{matter_id}/request-details. A saved request appears as details_requests on the send and in the client's questionnaire until the client resubmits. Editing one answer is staff only. Clients use autosave and submit. Send accepts an Idempotency-Key header or idempotency_key body field and send_again confirmation.
-        Documents: POST /m/intake/api/sends/{id}/uploads (multipart file and question_id); DELETE /m/intake/api/sends/{id}/uploads/{upload_id} or /m/intake/api/uploads/{id}. GET /m/intake/api/home lists submitted sends and flagged answers with client and matter names.
+        Documents: in parts, POST /m/intake/api/sends/{id}/uploads/parts (question_id, file_name, size_bytes), then POST /m/intake/api/sends/{id}/uploads/parts/{upload_id}?offset=next_offset with up to part_size_bytes of the file as the body until it is all sent, then POST /m/intake/api/sends/{id}/uploads/parts/{upload_id}/finish. A file up to 100 MB can go in one POST /m/intake/api/sends/{id}/uploads (multipart file and question_id); DELETE /m/intake/api/sends/{id}/uploads/{upload_id} or /m/intake/api/uploads/{id}. GET /m/intake/api/home lists submitted sends and flagged answers with client and matter names.
         Screen layouts: GET /m/intake/api/layouts/{page} reads your arrangement of an Intake screen (page is home, lead, phone, call, questionnaires, forms, form, answers or settings). POST /m/intake/api/layouts/{page}/panels/{panel}/{op} moves, hides or shows a panel; op is hide, show, up, down, side or main, and the optional past field names the shown panel it moves past. POST /m/intake/api/layouts/{page}/setups saves a setup with name and default. POST /m/intake/api/layouts/{page}/setups/{setup_id}/apply, /default, /rename (with name) and /overwrite open, set as default, rename and replace a saved setup; DELETE /m/intake/api/layouts/{page}/setups/{setup_id} deletes one. POST /m/intake/api/layouts/{page}/reset resets to a setup_id, or to your default setup when it is empty. POST /m/intake/api/layouts/{page}/role-layout with role saves the starting layout for a role; only admins can do that. Each answer is the arrangement after the change. To retry a change after a lost answer, send the same Idempotency-Key header; the change is made once.
         Retry a phone intake with its original caller and matter details and the same idempotency key. Booking choices may change before the keyed calendar write. When an unfinished intake belongs to another staff member, any attorney, staff member or admin can take it over by submitting that retry to `/m/intake/api/phone-intake`, whatever its payment method; ownership changes are audited with the previous principal, the new principal and time. An intake that stopped after some records were made can be taken over too: core moves its saved requests to the new person, so the retry returns the records already made and makes no second contact, matter, event or payment. If the answer is `workflow_adoption_card_pending`, a card attempt has no final answer: for built-in LawPay an admin records what LawPay shows (below); for another processor the intake stays with the person who sent it. If it is `workflow_adoption_refused`, the intake stays with its owner: ask the staff member who started it, or an admin, to retry it with the same details. If it is `workflow_adoption_busy`, wait a minute and retry. Do not pay again.
         A built-in LawPay card with no final answer (admins only): check LawPay, then POST `/m/intake/api/phone-intake/unfinished/{id}/card-outcome` for a staff intake or `/m/intake/api/leads/{id}/card-outcome` for a public lead, with `outcome` `no_charge`, or `charged` and `lawpay_transaction_id`. Unfinished entries show `can_record_card_outcome`; GET `/m/intake/api/lead-cards` lists the public leads. After `no_charge` the old token is refused; finish with a new payment_token or another method under the same key. After `charged` send no token: finishing records one card payment with that ID as its reference. Finish a public lead with a confirmed charge with POST `/m/intake/api/leads/{id}/finish-booking`, optionally with a new `date` and `time`. The same outcome sent again answers `replayed` true; a different one answers 409 `card_outcome_recorded`; an ID already on another payment answers 409 `transaction_in_use`.
@@ -651,6 +755,14 @@ settings:
     label: Emergency consult window (days)
     type: int
     default: "4"
+  - key: emergency_notice_hours
+    label: Hours of notice for an emergency consult booked online
+    type: int
+    default: "0"
+  - key: same_day_approval
+    label: No one books today online until the firm approves it. People who need today ask first
+    type: bool
+    default: "false"
   - key: emergency_duration_minutes
     label: Emergency consult length (minutes)
     type: int
@@ -659,10 +771,50 @@ settings:
     label: Booking grid (minutes)
     type: int
     default: "15"
+  - key: times_back_to_back
+    label: Show online times one after another, a consult apart, instead of at every step of the booking grid
+    type: bool
+    default: "false"
+  - key: public_address_required
+    label: People booking online must give a street address and ZIP code
+    type: bool
+    default: "false"
+  - key: public_asks_others
+    label: Ask people booking online who else is involved
+    type: bool
+    default: "true"
+  - key: password_after_booking
+    label: New clients choose a portal password right after booking online, then answer your questions and add documents in the portal
+    type: bool
+    default: "true"
+  - key: area_when_unsure
+    label: Practice area, by name, for people booking online who don't say what they need. Empty means everyone has to choose
+    type: string
+    default: ""
+  - key: offer_general_questions
+    label: When people booking online pick from your questionnaires, also offer None of these, with the general questionnaire
+    type: bool
+    default: "true"
   - key: video_day_title
-    label: All-day calendar title that marks a video-only day
+    label: Words in an all-day calendar entry's title that mark a video-only day
     type: string
     default: "Video only"
+  - key: all_day_closes
+    label: An all-day calendar entry closes the day to new consults
+    type: bool
+    default: "false"
+  - key: all_day_open_titles
+    label: All-day entries that don't close the day (titles, separated by commas)
+    type: string
+    default: ""
+  - key: consult_event_title
+    label: Calendar title for a consultation ({client} and {format} are filled in)
+    type: string
+    default: "Consult"
+  - key: consult_event_details
+    label: Put the client's phone, email, kind of help and your address on the consultation's calendar entry
+    type: bool
+    default: "false"
   - key: payment_outage_hours
     label: Payment outage watch (hours)
     type: int
@@ -695,6 +847,26 @@ settings:
     label: Public step token lifetime (minutes)
     type: int
     default: "30"
+  - key: review_link_days
+    label: Days a link to pick a time lasts after you accept a case
+    type: int
+    default: "30"
+  - key: review_critical_days
+    label: A case is critical when its deadline is this many days away or less
+    type: int
+    default: "14"
+  - key: review_urgent_days
+    label: A case is urgent when its deadline is this many days away or less
+    type: int
+    default: "30"
+  - key: review_soon_days
+    label: A case's deadline is soon when it is this many days away or less
+    type: int
+    default: "90"
+  - key: free_consults_per_week
+    label: Free consultations a week for people whose cases you read first. 0 means no limit
+    type: int
+    default: "0"
   - key: abandoned_booking_minutes
     label: Minutes with no activity before an unbooked public calendar request counts as abandoned
     type: int
@@ -703,6 +875,30 @@ settings:
     label: Public terms consent version
     type: string
     default: "1.0"
+  - key: terms_url
+    label: Terms of service web address (https; shown on the public pages and beside the consent box)
+    type: string
+    default: ""
+  - key: privacy_url
+    label: Privacy policy web address (https; shown on the public pages and beside the consent box)
+    type: string
+    default: ""
+  - key: client_page_color
+    label: Color of the buttons and marks on the pages clients see, such as #9b5530. Leave it empty to use your client portal's color
+    type: string
+    default: "#9b5530"
+  - key: statistics_address
+    label: Website statistics server (Umami), such as stats.example.com. It's told when an online intake starts and when one is paid, never who. Leave it empty for none
+    type: string
+    default: ""
+  - key: statistics_site_id
+    label: Your website's ID in those statistics
+    type: string
+    default: ""
+  - key: statistics_sitemap
+    label: Your website's sitemap, such as https://example.com/sitemap.xml, to count which page people came from
+    type: string
+    default: ""
 notifications:
   - kind: followup
     label: Intake follow-up

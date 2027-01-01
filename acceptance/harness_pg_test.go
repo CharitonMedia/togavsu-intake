@@ -40,6 +40,7 @@ type kit struct {
 	modToken          string
 	modCore           string
 	coreHTTP          *http.Client // optional loopback core transport fault injection
+	web               *http.Client // stands in for servers outside Togavsu
 	publicRequestStep func(string) // observe the current core-signed public request in tests
 	frameCSRF         sync.Map     // real frame GET headers, in memory only
 	srv               *intake.Server
@@ -86,7 +87,7 @@ func newKitAt(t *testing.T, now time.Time) *kit {
 		k.modToken = m.Token
 		k.modCore = m.CoreURL
 		cfg := intake.Config{Core: m.CoreURL, Token: m.Token, WebhookSecret: m.WebhookSecret, DB: m.DB,
-			SkewSeconds: 300, Log: log.New(k.logs, "", 0), HTTP: k.coreHTTP}
+			SkewSeconds: 300, Log: log.New(k.logs, "", 0), HTTP: k.coreHTTP, Web: k.web}
 		if k.clock != nil {
 			cfg.Now = func() time.Time { return *k.clock }
 		}
@@ -244,6 +245,9 @@ func (k *kit) doTok(u *coretest.User, tok, method, path string, body any, hdr ..
 		pairs := []string{"Content-Type", w.FormDataContentType(), "X-CSRF-Token", csrf}
 		pairs = append(pairs, hdr...)
 		return u.Raw(method, p, buf.Bytes(), pairs...)
+	}
+	if raw, ok := body.([]byte); ok {
+		return u.Raw(method, p, raw, append([]string{"Content-Type", "application/octet-stream", "X-CSRF-Token", csrf}, hdr...)...)
 	}
 	// Use the real module-scoped frame token for session writes. The raw
 	// browser regression separately uses only the rendered hidden csrf field.

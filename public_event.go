@@ -44,6 +44,13 @@ func (s *Server) publicCalendarEvent(ctx context.Context, lead string, start, en
 	if err != nil {
 		return "", err
 	}
+	details, err := s.leadConsult(ctx, lead)
+	if err != nil {
+		return "", err
+	}
+	if err := s.describeConsult(ctx, "", request, details, format); err != nil {
+		return "", err
+	}
 	tx, err := s.c.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
@@ -79,13 +86,36 @@ func (s *Server) publicCalendarEvent(ctx context.Context, lead string, start, en
 		id = sql.NullString{String: eventID, Valid: true}
 	}
 
+	// The wording Intake last gave the entry, when it was made or moved.
+	var made, moved string
+	sent, again := map[string]any{}, map[string]any{}
+	if err := s.c.DB.QueryRowContext(ctx, `SELECT create_json,update_json FROM lead_calendar_requests WHERE lead_id=$1`, lead).Scan(&made, &moved); err != nil && err != sql.ErrNoRows {
+		return "", err
+	}
+	for _, raw := range []string{made, moved} {
+		if raw == "" {
+			continue
+		}
+		if err := json.Unmarshal([]byte(raw), &sent); err != nil {
+			return "", err
+		}
+	}
+	if moved != "" {
+		if err := json.Unmarshal([]byte(moved), &again); err != nil {
+			return "", err
+		}
+	}
+
 	last, err := s.recoverCalendarMove(ctx, lead, id.String)
 	if err != nil {
 		return "", err
 	}
 	body := map[string]any{"starts_at": start.UTC().Format(time.RFC3339), "ends_at": end.UTC().Format(time.RFC3339)}
 	var current struct {
-		Video map[string]any `json:"video"`
+		Title    string         `json:"title"`
+		Location string         `json:"location"`
+		Notes    string         `json:"notes"`
+		Video    map[string]any `json:"video"`
 	}
 	if err = s.call(ctx, http.MethodGet, "/api/v1/calendar-events/"+url.PathEscape(id.String), "", nil, &current); err != nil {
 		return "", err
@@ -99,6 +129,17 @@ func (s *Server) publicCalendarEvent(ctx context.Context, lead string, start, en
 	}
 	if patch, change := ownedVideoPatch(last, current.Video, desired); change {
 		body["video"] = patch
+	}
+
+	// A new time can come with a new way to meet, so the wording follows it, unless
+	// someone at the firm has reworded the entry since.
+	for field, now := range map[string]string{"title": current.Title, "location": current.Location, "notes": current.Notes} {
+		was, _ := sent[field].(string)
+		want, _ := request[field].(string)
+		// Wording sent with an earlier move goes with each later one, so it stays on record.
+		if _, kept := again[field]; now == was && (want != was || kept) {
+			body[field] = want
+		}
 	}
 
 	raw, _ := json.Marshal(body)

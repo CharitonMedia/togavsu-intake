@@ -226,7 +226,7 @@ func TestPass5PublicPortalInvitation(t *testing.T) {
 				t.Fatal(mails[0])
 			}
 			if scenario == "skipped" || scenario == "failed" {
-				if strings.Contains(mails[0], "sign-in details arrive") || !strings.Contains(mails[0], "The firm will help you sign in.") {
+				if strings.Contains(mails[0], "sign-in details arrive") || !strings.Contains(mails[0], "We'll help you sign in to our client portal.") {
 					t.Fatal(mails[0])
 				}
 			}

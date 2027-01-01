@@ -236,7 +236,7 @@ func TestPass2Fix1PublicExpiredForms(t *testing.T) {
 				status = 401
 			}
 			page := k.want(p.browser("POST", "", &f), status)
-			if !strings.Contains(page.Body, "This page expired. Go back to the start and try again.") || !strings.Contains(page.Body, `href="/p/intake/start"`) || !strings.Contains(page.Body, `href="/p/intake/static/style.css"`) {
+			if !strings.Contains(page.Body, "Please start again.") || !strings.Contains(page.Body, `href="/p/intake/start"`) || !strings.Contains(page.Body, `<body class="public"`) {
 				t.Fatal(page.Body)
 			}
 		})
@@ -281,7 +281,7 @@ func TestPass2Fix1PublicUnsetDuringCharge(t *testing.T) {
 	transport.beforeCharge = func() { k.coreFees(true, "", 42700) }
 	transport.armed.Store(true)
 	page := k.want(p.browser("POST", "", &f), 200)
-	if !strings.Contains(page.Body, "The firm will contact you about the consultation fee.") || strings.Contains(page.Body, "Admin") || k.matters() != beforeM+1 || len(k.LawPay.Charges()) != 0 || k.moduleString(`SELECT fee_status FROM leads WHERE id=$1`, lead) != "fee due" {
+	if !strings.Contains(page.Body, "we&#39;ll contact you about the consultation fee.") || strings.Contains(page.Body, "Admin") || k.matters() != beforeM+1 || len(k.LawPay.Charges()) != 0 || k.moduleString(`SELECT fee_status FROM leads WHERE id=$1`, lead) != "fee due" {
 		t.Fatal(page.Body)
 	}
 }

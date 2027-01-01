@@ -244,7 +244,7 @@ func (s *Server) deliverQuestionnaire(ctx context.Context, v viewer, id, matter,
 		case readErr != nil || email == "":
 			message = "The questionnaire was saved, but this client has no portal access. Add an email address to their contact and give them portal access."
 		default:
-			if grantErr := s.grantPortal(ctx, v.Token, id+":questionnaire-portal", contact, email); grantErr != nil {
+			if _, grantErr := s.staffPortal(ctx, v.Token, id+":questionnaire-portal", contact, email); grantErr != nil {
 				message = "The questionnaire was saved, but Intake could not make this client's portal access. Ask an admin to grant access or approve Intake's client access permission."
 			} else {
 				err = s.call(ctx, http.MethodGet, "/api/v1/client-access?contact_id="+url.QueryEscape(contact), v.Token, nil, &access)

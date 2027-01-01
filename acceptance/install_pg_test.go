@@ -14,7 +14,7 @@ import (
 // moduleTables is every table and view the spec's data section names.
 var moduleTables = []string{
 	"forms", "form_versions", "triage_maps", "disqualifier_rules", "form_sends", "answers", "answer_edits",
-	"leads", "intake_calls", "bookings", "uploads", "received_events", "public_rate_hits", "intake_summary", "identifier_copies",
+	"leads", "intake_calls", "bookings", "uploads", "received_events", "public_rate_hits", "intake_summary", "identifier_copies", "online_forms", "review_areas", "review_area_details", "lead_password_links", "case_reviews", "same_day_requests",
 }
 
 type permission struct {
@@ -66,8 +66,8 @@ func TestMODITK01Install(t *testing.T) {
 	for _, p := range k.permissions() {
 		perms[p.Scope] = p
 	}
-	if len(perms) != len(m.Permissions) {
-		t.Fatalf("%d permissions listed, the manifest asks %d", len(perms), len(m.Permissions))
+	if asked := len(m.Permissions) + len(m.Network); len(perms) != asked {
+		t.Fatalf("%d permissions listed, the manifest asks %d", len(perms), asked)
 	}
 	tab := html.UnescapeString(k.Admin.Must(http.StatusOK, "GET", "/admin?tab=modules", nil).Body)
 	var noReason []string
