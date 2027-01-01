@@ -16,7 +16,7 @@ import (
 // sections by this markup. Each section of the public one is kept as the visitor leaves it.
 
 func sectionOpen(sc forms.Screen) string {
-	return fmt.Sprintf(`<section class="form-step" data-step="%s" data-title="%s">`, html.EscapeString(sc.ID), html.EscapeString(sc.Title))
+	return fmt.Sprintf(`<section class="form-step" data-step="%s">`, html.EscapeString(sc.ID))
 }
 
 const stepNav = `<div class="step-nav" hidden><p class="step-problem problem" role="alert"></p><button type="button" class="quiet" data-go="back">Back</button> <button type="button" data-go="next">Continue</button></div>`
