@@ -68,6 +68,8 @@ type leadPayload struct {
 	Phone         string        `json:"phone"`
 	Situation     string        `json:"situation"`
 	Others        []string      `json:"others"`
+	// Free is set when the firm accepted the case after reading it.
+	Free bool `json:"free_consult,omitempty"`
 }
 
 func (s *Server) publicStart(w http.ResponseWriter, r *http.Request) {
@@ -210,12 +212,21 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	review, err := s.reviewAreaFor(r.Context(), str(m, "practice_area_id"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	step, nextPage := "lead", "booking"
+	if review != nil {
+		step, nextPage, payload.Emergency = stepReview, "case", false
+	}
 	if preview := previewNonce(r.Context()); preview != "" {
-		if err := s.savePreview(r.Context(), preview, "lead", str(m, "practice_area_id"), payload); err != nil {
+		if err := s.savePreview(r.Context(), preview, step, str(m, "practice_area_id"), payload); err != nil {
 			s.fail(w, r, err)
 			return
 		}
-		s.previewNext(w, r, "booking")
+		s.previewNext(w, r, nextPage)
 		return
 	}
 	payloadJSON, err := json.Marshal(payload)
@@ -223,18 +234,21 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	id, err := s.correctLead(r, st, str(m, "lead_id"), version, str(m, "practice_area_id"), string(payloadJSON))
+	id, err := s.correctLead(r, st, str(m, "lead_id"), version, str(m, "practice_area_id"), string(payloadJSON), review != nil)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	if id != "" {
-		s.leadRecorded(w, r, id)
+		s.leadRecorded(w, r, id, nextPage)
 		return
 	}
 	id = newID()
 	_, err = s.c.DB.ExecContext(r.Context(), `WITH born AS (INSERT INTO continuation_births(workflow_key) VALUES ('public:' || $1)) INSERT INTO leads (id,nonce,source,step_reached,consent_version,consent_ip,consent_user_agent,practice_area_id,payload_json,created_at,updated_at)
- VALUES ($1,$2,'public','lead',$3,$4,$5,NULLIF($6,''),$7,$8,$8)`, id, st.Nonce, version, clientIP(r), r.UserAgent(), str(m, "practice_area_id"), string(payloadJSON), s.now())
+ VALUES ($1,$2,'public',$9,$3,$4,$5,NULLIF($6,''),$7,$8,$8)`, id, st.Nonce, version, clientIP(r), r.UserAgent(), str(m, "practice_area_id"), string(payloadJSON), s.now(), step)
+	if err == nil && review != nil {
+		err = s.startReview(r.Context(), id, review)
+	}
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -243,13 +257,13 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.leadRecorded(w, r, id)
+	s.leadRecorded(w, r, id, nextPage)
 }
 
 // correctLead keeps one lead for a visitor who changes their details before paying. Once a
 // payment has been tried, those details stay with it: a changed visit is a new lead, and
-// gives up the time the first one held.
-func (s *Server) correctLead(r *http.Request, st modulekit.StepToken, id, version, area, payload string) (string, error) {
+// gives up the time the first one held. So is a visit whose case the firm reads first.
+func (s *Server) correctLead(r *http.Request, st modulekit.StepToken, id, version, area, payload string, readFirst bool) (string, error) {
 	if id == "" {
 		return "", nil
 	}
@@ -269,7 +283,7 @@ func (s *Server) correctLead(r *http.Request, st modulekit.StepToken, id, versio
 	if charged {
 		return "", conflictErr("payment_continuation_pending", "This visit is already being finished with the details you gave first. Retry the payment step; do not pay again.", nil)
 	}
-	if tried {
+	if tried || readFirst || withFirm(lead.Step) {
 		return "", s.releaseSlot(r.Context(), id)
 	}
 	res, err := s.c.DB.ExecContext(r.Context(), `UPDATE leads SET consent_version=$2,consent_ip=$3,consent_user_agent=$4,practice_area_id=NULLIF($5,''),payload_json=$6,updated_at=$7 WHERE id=$1 AND step_reached IN ('lead','booking')`, id, version, clientIP(r), r.UserAgent(), area, payload, s.now())
@@ -283,7 +297,7 @@ func (s *Server) correctLead(r *http.Request, st modulekit.StepToken, id, versio
 }
 
 // leadRecorded answers a recorded lead with the token for its next step.
-func (s *Server) leadRecorded(w http.ResponseWriter, r *http.Request, id string) {
+func (s *Server) leadRecorded(w http.ResponseWriter, r *http.Request, id, nextPage string) {
 	next, err := s.rotateLead(r.Context(), id)
 	if err != nil {
 		s.fail(w, r, err)
@@ -295,10 +309,10 @@ func (s *Server) leadRecorded(w http.ResponseWriter, r *http.Request, id string)
 		return
 	}
 	if wantsPage(r) != "" {
-		s.publicRedirect(w, r, "booking", id, next)
+		s.publicRedirect(w, r, nextPage, id, next)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"lead_id": id, "step_token": next, "csrf": csrf, "recorded_before_payment": true})
+	writeJSON(w, http.StatusCreated, map[string]any{"lead_id": id, "step_token": next, "csrf": csrf, "recorded_before_payment": true, "next": nextPage})
 }
 
 func (s *Server) publicBook(w http.ResponseWriter, r *http.Request) {
@@ -348,6 +362,10 @@ func (s *Server) publicBook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if withFirm(lead.Step) {
+		s.fail(w, r, unprocessable("The firm reads your case before it sets a time.", nil))
+		return
+	}
 	if lead.Step != "lead" && lead.Step != "booking" {
 		s.fail(w, r, conflictErr("step_claimed", "This booking is already being processed.", nil))
 		return
@@ -387,7 +405,7 @@ func (s *Server) publicBook(w http.ResponseWriter, r *http.Request) {
 	if track := str(m, "track"); track != "" {
 		p.Track = track
 	}
-	p.Date, p.Time, p.Format, p.Emergency = date, clock, format, truth(m, "emergency")
+	p.Date, p.Time, p.Format, p.Emergency = date, clock, format, truth(m, "emergency") && !p.Free
 	p.Format, p.Attorney, err = s.bookingChoice(r.Context(), "", date, format, str(m, "attorney_user_id"))
 	if err != nil {
 		s.fail(w, r, err)
@@ -429,7 +447,7 @@ func (s *Server) publicBook(w http.ResponseWriter, r *http.Request) {
 	}
 	nextPage := "payment"
 	if wantsPage(r) != "" {
-		fees, err := s.consultFees(r.Context(), "")
+		fees, err := s.publicFees(r.Context(), p)
 		if err != nil {
 			s.fail(w, r, err)
 			return
@@ -617,7 +635,7 @@ func (s *Server) payPublic(ctx context.Context, lead leadRow, p leadPayload, m m
 		fee = terms.Fee
 		feesEnabled = terms.Method != "none"
 	} else if !hadCard {
-		fees, feeErr := s.consultFees(ctx, "")
+		fees, feeErr := s.publicFees(ctx, p)
 		if feeErr != nil {
 			return nil, feeErr
 		}
@@ -761,51 +779,79 @@ func (s *Server) payPublic(ctx context.Context, lead leadRow, p leadPayload, m m
 	return out, resultErr
 }
 
+// openPublicMatter opens a visitor's contact and matter, or finds the ones an earlier try
+// opened, and answers the contact.
+func (s *Server) openPublicMatter(ctx context.Context, lead leadRow, p *leadPayload) (string, error) {
+	phone, err := normalizeE164(p.Phone)
+	if err != nil {
+		return "", err
+	}
+	opened, err := s.openingDate(ctx, "", "public:"+lead.ID)
+	if err != nil {
+		return "", err
+	}
+	contact, returning, err := s.publicContact(ctx, lead, *p)
+	if err != nil {
+		return "", err
+	}
+	if !returning {
+		if err := s.saveContactDetails(ctx, lead, *p, contact, phone); err != nil {
+			return "", err
+		}
+	}
+	matter, err := s.createMatter(ctx, "", lead.ID+":matter", strings.TrimSpace(p.First+" "+p.Last), areaOf(lead), opened)
+	if err != nil {
+		return "", err
+	}
+	p.MatterID = matter.ID
+	resumePayload, err := json.Marshal(p)
+	if err != nil {
+		return "", err
+	}
+	if _, err := s.c.DB.ExecContext(ctx, `UPDATE leads SET matter_id=$2,contact_id=$3,payload_json=$4 WHERE id=$1`, lead.ID, matter.ID, contact, string(resumePayload)); err != nil {
+		return "", err
+	}
+	if err := s.createParty(ctx, "", lead.ID+":party", matter.ID, contact); err != nil {
+		return "", err
+	}
+	if returning {
+		if err := s.createNote(ctx, "", lead.ID+":returning", matter.ID, "Returning client", returningNote(*p, phone)); err != nil {
+			return "", err
+		}
+	}
+	if p.Referral != "" {
+		if err := s.createNote(ctx, "", lead.ID+":referral", matter.ID, "Intake referral", "How the client heard about the firm: "+p.Referral); err != nil {
+			return "", err
+		}
+	}
+	return contact, nil
+}
+
+// publicConflicts runs the conflict check on a visitor's matter, or answers the one staff
+// read before they accepted the case.
+func (s *Server) publicConflicts(ctx context.Context, lead leadRow, p leadPayload) ([]any, error) {
+	if !p.Free {
+		return s.conflictPeople(ctx, "", p.MatterID, lead.ID, append([]string{p.First + " " + p.Last}, p.Others...), p.DOB, p.OtherPartyDOB)
+	}
+	c, err := s.loadReview(ctx, lead.ID)
+	if err != nil {
+		return nil, err
+	}
+	hits := []any{}
+	return hits, json.Unmarshal(c.Conflicts, &hits)
+}
+
 func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, method, proc string, fee int) (map[string]any, error) {
 	terms, err := s.saveTerms(ctx, "", "public:"+lead.ID, method, proc, fee)
 	if err != nil {
 		return nil, err
 	}
 	method, fee = terms.Method, terms.Fee
-	phone, err := normalizeE164(p.Phone)
-	if err != nil {
-		return nil, err
-	}
-	opened, err := s.openingDate(ctx, "", "public:"+lead.ID)
-	if err != nil {
-		return nil, err
-	}
-	contact, returning, err := s.publicContact(ctx, lead, p)
-	if err != nil {
-		return nil, err
-	}
-	if !returning {
-		if err := s.saveContactDetails(ctx, lead, p, contact, phone); err != nil {
-			return nil, err
-		}
-	}
-	matter, err := s.createMatter(ctx, "", lead.ID+":matter", strings.TrimSpace(p.First+" "+p.Last), areaOf(lead), opened)
-	if err != nil {
-		return nil, err
-	}
-	p.MatterID = matter.ID
-	resumePayload, err := json.Marshal(p)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := s.c.DB.ExecContext(ctx, `UPDATE leads SET matter_id=$2,contact_id=$3,payload_json=$4 WHERE id=$1`, lead.ID, matter.ID, contact, string(resumePayload)); err != nil {
-		return nil, err
-	}
-	if err := s.createParty(ctx, "", lead.ID+":party", matter.ID, contact); err != nil {
-		return nil, err
-	}
-	if returning {
-		if err := s.createNote(ctx, "", lead.ID+":returning", matter.ID, "Returning client", returningNote(p, phone)); err != nil {
-			return nil, err
-		}
-	}
-	if p.Referral != "" {
-		if err := s.createNote(ctx, "", lead.ID+":referral", matter.ID, "Intake referral", "How the client heard about the firm: "+p.Referral); err != nil {
+	// A case the firm accepted has all this from then. The core forgets a request's key
+	// long before a link to pick a time runs out, so it can't be asked for again here.
+	contact := lead.ContactID.String
+	if !p.Free {
+		if contact, err = s.openPublicMatter(ctx, lead, &p); err != nil {
 			return nil, err
 		}
 	}
@@ -813,9 +859,9 @@ func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, 
 	var paymentID string
 	if method == "card" {
 		if proc == coreLawPay {
-			paymentID, err = s.recordLawPayCard(ctx, "", "public:"+lead.ID, contact, matter.ID, fee)
+			paymentID, err = s.recordLawPayCard(ctx, "", "public:"+lead.ID, contact, p.MatterID, fee)
 		} else {
-			paymentID, err = s.recordPublicCard(ctx, "public:"+lead.ID, contact, matter.ID, fee)
+			paymentID, err = s.recordPublicCard(ctx, "public:"+lead.ID, contact, p.MatterID, fee)
 		}
 		if err != nil {
 			return nil, err
@@ -844,10 +890,10 @@ func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, 
 			return nil, err
 		}
 	}
-	if err := s.insertBooking(ctx, lead.ID, "", matter.ID, eventID, p.Format, start, dur); err != nil {
+	if err := s.insertBooking(ctx, lead.ID, "", p.MatterID, eventID, p.Format, start, dur); err != nil {
 		return nil, err
 	}
-	hits, err := s.conflictPeople(ctx, "", matter.ID, lead.ID, append([]string{p.First + " " + p.Last}, p.Others...), p.DOB, p.OtherPartyDOB)
+	hits, err := s.publicConflicts(ctx, lead, p)
 	if err != nil {
 		return nil, err
 	}
@@ -859,11 +905,10 @@ func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, 
 	if method == "card" {
 		summary = "Public intake booked; consult fee paid"
 	}
-	if err := s.writeEvent(ctx, "", lead.ID+":booked", "intake.lead_recorded", matter.ID, summary); err != nil {
+	if err := s.writeEvent(ctx, "", lead.ID+":booked", "intake.lead_recorded", p.MatterID, summary); err != nil {
 		return nil, err
 	}
 	p.Paid = method == "card"
-	p.MatterID = matter.ID
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return nil, err
@@ -880,7 +925,7 @@ func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, 
 			s.c.Log.Print("intake: fee due notification failed; booking saved")
 		}
 	}
-	if _, err := s.c.DB.ExecContext(ctx, `UPDATE leads SET contact_id=$2,matter_id=$3,step_reached=$7,payload_json=$4,conflict_hits_json=$5,fee_status=$8,paid=$9,updated_at=$6 WHERE id=$1`, lead.ID, contact, matter.ID, string(raw), string(hitsRaw), s.now(), step, feeStatus, p.Paid); err != nil {
+	if _, err := s.c.DB.ExecContext(ctx, `UPDATE leads SET contact_id=$2,matter_id=$3,step_reached=$7,payload_json=$4,conflict_hits_json=$5,fee_status=$8,paid=$9,updated_at=$6 WHERE id=$1`, lead.ID, contact, p.MatterID, string(raw), string(hitsRaw), s.now(), step, feeStatus, p.Paid); err != nil {
 		return nil, err
 	}
 
@@ -889,7 +934,7 @@ func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, 
 	}
 	lead.ContactID = sql.NullString{String: contact, Valid: true}
 	out := s.publicBookingFollowup(ctx, lead, p)
-	for k, v := range map[string]any{"lead_id": lead.ID, "matter_id": matter.ID, "contact_id": contact, "paid": p.Paid, "fee_status": feeStatus, "amount_cents": fee, "payment_method": method, "payment_id": paymentID, "video_join_url": videoJoin, "video_message": videoMessage} {
+	for k, v := range map[string]any{"lead_id": lead.ID, "matter_id": p.MatterID, "contact_id": contact, "paid": p.Paid, "fee_status": feeStatus, "amount_cents": fee, "payment_method": method, "payment_id": paymentID, "video_join_url": videoJoin, "video_message": videoMessage} {
 		out[k] = v
 	}
 	return out, nil

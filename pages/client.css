@@ -50,6 +50,7 @@ legend { padding: 0; margin-bottom: .55rem; }
 .three { grid-template-columns: 2fr 1fr 1fr; }
 .refer .refer-other, .party { display: none; }
 .refer:has(option[value=Other]:checked) .refer-other, form:has([data-party]:checked) .party { display: block; }
+form:has([data-read-first]:checked) .urgent { display: none; }
 @supports not selector(:has(*)) { .refer .refer-other, .party { display: block; } }
 .party > label { margin-top: 1rem; }
 .party .two label { margin-bottom: 0; }

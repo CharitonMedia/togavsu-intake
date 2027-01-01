@@ -97,6 +97,11 @@ public_pages:
   - path: /booking
   - path: /payment
   - path: /questionnaire
+  - path: /case
+  - path: /api/public/case
+  - path: /api/public/case/answers
+  - path: /schedule
+  - path: /api/public/schedule
   - path: /api/public/questionnaire
   - path: /api/public/questionnaire/answers
   - path: /api/public/questionnaire/choice
@@ -167,6 +172,11 @@ tabs:
     title: Intake
     placement: home
     path: /home
+  - id: review
+    title: Case to review
+    placement: home
+    path: /review
+    params: [lead]
   - id: questionnaires
     title: Questionnaires
     placement: matter
@@ -209,12 +219,24 @@ layout_pages:
         title: Start a call
       - id: unfinished
         title: Unfinished
+      - id: reviews
+        title: Cases to read
       - id: leads
         title: Calls and leads
       - id: submitted
         title: Submitted questionnaires
       - id: flagged
         title: Flagged answers
+  - id: review
+    title: Case to review
+    panels:
+      - id: person
+        title: Who sent it
+      - id: answers
+        title: Their case
+      - id: decide
+        title: Your decision
+        side: true
   - id: lead
     title: Intake lead
     panels:
@@ -267,6 +289,8 @@ layout_pages:
         title: Forms
       - id: online
         title: Forms used online
+      - id: review
+        title: Cases you read first
       - id: seed
         title: General intake questionnaire
       - id: module
@@ -775,6 +799,10 @@ settings:
     default: "17"
   - key: step_token_lifetime_minutes
     label: Public step token lifetime (minutes)
+    type: int
+    default: "30"
+  - key: review_link_days
+    label: Days a link to pick a time lasts after you accept a case
     type: int
     default: "30"
   - key: abandoned_booking_minutes

@@ -101,7 +101,11 @@ func (s *Server) publicSectionSaved(w http.ResponseWriter, r *http.Request, st m
 	next := r.Clone(r.Context())
 	next.URL = &url.URL{Path: r.URL.Path, RawQuery: url.Values{"step_token": {token}, "lead": {lead.ID}}.Encode()}
 	next, _ = s.withPreview(next)
-	s.renderPublicStep(w, next, "public_questionnaire", "questionnaire", token, csrf)
+	page := "questionnaire"
+	if lead.Step == stepReview {
+		page = "case"
+	}
+	s.renderPublicStep(w, next, "public_"+page, page, token, csrf)
 }
 
 func sectionIssues(def forms.Form, answers forms.Answers, r *http.Request) forms.Issues {

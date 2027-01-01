@@ -50,6 +50,10 @@ var clientWordList = []clientWord{
 	{Key: "documents_text", Page: "Questions", Label: "What to do with documents, when the questions ask for some", Long: true, Default: "Have documents for us? Bring them when we meet, or call us and we'll help you send them."},
 	{Key: "done_title", Page: "Finished", Label: "Heading", Default: "You're all set, {first}"},
 	{Key: "done_text", Page: "Finished", Label: "Under the heading", Long: true, Default: "Thank you. Your answers have been submitted. We'll read them before we meet, and if anything changes or you think of something else, just call us."},
+	{Key: "case_title", Page: "When you read the case first", Label: "Heading above the questions. What is under it is set for each practice area on Intake forms", Default: "Tell us what's been happening, {first}"},
+	{Key: "waiting_title", Page: "When you read the case first", Label: "Heading once the case is sent", Default: "We have your case, {first}"},
+	{Key: "schedule_title", Page: "When you read the case first", Label: "Heading where they pick a time after you accept", Default: "Let's find a time to talk, {first}"},
+	{Key: "schedule_text", Page: "When you read the case first", Label: "Under that heading", Long: true, Default: "We've read your case and we'd like to talk with you about it. There is no charge for the consultation."},
 	{Key: "closed_text", Page: "When online booking is off", Label: "What people read", Long: true, Default: "We aren't booking online right now, but we'd still like to hear from you. Please call us and we'll find a time together."},
 	{Key: "mail_opening", Page: "Confirmation email", Label: "Opening", Long: true, Default: "Thank you for reaching out. Your consultation is set, and we look forward to meeting you."},
 	{Key: "mail_closing", Page: "Confirmation email", Label: "Closing", Long: true, Default: "If you have a question or need a different time, please call us."},
@@ -200,14 +204,16 @@ func (s *Server) saveClientWordsAPI(w http.ResponseWriter, r *http.Request, v vi
 
 // clientArea is a practice area the way a client chooses it.
 type clientArea struct {
-	ID      string `json:"practice_area_id"`
-	Name    string `json:"practice_area"`
-	Title   string `json:"title"`
-	About   string `json:"about"`
-	Place   int    `json:"place"`
-	Party   bool   `json:"other_party"`
-	Hidden  bool   `json:"hidden"`
-	Suggest string `json:"suggested_about"`
+	ID    string `json:"practice_area_id"`
+	Name  string `json:"practice_area"`
+	Title string `json:"title"`
+	About string `json:"about"`
+	Place int    `json:"place"`
+	Party bool   `json:"other_party"`
+	// ReadFirst marks help whose cases the firm reads before it offers a time.
+	ReadFirst bool   `json:"-"`
+	Hidden    bool   `json:"hidden"`
+	Suggest   string `json:"suggested_about"`
 }
 
 // Shown is the name a client reads.

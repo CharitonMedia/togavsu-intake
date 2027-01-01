@@ -42,11 +42,6 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 	data := map[string]any{"Public": true, "Step": step, "Token": token, "CSRF": csrf, "CoreCSRF": coreCSRF(r), "PublicStep": r.Header.Get(modulekit.PublicStepHeader)}
 	firm := s.publicFirmDetails(r.Context())
 	data["Firm"] = firm
-	fees, err := s.consultFees(r.Context(), "")
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
 	preview := previewNonce(r.Context()) != ""
 	if preview {
 		data["Preview"] = previewNotice
@@ -69,7 +64,7 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 	ctx := r.Context()
 	var lead leadRow
 	var p leadPayload
-	if step == "booking" || step == "payment" || step == "questionnaire" {
+	if step == "booking" || step == "payment" || step == "questionnaire" || step == "case" {
 		var err error
 		lead, err = s.leadForStep(r, firstNonEmpty(r.URL.Query().Get("lead"), r.FormValue("lead_id")))
 		if err != nil {
@@ -84,7 +79,16 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			s.fail(w, r, err)
 			return
 		}
+		if withFirm(lead.Step) && step != "case" {
+			s.publicRedirect(w, r, "case", lead.ID, token)
+			return
+		}
 		data["Lead"], data["Emergency"] = lead.ID, p.Emergency
+	}
+	fees, err := s.publicFees(ctx, p)
+	if err != nil {
+		s.fail(w, r, err)
+		return
 	}
 	switch step {
 	case "orientation", "triage":
@@ -100,6 +104,18 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		if len(areas) == zero {
 			s.publicClosed(w, r, status)
 			return
+		}
+		readFirst, err := s.reviewAreas(ctx)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		for _, first := range readFirst {
+			for i := range areas {
+				if areas[i].ID == first.AreaID {
+					areas[i].ReadFirst = true
+				}
+			}
 		}
 		data["Areas"], data["UrgentCost"], data["HomeState"] = areas, urgentCost(fees), homeState(firm.Address)
 		// A link from the firm's website can name the help the person was reading about.
@@ -131,6 +147,13 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			return
 		}
 		data["Limit"] = limit
+	case "case":
+		if err := s.reviewPageData(r, data, lead, p, status, missed); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	case "schedule":
+		data["LinkCode"] = firstNonEmpty(r.URL.Query().Get("code"), r.PostFormValue("code"))
 	case "booking":
 		var booked bool
 		if err := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bookings WHERE lead_id=$1)`, lead.ID).Scan(&booked); err != nil {
@@ -243,7 +266,9 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		}
 	}
 	s.pageWords(ctx, data, step, firm, fees, p)
-	if step != "orientation" {
+	if step == "case" {
+		data["Steps"] = reviewSteps(lead.Step)
+	} else if step != "orientation" {
 		data["Steps"] = publicSteps(step, fees.Enabled)
 	}
 	s.render(w, status, tmpl, data)

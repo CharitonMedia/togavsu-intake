@@ -65,6 +65,27 @@ func staffOperation(rt route, op map[string]any, params []map[string]any) {
 		}
 		fields["practice_area"], fields["suggested_about"] = text, text
 		response = staffObject(staffSchema{"data": staffArray(staffObject(fields, "practice_area_id", "practice_area"))}, "data")
+	case "/api/review-areas":
+		area := staffSchema{"practice_area_id": text, "practice_area": text, "form_id": staffSchema{"type": "string", "description": "The form about the case. Empty when visitors pick a time straight away."}, "form_name": text}
+		words := staffSchema{"practice_area_id": text, "form_id": staffSchema{"type": "string", "description": "A form that isn't archived. Empty stops reading this area's cases first."}}
+		for field, about := range map[string]string{"intro": "Shown above the form.", "received": "Shown once the case is sent.", "invitation": "Opens the email sent when the firm accepts, above the link.", "decline": "The words staff send when the firm declines."} {
+			area[field], words[field] = text, staffSchema{"type": "string", "description": about + " Empty uses Intake's own words. An empty line starts a new paragraph."}
+		}
+		if rt.Method == "GET" {
+			response = staffObject(staffSchema{"data": staffArray(staffObject(area))}, "data")
+		} else {
+			request, response = staffObject(words, "practice_area_id"), staffObject(staffSchema{"practice_area_id": text, "form_id": text}, "practice_area_id", "form_id")
+		}
+	case "/api/case-reviews":
+		response = staffObject(staffSchema{"data": staffArray(staffObject(staffSchema{"lead_id": text, "name": text, "practice_area": text, "submitted_at": stamp, "date": text, "url": text}, "lead_id", "name", "submitted_at", "url"))}, "data")
+	case "/api/case-reviews/{id}":
+		response = staffObject(staffSchema{"lead_id": text, "state": staffSchema{"type": "string", "enum": []string{reviewOpen, reviewWaiting, reviewAccepted, reviewDeclined}}, "name": text, "email": text, "phone": text, "situation": text, "others": staffArray(text), "note": text, "matter_id": text, "mail_status": text, "booked": boolean, "submitted_at": stamp, "link_expires_at": stamp, "decline_text": text, "conflict_hits": staffArray(conflict), "sections": staffArray(staffObject(staffSchema{"title": text, "answers": staffArray(staffObject(staffSchema{"question_id": text, "label": text, "answer": text}))}))}, "lead_id", "state", "name")
+	case "/api/case-reviews/{id}/accept":
+		request = staffObject(staffSchema{"conflicts_checked": staffSchema{"type": "boolean", "description": "Send true once a person read the possible conflicts and the firm can take the case. Without it a case with conflict hits is not accepted and nothing is sent."}})
+		response = staffObject(staffSchema{"lead_id": text, "state": text, "sent": boolean, "link": staffSchema{"type": "string", "description": "The link that was emailed. It lets its holder pick a time, so give it to no one else."}, "matter_id": text, "contact_id": text, "conflict_hits": staffArray(conflict), "message": text}, "lead_id", "state", "sent", "message")
+	case "/api/case-reviews/{id}/decline":
+		request = staffObject(staffSchema{"note": staffSchema{"type": "string", "description": "Why, for the firm only."}})
+		response = staffObject(staffSchema{"lead_id": text, "state": text, "matter_id": text, "message": text}, "lead_id", "state", "message")
 	case "/api/public-preview":
 		request = staffObject(staffSchema{})
 		response = staffObject(staffSchema{"url": text, "expires_at": stamp}, "url", "expires_at")

@@ -147,6 +147,11 @@ func (s *Server) formsPage(w http.ResponseWriter, r *http.Request, v viewer) {
 		s.fail(w, r, err)
 		return
 	}
+	if d["ReviewAreas"], err = s.reviewSetup(r.Context()); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	d["ReviewText"] = map[string]string{"intro": reviewIntro, "received": reviewReceived, "invitation": reviewInvitation, "decline": reviewDecline}
 	// The fresh general questionnaire is also available for firms to inspect before copying.
 	d["Seed"] = template.HTML(renderDef(SeedForm(), forms.AudienceStaff))
 	s.renderScreen(w, r, v, http.StatusOK, "forms", layoutForms, r.URL.Path, d, false)

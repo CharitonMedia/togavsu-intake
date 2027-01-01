@@ -72,8 +72,15 @@
   let slots = [], zone = 'UTC', day = '', picked = null, asked = 0;
   let saved = '', held = '', card = '', working = false;
 
-  visit.hidden = false;
-  about.querySelector('button[type=submit]').hidden = true;
+  const next = about.querySelector('button[type=submit]');
+  // For some help the firm reads the case before it offers a time, so that comes next
+  // instead of a day and a fee.
+  function readFirst() { return !!about.querySelector('[data-read-first]:checked'); }
+  function arrange() {
+    visit.hidden = readFirst();
+    next.hidden = !visit.hidden;
+    next.textContent = 'Next: tell us about your case';
+  }
   function tier() { return about.elements.emergency.value === 'true' ? 'emergency' : 'standard'; }
   function format() { return visit.querySelector('[name=visit_format]:checked').value; }
   function say(at, options) { return new Date(at).toLocaleString('en-US', Object.assign({timeZone: zone}, options)); }
@@ -220,11 +227,12 @@
     }
   }
 
-  about.addEventListener('submit', function (event) { event.preventDefault(); document.getElementById('visit-time').scrollIntoView({behavior: 'smooth'}); });
-  about.addEventListener('change', function (event) { if (event.target.name === 'emergency') { card = ''; price(); load(); } });
+  about.addEventListener('submit', function (event) { if (readFirst()) return; event.preventDefault(); document.getElementById('visit-time').scrollIntoView({behavior: 'smooth'}); });
+  about.addEventListener('change', function (event) { arrange(); if (event.target.name === 'emergency') { card = ''; price(); load(); } });
   visit.addEventListener('change', function (event) { if (event.target.name === 'visit_format') load(); });
   button.addEventListener('click', confirm);
   window.addEventListener('pageshow', function (event) { if (event.persisted) window.location.reload(); });
+  arrange();
   price();
   load();
 })();

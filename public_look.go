@@ -146,12 +146,18 @@ func (s *Server) pageWords(ctx context.Context, data map[string]any, step string
 		}
 	}
 	words := s.clientWords(ctx, blanks)
-	page := map[string]string{"orientation": "welcome", "triage": "about", "booking": "time", "payment": "pay", "questionnaire": "questions", "done": "done"}[step]
+	page := map[string]string{"orientation": "welcome", "triage": "about", "booking": "time", "payment": "pay", "questionnaire": "questions", "done": "done", "case": "case", "schedule": "schedule"}[step]
 	if step == "payment" && !fees.Enabled {
 		page = "confirm"
 	}
 	data["Legal"] = legalTexts(words, firm)
-	data["W"], data["Title"], data["Intro"] = words, words[page+"_title"], paragraphs(words[page+"_text"])
+	if data["Received"] != nil {
+		page = "waiting"
+	}
+	data["W"], data["Title"] = words, words[page+"_title"]
+	if data["Intro"] == nil {
+		data["Intro"] = paragraphs(words[page+"_text"])
+	}
 	if data["FormatName"] == "by video" {
 		data["FormatName"] = "by " + videoWord(words)
 	}
@@ -255,6 +261,12 @@ func publicSteps(step string, fees bool) []publicStepMark {
 		return nil
 	}
 	return out
+}
+
+// reviewSteps are the steps of a visitor whose case the firm reads first.
+func reviewSteps(step string) []publicStepMark {
+	sent := step != stepReview
+	return []publicStepMark{{Name: "About you", Done: true}, {Name: "Your case", Done: sent, Current: !sent}, {Name: "We read it", Current: sent}}
 }
 
 // moneyShort drops the cents from a whole-dollar price.
