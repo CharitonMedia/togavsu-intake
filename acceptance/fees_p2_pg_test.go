@@ -356,7 +356,8 @@ func TestPass2PublicServerFees(t *testing.T) {
 			k.coreFees(enabled, 16300, 42700)
 			p := k.public("pass2-agent")
 			p.start()
-			lead := k.str(k.want(p.lead(k.email("server"), k.phone(), "Avery", "Sample"), 201), "lead_id")
+			mail := k.email("server")
+			lead := k.str(k.want(p.lead(mail, k.phone(), "Avery", "Sample"), 201), "lead_id")
 			date, clock := k.bookable(urgent)
 			booked := k.want(p.do("POST", "/p/intake/api/public/book", map[string]any{"step_token": p.tok, "lead_id": lead, "date": date, "time": clock, "format": "in_person", "emergency": urgent}), 200)
 			p.tok = k.str(booked, "step_token")
@@ -367,7 +368,7 @@ func TestPass2PublicServerFees(t *testing.T) {
 				if urgent {
 					amount = "$427.00"
 				}
-				if !strings.Contains(paymentPage.Body, `<p class="amount">`+amount+"</p>") || !strings.Contains(paymentPage.Body, "/payments/module-card.js") || !strings.Contains(paymentPage.Body, `data-name="Avery Sample" data-email="`+k.email("server")) {
+				if !strings.Contains(paymentPage.Body, `<p class="amount">`+amount+"</p>") || !strings.Contains(paymentPage.Body, "/payments/module-card.js") || !strings.Contains(paymentPage.Body, `data-name="Avery Sample" data-email="`+mail+`"`) {
 					t.Fatal(paymentPage.Body)
 				}
 				body["method"], body["payment_token"] = "card", fakeCardToken(t)
