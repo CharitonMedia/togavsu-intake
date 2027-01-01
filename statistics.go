@@ -93,7 +93,7 @@ func (s *Server) sendStatistics(ctx context.Context, host, site, sitemap, name, 
 		data["source"] = "article"
 	}
 	if cents > zero {
-		data["fee"], data["currency"] = float64(cents)/hundred, statisticsCurrency
+		data["fee"], data["currency"] = float64(cents)/float64(hundred), statisticsCurrency
 	}
 	payload := map[string]any{"website": site, "url": firstNonEmpty(page, statisticsPage), "name": name, "data": data}
 	if u, err := url.Parse(sitemap); err == nil && u.Host != "" {
