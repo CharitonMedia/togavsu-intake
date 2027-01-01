@@ -105,7 +105,7 @@ func TestSameDayNeedsApproval(t *testing.T) {
 	sent := len(k.Mail.Messages())
 	done := k.want(k.do(coretest.Staff, "POST", "/api/same-day-requests/"+lead+"/approve", "", map[string]any{}), 200)
 	mail := k.Mail.Messages()
-	if !strings.Contains(done.Body, `"sent":true`) || k.matters() != matters+1 || len(mail) != sent+1 {
+	if !strings.Contains(done.Body, `"sent":true`) || k.matters() != matters+1 || len(mail) != sent+2 {
 		t.Fatal("approving", done.Body, k.matters()-matters, len(mail)-sent)
 	}
 	link := todayLink.FindStringSubmatch(mail[len(mail)-1].Data)

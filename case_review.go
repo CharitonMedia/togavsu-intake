@@ -577,6 +577,7 @@ func (s *Server) acceptReviewAPI(w http.ResponseWriter, r *http.Request, v viewe
 		s.fail(w, r, err)
 		return
 	}
+	s.approvedPortalAccess(ctx, v, lead.ID, contact, p.Email)
 	sent := s.mailReviewLink(ctx, v, lead, p, contact, link)
 	out["state"], out["sent"], out["link"] = reviewAccepted, sent, link
 	out["message"] = "Accepted. The link to pick a time was emailed."

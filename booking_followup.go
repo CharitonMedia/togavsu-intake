@@ -85,18 +85,7 @@ func (s *Server) publicPortalInvitation(ctx context.Context, lead leadRow) (stat
 				}
 			}
 		}
-		// Save account outcome and mail status together before attempting confirmation.
-		tx, saveErr := s.c.DB.BeginTx(context.WithoutCancel(ctx), nil)
-		if saveErr == nil {
-			defer tx.Rollback()
-			_, saveErr = tx.ExecContext(context.WithoutCancel(ctx), `INSERT INTO lead_portal_access(lead_id,portal_status,portal_reason) VALUES($1,$2,$3) ON CONFLICT(lead_id) DO UPDATE SET portal_status=EXCLUDED.portal_status,portal_reason=EXCLUDED.portal_reason`, lead.ID, status, reason)
-			if saveErr == nil {
-				_, saveErr = tx.ExecContext(context.WithoutCancel(ctx), `INSERT INTO lead_portal_delivery(lead_id,mail_status) VALUES($1,$2) ON CONFLICT(lead_id) DO UPDATE SET mail_status=EXCLUDED.mail_status`, lead.ID, mail)
-			}
-			if saveErr == nil {
-				saveErr = tx.Commit()
-			}
-		}
+		saveErr := s.savePortalOutcome(ctx, lead.ID, status, reason, mail)
 		if saveErr != nil {
 			s.c.Log.Print("intake: public portal outcome could not be saved")
 		}
@@ -105,6 +94,54 @@ func (s *Server) publicPortalInvitation(ctx context.Context, lead leadRow) (stat
 		s.alertIntakeFollowup(ctx, "portal:"+lead.ID, reason, "/modules/intake/tabs/start?lead="+lead.ID)
 	}
 	return
+}
+
+// savePortalOutcome keeps whether a client got a portal account, and whether the core sent
+// their sign-in details, together.
+func (s *Server) savePortalOutcome(ctx context.Context, lead, status, reason, mail string) error {
+	ctx = context.WithoutCancel(ctx)
+	tx, err := s.c.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO lead_portal_access(lead_id,portal_status,portal_reason) VALUES($1,$2,$3) ON CONFLICT(lead_id) DO UPDATE SET portal_status=EXCLUDED.portal_status,portal_reason=EXCLUDED.portal_reason`, lead, status, reason); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO lead_portal_delivery(lead_id,mail_status) VALUES($1,$2) ON CONFLICT(lead_id) DO UPDATE SET mail_status=EXCLUDED.mail_status`, lead, mail); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// approvedPortalAccess gives someone the firm said yes to their portal account, as the
+// staff member who said it. The core lets a visitor's own page invite only a contact that
+// same visit made, and this person books from a link. An account that is already there is
+// left alone. Without one, booking goes on and staff are told then, as for any client.
+func (s *Server) approvedPortalAccess(ctx context.Context, v viewer, lead, contact, email string) {
+	var known bool
+	if err := s.c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM lead_portal_access WHERE lead_id=$1)`, lead).Scan(&known); err != nil || known {
+		return
+	}
+	err := s.call(ctx, http.MethodGet, "/api/v1/client-access?contact_id="+url.QueryEscape(contact), v.Token, nil, nil)
+	if !isStatus(err, http.StatusNotFound) {
+		if err == nil {
+			err = s.savePortalOutcome(ctx, lead, portalExisting, returningReason, "")
+		}
+		if err != nil {
+			s.c.Log.Print("intake: portal access was not checked for an approved client")
+		}
+		return
+	}
+	var out struct {
+		MailStatus string `json:"mail_status"`
+	}
+	if err = s.callIdem(ctx, http.MethodPost, "/api/v1/client-access", v.Token, lead+":approved-portal", map[string]any{"contact_id": contact, "email": email}, &out); err == nil {
+		err = s.savePortalOutcome(ctx, lead, "created", "Portal account created.", out.MailStatus)
+	}
+	if err != nil {
+		s.c.Log.Print("intake: portal access was not made for an approved client")
+	}
 }
 
 func (s *Server) publicBookingFollowup(ctx context.Context, lead leadRow, p leadPayload) map[string]any {

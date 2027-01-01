@@ -111,7 +111,8 @@ func TestCaseReviewAccepted(t *testing.T) {
 		t.Fatal("the case isn't on the matter")
 	}
 	mail := k.Mail.Messages()
-	if len(mail) != sent+1 {
+	// Their sign-in details and the link.
+	if len(mail) != sent+2 || k.moduleCount(`SELECT count(*) FROM lead_portal_access WHERE lead_id=$1 AND portal_status='created'`, lead) != 1 {
 		t.Fatal("emails", len(mail)-sent)
 	}
 	found := mailedLink.FindStringSubmatch(mail[len(mail)-1].Data)

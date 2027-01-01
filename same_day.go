@@ -226,6 +226,7 @@ func (s *Server) approveSameDayAPI(w http.ResponseWriter, r *http.Request, v vie
 		s.fail(w, r, err)
 		return
 	}
+	s.approvedPortalAccess(ctx, v, id, contact, p.Email)
 	link := "https://" + firmHost(r) + "/p/intake/today?" + url.Values{"code": {code}}.Encode()
 	firm := s.publicFirmDetails(ctx)
 	words := s.clientWords(ctx, map[string]string{"firm": firm.Name, "first": p.First})
