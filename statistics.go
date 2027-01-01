@@ -67,6 +67,8 @@ func (s *Server) tellStatistics(ctx context.Context, name, code string, cents in
 		return
 	}
 	go func(ctx context.Context) {
+		ctx, cancel := context.WithTimeout(ctx, durationMinutes(one))
+		defer cancel()
 		if err := s.sendStatistics(ctx, host, site, webAddress(st["statistics_sitemap"]), name, code, cents); err != nil {
 			s.c.Log.Printf("intake: website statistics were not sent: %v", err)
 		}
@@ -103,7 +105,7 @@ func (s *Server) sendStatistics(ctx context.Context, host, site, sitemap, name, 
 	if err != nil {
 		return err
 	}
-	said, err := s.website(ctx, time.Duration(five)*time.Second, http.MethodPost, "https://"+host+"/api/send", raw, int64(thousand))
+	said, err := s.website(ctx, http.MethodPost, "https://"+host+"/api/send", raw, int64(thousand))
 	if err != nil {
 		return err
 	}
@@ -125,11 +127,11 @@ func (s *Server) websitePage(ctx context.Context, sitemap, code string) string {
 	if p.from != sitemap {
 		p.from, p.at, p.paths = sitemap, time.Time{}, map[string]string{}
 	}
-	if page, known := p.paths[code]; known || s.now().Sub(p.at) < time.Hour {
+	if page, known := p.paths[code]; known || s.now().Sub(p.at) < durationMinutes(sixty) {
 		return page
 	}
 	p.at = s.now()
-	raw, err := s.website(ctx, time.Duration(three)*time.Second, http.MethodGet, sitemap, nil, int64(eight*mbBytes))
+	raw, err := s.website(ctx, http.MethodGet, sitemap, nil, int64(eight*mbBytes))
 	if err != nil {
 		s.c.Log.Printf("intake: the website's sitemap was not read: %v", err)
 		return ""
@@ -150,9 +152,7 @@ func (s *Server) websitePage(ctx context.Context, sitemap, code string) string {
 
 // website calls a server outside Togavsu. It follows no redirect, which would take the call
 // somewhere the firm didn't enter.
-func (s *Server) website(ctx context.Context, wait time.Duration, method, to string, body []byte, most int64) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, wait)
-	defer cancel()
+func (s *Server) website(ctx context.Context, method, to string, body []byte, most int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, to, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
