@@ -206,7 +206,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		_ = r.ParseForm()
 		pages := map[string]string{"/api/public/lead": "triage", "/api/public/book": "booking", "/api/public/pay": "payment", "/api/public/questionnaire": "questionnaire"}
 		if page := pages[r.URL.Path]; page != "" && s.tokenOK(r) {
-			ctx := context.WithValue(r.Context(), publicProblemKey{}, publicFormProblem{Status: status, Message: fmt.Sprint(body["message"]), Code: str(body, "code")})
+			ctx := context.WithValue(r.Context(), publicProblemKey{}, publicFormProblem{Status: status, Message: fmt.Sprint(body["message"]), Code: str(body, "code"), Issues: body["issues"]})
 			ctx = withPublicStep(ctx, r.Header.Get(modulekit.PublicStepHeader))
 			csrf, csrfErr := s.csrfFor(ctx, stepString(r))
 			if csrfErr == nil {

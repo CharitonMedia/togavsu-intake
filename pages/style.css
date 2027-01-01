@@ -34,3 +34,5 @@ main:has(.matter-grid), main:has(.page-setups) { max-width: 72rem; }
 .matter-grid .panel > fieldset { margin-top: 0; }
 .layout-held { margin: 1rem 0; }
 .layout-held > summary { cursor: pointer; font-weight: bold; }
+
+.preview { padding: .6rem .8rem; background: #fef3c7; border: 1px solid #b45309; }

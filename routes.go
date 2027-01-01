@@ -34,6 +34,7 @@ func (s *Server) routes() []route {
 		{Method: "GET", Path: "/matter/send", Summary: "Send a questionnaire", Page: true, h: s.sendPage},
 		{Method: "GET", Path: "/settings", Summary: "Intake settings and public availability", Page: true, h: s.settingsPage},
 		{Method: "GET", Path: "/api/settings/status", Op: "getSettingsStatus", Summary: "Public practice-area availability, current consultation fees and setup explanation", h: s.settingsStatusAPI},
+		{Method: "POST", Path: "/api/public-preview", Op: "startPublicPreview", Summary: "Start a preview of the public intake pages, on or off; it charges, books, emails and saves nothing", Kind: audAdmin, h: s.previewAPIStart},
 		{Method: "GET", Path: "/forms", Summary: "Form editor", Page: true, h: s.formsPage},
 		{Method: "GET", Path: "/forms/{id}", Summary: "Edit one form", Page: true, h: s.formPage},
 		{Method: "GET", Path: "/forms/{id}/preview", Summary: "Preview a form", Page: true, h: s.previewPage},

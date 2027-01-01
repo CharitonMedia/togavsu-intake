@@ -1,7 +1,7 @@
 # Intake: staff phone intake, public intake flow, and questionnaires with uploads.
 id: intake
 name: Intake
-version: "1.0.7"
+version: "1.0.8"
 author: Chariton Media
 homepage: https://github.com/CharitonMedia/togavsu-intake
 license: Same as Togavsu
@@ -120,6 +120,7 @@ public_operations:
   - createContactEmail
   - createContactAddress
   - listContact
+  - listContactEmail
   - createMatter
   - createMatterParty
   - listMatter
@@ -415,11 +416,19 @@ help:
         4. Open **Intake settings** from Intake home. **Online intake** says whether it's ready or what is missing.
         5. Put a link on your website to your Togavsu address followed by `/p/intake/start`.
 
-        At least one practice area must be active, or visitors are asked to call the firm. Go through the page yourself before you post the link.
+        At least one practice area must be active, or visitors are asked to call the firm.
+
+        ### See what clients see before you open it
+
+        An admin clicks **See what clients see** on Intake home or in Intake settings. Your online intake opens in a new tab, from the first page to the questionnaire, whether or not it's turned on. It shows your real practice areas, fees, and open times. Type made-up details. No card is charged, no time is booked, no one is emailed, and what you typed is deleted within a day. The yellow bar at the top of each page says it's a preview.
 
         ### What a visitor does in online intake
 
         They give their name, email, phone, and address, pick a practice area, and say what happened. Then they choose in person, telephone, or video, pick a time, and pay by card if the firm charges a fee. Last, they answer the general questionnaire.
+
+        If they miss a required question, the page comes back with their answers kept and the missed question marked.
+
+        When someone with the same name and email is already a contact, the new matter goes on that contact, so a client who already signs in to the portal sees it there. Admins get a notice to check that it's them. The matter has a note with the phone and address they typed, because their contact isn't changed.
 
         A visitor can't pay by check or cash online. When fees are off, the payment step is left out. The questionnaire has no upload questions, because visitors aren't signed in. It tells them to bring documents to the consultation. The client gets a confirmation email with the appointment and what they paid, and separate sign-in details for the portal.
 
@@ -574,6 +583,7 @@ help:
         Staff can mark an approved attempt or a card processing rejection resolved on the Leads list or with POST /m/intake/api/leads/{id}/resolve. This records the resolving staff member; it does not alter the payment or booking. A card processing rejection means no charge was sent; the lead can try a fresh card. Pending payments must be recovered with the same key.
         Open a phone handoff on the Intake lead tab, or GET /m/intake/api/leads/{id}. Linked phone modules call intake.handoff.v1/start_from_call through the core broker.
         Every action on an Intake screen is a JSON endpoint under `/m/intake/api/`, including GET `/api/phone-intake/options` (the practice areas, referral sources, situation length and default booking attorney the call form offers), POST `/api/phone-intake`, GET `/api/phone-intake/{id}`, POST `/api/phone-intake/{id}/portal-retry` (alias `/api/calls/{id}/portal`), GET `/api/slots`, GET `/api/payment-methods`, GET `/api/home` (use next_cursor as cursor for older calls and leads), and GET `/api/widget/week`. List their request and response schemas at `/m/intake/api/openapi.json`. Send Idempotency-Key or idempotency_key for a phone intake and keep that key on retries.
+        Preview of the public pages (admins only): POST /m/intake/api/public-preview answers `url` and `expires_at`. Open the url, or send its step_token to the public endpoints below; they check the details and save, charge, book and email nothing.
         Public: POST /m/intake/api/public/lead, /book, /pay and /questionnaire; GET /m/intake/api/public/slots. Carry step_token and csrf on each action. Plain forms also carry the core csrf field and module_csrf. Fees and receipt amounts come from core. Every card request needs the amount the caller reviewed. Staff send quoted_standard_cents or quoted_emergency_cents for the chosen fee type, read from GET /m/intake/api/payment-methods. Public callers send amount_cents from the payment page. This applies to JSON and forms, including retries. A missing quote returns 400 validation. A changed quote returns 409 consult_fee_changed with amount_cents and enabled; review those terms and confirm again before paying.
         Forms: GET/POST /m/intake/api/forms; GET/POST /m/intake/api/forms/{id}; POST /m/intake/api/forms/{id}/versions, /copy and /archive; GET /m/intake/api/forms/{id}/preview?audience=staff|client|public. Create, copy and new versions accept an Idempotency-Key header or idempotency_key body field. Reusing a key returns the first result; changed details return 409.
         Questionnaires: GET/POST /m/intake/api/matters/{matter_id}/questionnaires; GET /m/intake/api/sends lists the open questionnaires you can see (add matter_id for one matter; a client sees only their own); POST /m/intake/api/sends; GET /m/intake/api/sends/{id}; POST /m/intake/api/sends/{id}/autosave, /answers and /submit; GET/POST /m/intake/api/sends/{id}/answers/{question_id}; POST /m/intake/api/matters/{matter_id}/request-details. A saved request appears as details_requests on the send and in the client's questionnaire until the client resubmits. Editing one answer is staff only. Clients use autosave and submit. Send accepts an Idempotency-Key header or idempotency_key body field and send_again confirmation.

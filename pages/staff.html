@@ -2,7 +2,9 @@
 {{template "layout" .Layout}}
 {{template "foot" .}}{{end}}
 {{define "home.start"}}<p><a class="button" href="{{link .Context "/phone-intake"}}">New intake call</a></p>
-<p><a href="{{link .Context "/settings"}}">Intake settings</a></p>{{end}}
+<p><a href="{{link .Context "/settings"}}">Intake settings</a></p>{{if .Admin}}{{template "preview_button" .}}{{end}}{{end}}
+{{define "preview_button"}}<form method="post" action="{{prefix}}/api/public-preview" target="_blank" id="public-preview"><input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="_return" value="/home"><button type="submit">See what clients see</button></form>
+<p class="hint">Opens your online intake in a new tab. No card is charged, no time is booked and no one is emailed.</p>{{end}}
 {{define "home.unfinished"}}{{if or .Unfinished .Abandoned .LeadCards}}{{if .Unfinished}}<table><thead><tr><th>Caller</th><th>Practice area</th><th>Payment</th><th>Last saved</th><th>Held by</th><th></th></tr></thead><tbody>
 {{range .Unfinished}}<tr data-unfinished="{{.id}}"><td>{{.name}}</td><td>{{.practice_area}}</td><td>{{.payment_label}}{{if .lawpay_transaction_id}}; charge confirmed in LawPay{{else if eq .card "approved"}}; card approved{{else if eq .card "pending"}}; card has no final answer{{else if eq .card_outcome "no_charge"}}; card attempt closed, no charge{{end}}</td><td>{{.date}}</td><td>{{if .mine}}You{{else}}{{.held_by_name}}{{end}}</td>
 <td><a class="button" href="{{.url}}">Finish</a>{{if .can_dismiss}} <form method="post" action="{{prefix}}/api/phone-intake/unfinished/{{.id}}/dismiss"><input type="hidden" name="context" value="{{$.Context}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="_return" value="/home"><button type="submit">Dismiss</button></form>{{end}}
@@ -137,7 +139,7 @@
 {{template "layout" .Layout}}
 <p><a href="{{link .Context "/home"}}">Back to Intake</a></p>
 {{template "foot" .}}{{end}}
-{{define "settings.online"}}<p>{{.DirectoryMessage}}</p>{{end}}
+{{define "settings.online"}}<p>{{.DirectoryMessage}}</p>{{if .Admin}}{{template "preview_button" .}}{{end}}{{end}}
 {{define "settings.fees"}}{{if .FeesAvailable}}<p>Consultation charging: {{if .ChargingEnabled}}on{{else}}off{{end}}.</p>{{else}}<p>{{.FeesMessage}}</p>{{end}}
 <dl><dt>Standard consultation</dt><dd>{{.StandardFee}}</dd><dt>Emergency consultation</dt><dd>{{.EmergencyFee}}</dd></dl>
 <p>Change the public intake switch and booking rules in Admin &gt; Modules. Change consultation fees in Admin &gt; Payments.</p>{{end}}

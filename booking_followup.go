@@ -71,6 +71,11 @@ func (s *Server) publicPortalInvitation(ctx context.Context, lead leadRow) (stat
 				switch ce.Code {
 				case "conflict":
 					status, reason = "conflict", "An account already exists or the email is in use. Check the contact and reset the password if the client needs help signing in."
+					// The core answers the same code when this contact can already sign in
+					// and when the email signs in someone else, who is not on this matter.
+					if !strings.Contains(ce.Detail, "contact already has portal access") {
+						status, reason = portalEmailInUse, "An account for another contact uses this email, so this client can't see the new matter yet. If it's the same person, add that contact to the matter as client. If not, give this contact a different email and portal access."
+					}
 				case "validation", "validation_failed":
 					status, reason = "validation", "No usable primary email. Add an email and give portal access from the contact."
 				case "scope_denied", "not_found":
@@ -271,7 +276,13 @@ func (s *Server) confirmationRequest(ctx context.Context, tok, event, contact, m
 			body["text"] = text + "\nThe firm will help you sign in."
 		}
 	}
-	if portal == portalMade || portal == "created" || portal == "conflict" {
+	if portal == portalExisting {
+		body["text"] = text + "\nSign in to your client portal with your usual email to see this matter. If you haven't signed in before, the firm will help you."
+	}
+	if portal == portalEmailInUse {
+		body["text"] = text + "\nThe firm will contact you about signing in to the client portal."
+	}
+	if portal == portalMade || portal == "created" || portal == "conflict" || portal == portalExisting {
 		body["link_path"] = "/portal/intake/questionnaire?matter_id=" + matter
 	}
 	raw, err := json.Marshal(body)

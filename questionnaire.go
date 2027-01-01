@@ -431,6 +431,15 @@ func (s *Server) applyAnswers(r *http.Request, v viewer, submit, public bool) er
 		}
 		if issues := forms.Validate(def, merged, aud); len(issues) > zero {
 			extra := map[string]any{"issues": issues}
+			if public {
+				// A website visitor has no autosave. Keep what they typed, so the
+				// page drawn again, or opened again later, still has it.
+				for id, ans := range merged {
+					if err := s.upsertAnswer(r.Context(), sendID, id, ans, v, true); err != nil {
+						return err
+					}
+				}
+			}
 			return unprocessable("Please answer the required questions, then submit again.", extra)
 		}
 	}

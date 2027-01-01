@@ -152,6 +152,9 @@ func normalizePhone(raw, country string) (string, error) {
 	if !strings.HasPrefix(raw, "+") && !includesCountry {
 		digits = country + digits
 	}
+	if national := strings.TrimPrefix(digits, "1"); strings.HasPrefix(digits, "1") && len(national) != ten {
+		return "", unprocessable(message, nil)
+	}
 	if len(digits) > e164MaxDigits || strings.HasPrefix(digits, "0") {
 		return "", unprocessable(message, nil)
 	}

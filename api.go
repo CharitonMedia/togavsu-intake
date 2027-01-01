@@ -214,6 +214,7 @@ type coreContact struct {
 	GivenName  string `json:"given_name"`
 	FamilyName string `json:"family_name"`
 	FullName   string `json:"full_name"`
+	Archived   bool   `json:"archived"`
 }
 
 func (c coreContact) label() string {
@@ -278,6 +279,10 @@ func withoutPublicStep(ctx context.Context) context.Context {
 }
 
 func (s *Server) settings(ctx context.Context) (map[string]string, error) {
+	poll, _ := ctx.Value(pollSettingsKey{}).(*pollSettings)
+	if poll != nil && poll.values != nil && s.now().Sub(poll.at) < durationMinutes(one) {
+		return poll.values, nil
+	}
 	ctx = withoutPublicStep(ctx)
 	var rows []struct {
 		Key   string `json:"key"`
@@ -289,6 +294,9 @@ func (s *Server) settings(ctx context.Context) (map[string]string, error) {
 	out := map[string]string{}
 	for _, r := range rows {
 		out[r.Key] = r.Value
+	}
+	if poll != nil {
+		poll.at, poll.values = s.now(), out
 	}
 	return out, nil
 }

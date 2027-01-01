@@ -21,6 +21,7 @@ type publicFormProblem struct {
 	Status  int
 	Message string
 	Code    string
+	Issues  any
 }
 type publicProblemKey struct{}
 type publicBrowserKey struct{}
@@ -28,14 +29,33 @@ type publicFeeDueKey struct{}
 
 const publicFeeDueMessage = "We couldn't take payment online. The firm will contact you about the consultation fee."
 
+// coreCSRF is the core's form token for the next post. The core hands it over on a page
+// load. A post from a browser that holds back cookies has none, so a page drawn again
+// with a problem keeps the token the core just accepted with that post.
+func coreCSRF(r *http.Request) string {
+	return firstNonEmpty(r.Header.Get(modulekit.PublicCSRFPassHeader), r.PostFormValue("csrf"))
+}
+
 func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, title, step, token, csrf string) {
-	data := map[string]any{"Title": title, "Public": true, "Step": step, "Token": token, "CSRF": csrf, "CoreCSRF": r.Header.Get(modulekit.PublicCSRFPassHeader), "PublicStep": r.Header.Get(modulekit.PublicStepHeader)}
-	status := http.StatusOK
+	data := map[string]any{"Title": title, "Public": true, "Step": step, "Token": token, "CSRF": csrf, "CoreCSRF": coreCSRF(r), "PublicStep": r.Header.Get(modulekit.PublicStepHeader)}
+	preview := previewNonce(r.Context()) != ""
+	if preview {
+		data["Preview"] = previewNotice
+	}
+	status, missed := http.StatusOK, map[string]string{}
 	if problem, ok := r.Context().Value(publicProblemKey{}).(publicFormProblem); ok {
 		status = problem.Status
 		data["Problem"] = problem.Message
 		data["Code"] = problem.Code
 		data["Values"] = r.Form
+		if issues, ok := problem.Issues.(forms.Issues); ok {
+			for _, issue := range issues {
+				missed[issue.Field] = issue.Message
+				if issue.Code == "required" {
+					missed[issue.Field] = "Please answer this question."
+				}
+			}
+		}
 	}
 	ctx := r.Context()
 	var lead leadRow
@@ -137,19 +157,23 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 				data["Message"] = "No charge was made."
 			}
 		}
-		if err := s.matterVisible(ctx, "", p.MatterID); err != nil {
-			s.fail(w, r, err)
-			return
+		if !preview {
+			if err := s.matterVisible(ctx, "", p.MatterID); err != nil {
+				s.fail(w, r, err)
+				return
+			}
 		}
 		if lead.Step != "paid" && lead.Step != "booked" {
 			s.fail(w, r, unprocessable("Confirm your appointment first.", nil))
 			return
 		}
-		if err := s.ensurePublicQuestionnaire(r, lead, p); err != nil {
-			s.fail(w, r, err)
-			return
+		var saved forms.Form
+		var err error
+		if preview {
+			saved, err = s.publicDefinition(ctx)
+		} else if err = s.ensurePublicQuestionnaire(r, lead, p); err == nil {
+			saved, _, err = s.sendForm(ctx, lead.ID)
 		}
-		saved, _, err := s.sendForm(ctx, lead.ID)
 		if err != nil {
 			s.fail(w, r, err)
 			return
@@ -166,7 +190,7 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			return
 		}
 		var state string
-		if err := s.c.DB.QueryRowContext(ctx, `SELECT state FROM form_sends WHERE id=$1`, lead.ID).Scan(&state); err != nil {
+		if err := s.c.DB.QueryRowContext(ctx, `SELECT state FROM form_sends WHERE id=$1`, lead.ID).Scan(&state); err != nil && !preview {
 			s.fail(w, r, err)
 			return
 		}
@@ -178,7 +202,7 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 		for _, track := range def.Tracks {
 			for _, screen := range track.Screens {
 				if forms.Eval(track.When, answers) && forms.Eval(screen.When, answers) {
-					if err := forms.RenderScreen(&b, markRequired(screen), answers, forms.AudiencePublic, forms.RenderOptions{}); err != nil {
+					if err := forms.RenderScreen(&b, markRequired(screen), answers, forms.AudiencePublic, forms.RenderOptions{Errors: missed}); err != nil {
 						s.fail(w, r, err)
 						return
 					}
@@ -255,6 +279,10 @@ func (s *Server) ensurePublicQuestionnaire(r *http.Request, lead leadRow, p lead
 
 func (s *Server) publicQuestionnaireSubmit(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.publicPostToken(w, r); !ok {
+		return
+	}
+	if previewNonce(r.Context()) != "" {
+		s.previewQuestionnaire(w, r)
 		return
 	}
 	m, err := formOrJSON(r)
