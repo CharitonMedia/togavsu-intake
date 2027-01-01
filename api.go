@@ -456,39 +456,12 @@ func (s *Server) listCalendarEvents(ctx context.Context, tok, from, to string) (
 	return listAll[coreEvent](ctx, s, "/api/v1/calendar-events", q, tok)
 }
 
-// Firm occupancy gives events as bare intervals. Per-user busy reads add each
-// active user's assigned events, so an occupied slot is never offered.
-func (s *Server) calendarBusy(ctx context.Context, attorneyID, from, to string) ([]coreEvent, error) {
-	ctx = withoutPublicStep(ctx)
-	busy, err := listAll[coreEvent](ctx, s, "/api/v1/calendar-events", url.Values{"view": {"occupancy"}, "from_time": {from}, "to_time": {to}}, "")
-	if err != nil {
-		return nil, err
-	}
-	users := []struct {
-		ID string `json:"id"`
-	}{{ID: attorneyID}}
-	if attorneyID == "" {
-		var err error
-		users, err = listAll[struct {
-			ID string `json:"id"`
-		}](ctx, s, "/api/v1/user-directory", url.Values{"active": {"true"}}, "")
-		if err != nil {
-			return nil, err
-		}
-	}
-	for _, user := range users {
-		rows, err := listAll[coreEvent](ctx, s, "/api/v1/calendar-events", url.Values{"view": {"busy"}, "user_id": {user.ID}, "from_time": {from}, "to_time": {to}}, "")
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range rows {
-			// Occupancy already lists every all-day entry once.
-			if !row.AllDay {
-				busy = append(busy, row)
-			}
-		}
-	}
-	return busy, nil
+// calendarBusy is every event the firm has in the range, whoever is on it, as bare
+// intervals. The core builds its per-person busy view from the same events, so asking for
+// each person's as well found nothing more and, in a firm of any size, used up the
+// calendar reads the core allows a module in a minute.
+func (s *Server) calendarBusy(ctx context.Context, from, to string) ([]coreEvent, error) {
+	return listAll[coreEvent](withoutPublicStep(ctx), s, "/api/v1/calendar-events", url.Values{"view": {"occupancy"}, "from_time": {from}, "to_time": {to}}, "")
 }
 
 func (s *Server) previewDates(ctx context.Context, tok string, body map[string]any) ([]string, error) {

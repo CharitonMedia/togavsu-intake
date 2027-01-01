@@ -134,7 +134,7 @@ func (s *Server) offerSlots(ctx context.Context, tok string, emergency bool, att
 	if err != nil {
 		return nil, err
 	}
-	busy, err := s.calendarBusy(ctx, attorneyID, from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339))
+	busy, err := s.calendarBusy(ctx, from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339))
 	if err != nil {
 		return nil, err
 	}
