@@ -36,7 +36,7 @@ func sendCase(k *kit, first, email string) (*pub, string, string) {
 		f.set(k.t, name, value)
 	}
 	page = k.want(p.postNoCookies(f), 200)
-	if !strings.Contains(page.Body, "Sample words above the form.") || strings.Contains(page.Body, "Choose a time") {
+	if !strings.Contains(page.Body, "Sample words above the form.") || strings.Contains(page.Body, "Pick a time") {
 		k.t.Fatal("the visitor wasn't asked about their case", page.Body)
 	}
 	f = publicFormP2(k.t, page.Body, "/p/intake/api/public/case")
@@ -118,7 +118,7 @@ func TestCaseReviewAccepted(t *testing.T) {
 	}
 	// The old page can't book, a wrong code finds nothing, and opening the link is harmless.
 	old := p.browser("GET", "/p/intake/booking?"+url.Values{"lead": {lead}, "step_token": {token}}.Encode(), nil)
-	if old.Code == 200 && !strings.Contains(old.Body, "Choose a time") {
+	if old.Code == 200 && !strings.Contains(old.Body, "Pick a time") {
 		t.Fatal(old.Code, old.Body)
 	}
 	visitor := k.public("link-browser")
