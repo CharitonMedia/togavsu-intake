@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/pkg/modulekit"
+	"github.com/CharitonMedia/togavsu/pkg/modulekit/forms"
 )
 
 // Public intake: orientation, triage, booking, payment, questionnaire.
@@ -38,33 +39,35 @@ type leadRow struct {
 }
 
 type leadPayload struct {
-	StreetAddress string   `json:"street_address,omitempty"`
-	City          string   `json:"city,omitempty"`
-	Region        string   `json:"region,omitempty"`
-	PostalCode    string   `json:"postal_code,omitempty"`
-	Referral      string   `json:"referral_source,omitempty"`
-	FormID        string   `json:"form_id,omitempty"`
-	DOB           string   `json:"date_of_birth,omitempty"`
-	OtherPartyDOB string   `json:"other_party_date_of_birth,omitempty"`
-	OtherPartyAt  string   `json:"other_party_address,omitempty"`
-	Attorney      string   `json:"attorney_user_id,omitempty"`
-	Nonce         string   `json:"nonce"`
-	Track         string   `json:"track"`
-	Date          string   `json:"date"`
-	Time          string   `json:"time"`
-	Format        string   `json:"format"`
-	Emergency     bool     `json:"emergency"`
-	Paid          bool     `json:"paid"`
-	Attempts      int      `json:"attempts"`
-	CardTries     int      `json:"card_tries"`
-	LastCardOK    bool     `json:"last_card_ok"`
-	MatterID      string   `json:"matter_id"`
-	First         string   `json:"first"`
-	Last          string   `json:"last"`
-	Email         string   `json:"email"`
-	Phone         string   `json:"phone"`
-	Situation     string   `json:"situation"`
-	Others        []string `json:"others"`
+	StreetAddress string        `json:"street_address,omitempty"`
+	City          string        `json:"city,omitempty"`
+	Region        string        `json:"region,omitempty"`
+	PostalCode    string        `json:"postal_code,omitempty"`
+	Referral      string        `json:"referral_source,omitempty"`
+	FormID        string        `json:"form_id,omitempty"`
+	Tried         forms.Answers `json:"preview_answers,omitempty"`
+	TriedAt       string        `json:"preview_screen,omitempty"`
+	DOB           string        `json:"date_of_birth,omitempty"`
+	OtherPartyDOB string        `json:"other_party_date_of_birth,omitempty"`
+	OtherPartyAt  string        `json:"other_party_address,omitempty"`
+	Attorney      string        `json:"attorney_user_id,omitempty"`
+	Nonce         string        `json:"nonce"`
+	Track         string        `json:"track"`
+	Date          string        `json:"date"`
+	Time          string        `json:"time"`
+	Format        string        `json:"format"`
+	Emergency     bool          `json:"emergency"`
+	Paid          bool          `json:"paid"`
+	Attempts      int           `json:"attempts"`
+	CardTries     int           `json:"card_tries"`
+	LastCardOK    bool          `json:"last_card_ok"`
+	MatterID      string        `json:"matter_id"`
+	First         string        `json:"first"`
+	Last          string        `json:"last"`
+	Email         string        `json:"email"`
+	Phone         string        `json:"phone"`
+	Situation     string        `json:"situation"`
+	Others        []string      `json:"others"`
 }
 
 func (s *Server) publicStart(w http.ResponseWriter, r *http.Request) {

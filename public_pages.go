@@ -224,14 +224,17 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			s.fail(w, r, err)
 			return
 		}
+		if preview && p.Tried != nil {
+			answers = p.Tried
+		}
 		fillKnownAnswers(def, answers, p)
 		var state, at string
 		if err := s.c.DB.QueryRowContext(ctx, `SELECT state,COALESCE((SELECT at_screen FROM form_send_places WHERE send_id=form_sends.id),'') FROM form_sends WHERE id=$1`, lead.ID).Scan(&state, &at); err != nil && !preview {
 			s.fail(w, r, err)
 			return
 		}
-		data["Submitted"], data["At"] = state == "submitted", at
-		if (status != http.StatusOK || preview) && state != "submitted" {
+		data["Submitted"], data["At"] = state == "submitted", firstNonEmpty(at, p.TriedAt)
+		if (status != http.StatusOK || preview && r.Method == http.MethodPost) && state != "submitted" {
 			answers = forms.MergeFormSubmit(answers, forms.ParseFormAnswers(def, r.Form), def)
 		}
 		if data["Questions"], err = publicQuestions(def, answers, missed); err != nil {

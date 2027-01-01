@@ -99,6 +99,12 @@ func TestPublicPreviewWalk(t *testing.T) {
 			if page.Code != 422 || !strings.Contains(page.Body, `value="Avery"`) {
 				t.Fatal("missed question", page.Code, page.Body)
 			}
+			// Leaving and coming back finds the answers still there, as it does for a client.
+			tried := publicFormP2(t, page.Body, "/p/intake/api/public/questionnaire")
+			back := banner(p.browser("GET", "/p/intake/questionnaire?"+url.Values{"lead": {tried.values.Get("lead_id")}, "step_token": {tried.values.Get("step_token")}}.Encode(), nil))
+			if got := publicFormP2(t, back.Body, "/p/intake/api/public/questionnaire").values; got.Get("first_name") != "Avery" || got.Get("last_name") != "" {
+				t.Fatal("the preview forgot what was typed", got)
+			}
 			f = publicFormP2(t, page.Body, "/p/intake/api/public/questionnaire")
 			for name, value := range map[string]string{"last_name": "Sample", "email": k.email("previewq"), "phone": k.phone(), "situation": "Sample.", "consent": "true"} {
 				f.set(t, name, value)

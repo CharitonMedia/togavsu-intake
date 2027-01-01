@@ -173,7 +173,40 @@ func (s *Server) previewState(ctx context.Context) (leadRow, leadPayload, error)
 	return lead, p, err
 }
 
-// previewQuestionnaire checks the answers as a client's are checked and keeps none of them.
+// triedAnswers is what a preview remembers between parts: everything but numbers a client's
+// questionnaire would seal, which a walk never stores.
+func triedAnswers(def forms.Form, answers forms.Answers) (forms.Answers, error) {
+	kept := forms.Answers{}
+	for id, answer := range answers {
+		field, ok := def.FieldByID(id)
+		if !ok || field.Type == forms.TypeMasked {
+			continue
+		}
+		if field.Type == forms.TypeRepeating && !answer.Empty() {
+			raw, err := json.Marshal(answer.Value)
+			if err != nil {
+				return nil, err
+			}
+			var rows []map[string]any
+			if err := json.Unmarshal(raw, &rows); err != nil {
+				return nil, err
+			}
+			for _, row := range rows {
+				for _, f := range field.Fields {
+					if f.Type == forms.TypeMasked {
+						delete(row, f.ID)
+					}
+				}
+			}
+			answer.Value = rows
+		}
+		kept[id] = answer
+	}
+	return kept, nil
+}
+
+// previewQuestionnaire checks the answers as a client's are checked. They stay with the
+// walk, so leaving a part and coming back works as it does for a client.
 func (s *Server) previewQuestionnaire(w http.ResponseWriter, r *http.Request, st modulekit.StepToken, submit bool) {
 	lead, p, err := s.previewState(r.Context())
 	if err != nil {
@@ -195,7 +228,19 @@ func (s *Server) previewQuestionnaire(w http.ResponseWriter, r *http.Request, st
 		s.fail(w, r, err)
 		return
 	}
-	answers := forms.MergeFormSubmit(forms.Answers{}, posted, def)
+	if p.Tried == nil {
+		p.Tried = forms.Answers{}
+	}
+	answers := forms.MergeFormSubmit(p.Tried, posted, def)
+	kept, err := triedAnswers(def, answers)
+	if err == nil {
+		p.Tried, p.TriedAt = kept, firstNonEmpty(r.PostFormValue("at_screen"), p.TriedAt)
+		err = s.savePreview(r.Context(), lead.ID, lead.Step, areaOf(lead), p)
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	if !submit {
 		s.publicSectionSaved(w, r, st, lead, def, answers)
 		return
