@@ -1,7 +1,7 @@
 # Intake: staff phone intake, public intake flow, and questionnaires with uploads.
 id: intake
 name: Intake
-version: "1.0.13"
+version: "1.0.14"
 author: Chariton Media
 homepage: https://github.com/CharitonMedia/togavsu-intake
 license: Same as Togavsu
@@ -11,7 +11,15 @@ container:
   digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
   port: 8080
   events: /events
-network: []
+network:
+  - host_setting: statistics_address
+    port: 443
+    required: false
+    reason: Tell your website statistics that an online intake started or was paid, if you enter a server. It never names the person.
+  - host_setting: statistics_sitemap
+    port: 443
+    required: false
+    reason: Read your website's list of pages, if you enter it, to see which page people came from.
 permissions:
   - scope: profile:read
     reason: Check the client owns the questionnaire send.
@@ -104,6 +112,7 @@ public_pages:
   - path: /api/public/today
   - path: /api/public/same-day
   - path: /schedule
+  - path: /help
   - path: /api/public/schedule
   - path: /api/public/questionnaire
   - path: /api/public/questionnaire/answers
@@ -876,6 +885,18 @@ settings:
     label: Color of the buttons and marks on the pages clients see, such as #9b5530. Leave it empty to use your client portal's color
     type: string
     default: "#9b5530"
+  - key: statistics_address
+    label: Website statistics server (Umami), such as stats.example.com. It's told when an online intake starts and when one is paid, never who. Leave it empty for none
+    type: string
+    default: ""
+  - key: statistics_site_id
+    label: Your website's ID in those statistics
+    type: string
+    default: ""
+  - key: statistics_sitemap
+    label: Your website's sitemap, such as https://example.com/sitemap.xml, to count which page people came from
+    type: string
+    default: ""
 notifications:
   - kind: followup
     label: Intake follow-up

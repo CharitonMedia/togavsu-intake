@@ -94,6 +94,9 @@ func (s *Server) renderPublicStep(w http.ResponseWriter, r *http.Request, tmpl, 
 			return
 		}
 		data["Lead"], data["Emergency"] = lead.ID, p.Emergency
+		if step == "payment" {
+			data["Payer"] = p
+		}
 	}
 	fees, err := s.publicFees(ctx, p)
 	if err != nil {

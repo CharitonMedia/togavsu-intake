@@ -454,7 +454,7 @@ func TestStaffRenderedBuiltinCardFields(t *testing.T) {
 	if k.matters() != before || len(fake.Charges()) != 1 || fake.Charges()[len(fake.Charges())-1].Amount != "17500" {
 		t.Fatal("declined built-in card wrote a matter or used a browser/module fee")
 	}
-	if !strings.Contains(result.Body, `Consultation fee: $175.00.`) || !strings.Contains(result.Body, `/static/module-card.js`) || strings.Contains(result.Body, `id="card-number"`) {
+	if !strings.Contains(result.Body, `Consultation fee: $175.00.`) || !strings.Contains(result.Body, `/payments/module-card.js`) || strings.Contains(result.Body, `id="card-number"`) {
 		t.Fatalf("built-in secure fields or fee missing: %s", result.Body)
 	}
 }

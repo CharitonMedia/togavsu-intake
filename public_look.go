@@ -96,6 +96,9 @@ func backToBack(slots []slot) []slot {
 	return out
 }
 
+// firmColorMark is what publicFirm.Color holds in front of the six digits.
+const firmColorMark = "--firm:#"
+
 var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 // publicFirmDetails never stops a page: a firm profile that can't be read leaves a plain

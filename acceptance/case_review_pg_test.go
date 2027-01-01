@@ -139,7 +139,7 @@ func TestCaseReviewAccepted(t *testing.T) {
 		f := publicFormP2(t, page.Body, "/p/intake/api/public/book")
 		f.values.Set("answer", "next")
 		to := nextAddress(t, k.want(visitor.postNoCookies(f), 200))
-		if !strings.HasPrefix(to, "/choose-password?token=") || !strings.Contains(to, url.QueryEscape("/portal/intake/questionnaire?matter_id="+matter)) {
+		if !strings.HasPrefix(to, "/choose-password?token=") || !strings.Contains(to, "&color=9b5530&") || !strings.Contains(to, url.QueryEscape("/portal/intake/questionnaire?matter_id="+matter)) {
 			t.Fatal("no page to choose a password", to)
 		}
 		if chosen := k.want(visitor.browser("GET", to, nil), 200); !strings.Contains(chosen.Body, "Choose a password") {
@@ -210,7 +210,70 @@ func TestCaseOnlyLink(t *testing.T) {
 	}
 }
 
-// Declining sends nothing and deletes the sealed answers.
+// Staff decline with the firm's words, which point to the firm's page of other places to turn.
+func TestCaseReviewDeclinedByEmail(t *testing.T) {
+	k := installed(t)
+	k.firm()
+	k.enablePublic()
+	k.setSetting("public_rate_per_minute", "200")
+	form := k.reviewArea()
+	if r := k.public("early").browser("GET", "/p/intake/help?pa="+k.PracticeArea, nil); r.Code != http.StatusNotFound {
+		t.Fatal("a page nobody wrote", r.Code, r.Body)
+	}
+	_, first, _ := sendCase(k, "Jordan", k.email("declinedmail"))
+	waiting := k.want(k.do(coretest.Staff, "GET", "/review?lead="+first, "", nil), 200)
+	if !strings.Contains(waiting.Body, `name="email" value="true" checked`) || !strings.Contains(waiting.Body, "Read the email") || strings.Contains(waiting.Body, "{help}") || strings.Contains(waiting.Body, "other places to turn:") {
+		t.Fatal("staff can't read what the email will say", waiting.Body)
+	}
+	set := map[string]any{"practice_area_id": k.PracticeArea, "form_id": form, "intro": "Sample words above the form.", "received": "Sample words after.", "decline_subject": "Sample subject", "decline": "Sample words for no.\n\nSample help:\n{help}", "help_title": "Sample help page", "help_body": "First sample place.\n\nSecond sample <place>."}
+	k.want(k.do(coretest.Admin, "POST", "/api/review-areas", "", set), 200)
+	help := "/p/intake/help?pa=" + k.PracticeArea
+	page := k.want(k.public("helped").browser("GET", help, nil), 200)
+	if !strings.Contains(page.Body, "<h1>Sample help page</h1>") || !strings.Contains(page.Body, "<p>First sample place.</p><p>Second sample &lt;place&gt;.</p>") {
+		t.Fatal(page.Body)
+	}
+	if setup := k.want(k.do(coretest.Admin, "GET", "/forms", "", nil), 200); !strings.Contains(setup.Body, `value="Sample help page"`) || !strings.Contains(setup.Body, `href="`+help+`"`) {
+		t.Fatal("the forms page doesn't show the help page")
+	}
+	sent := len(k.Mail.Messages())
+	done := k.want(k.do(coretest.Staff, "POST", "/api/case-reviews/"+first+"/decline", "", map[string]any{"email": true}), 200)
+	mail := k.Mail.Messages()
+	if !strings.Contains(k.Admin.Must(http.StatusOK, "GET", "/api/v1/openapi.json", nil).Body, "can answer the same address") {
+		// A core from before staff could write to a visitor: the words are there to copy.
+		if !strings.Contains(done.Body, `"sent":false`) || len(mail) != sent {
+			t.Fatal("says an email went that didn't", done.Body)
+		}
+		page = k.want(k.do(coretest.Staff, "GET", "/review?lead="+first, "", nil), 200)
+		if !strings.Contains(page.Body, "Copy these words") || !strings.Contains(page.Body, "Email them these words") {
+			t.Fatal(page.Body)
+		}
+		return
+	}
+	if !strings.Contains(done.Body, `"sent":true`) || len(mail) != sent+1 {
+		t.Fatal("the email didn't go", done.Body, len(mail)-sent)
+	}
+	got := mail[sent].Data
+	if !strings.Contains(got, "Subject: Sample subject") || !strings.Contains(got, "Sample words for no.") || !strings.Contains(got, help) {
+		t.Fatal(got)
+	}
+	page = k.want(k.do(coretest.Staff, "GET", "/review?lead="+first, "", nil), 200)
+	if !strings.Contains(page.Body, "were emailed to") || strings.Contains(page.Body, "Email them these words") {
+		t.Fatal(page.Body)
+	}
+	// Once is enough, and a case declined without an email can still get one.
+	if r := k.do(coretest.Staff, "POST", "/api/case-reviews/"+first+"/decline", "", map[string]any{"email": true}); r.Code != http.StatusConflict || len(k.Mail.Messages()) != sent+1 {
+		t.Fatal("emailed twice", r.Code, r.Body)
+	}
+	_, second, _ := sendCase(k, "Morgan", k.email("declinedlater"))
+	k.want(k.do(coretest.Staff, "POST", "/api/case-reviews/"+second+"/decline", "", map[string]any{}), 200)
+	sent = len(k.Mail.Messages())
+	k.want(k.do(coretest.Staff, "POST", "/api/case-reviews/"+second+"/decline", "", map[string]any{"email": true}), 200)
+	if len(k.Mail.Messages()) != sent+1 {
+		t.Fatal("the later email didn't go")
+	}
+}
+
+// Declining sends nothing unless staff ask, and deletes the sealed answers.
 func TestCaseReviewDeclined(t *testing.T) {
 	k := installed(t)
 	k.firm()

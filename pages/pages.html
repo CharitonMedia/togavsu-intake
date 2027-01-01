@@ -75,7 +75,7 @@
 {{if and .Enabled .Card}}{{if .Preview}}<p class="hint">Clients enter their card here. A preview takes no card.</p>{{else if eq .Processor "lawpay"}}<p class="hint">When you press the button, a secure window opens for your card. We never see or keep your card number.</p>{{else}}<label><span>Secure payment token</span><input id="visit-token" autocomplete="off"></label>{{end}}{{end}}
 <p class="problem" id="visit-problem" role="alert"></p>
 <button type="button" id="visit-go">Confirm my appointment</button></section></div>
-<script src="/p/intake/static/module-card.js" defer></script><script src="/p/intake/static/public.js" defer></script>
+<script src="/payments/module-card.js" defer></script><script src="/p/intake/static/public.js" defer></script>
 {{template "foot" .}}{{end}}
 
 {{define "star"}}<span class="star" aria-hidden="true">*</span>{{end}}
@@ -139,8 +139,8 @@
 {{define "public_payment"}}{{template "head" .}}
 {{if .When}}<p class="when"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg><span><strong>{{.When}}</strong>, {{.FormatName}}</span></p>{{end}}
 {{if and .Enabled (not .FeeDue)}}<div class="box price"><p><strong>{{if .Emergency}}Emergency consultation{{else}}Standard consultation{{end}}</strong><br>{{.W.fee_note}}</p><p class="amount">{{money .Amount}}</p></div>{{end}}
-<script src="/p/intake/static/module-card.js" defer></script><script src="/p/intake/static/public.js" defer></script>
-<form method="post" action="/p/intake/api/public/pay" id="public-payment" data-processor="{{.Processor}}" data-step="{{.PublicStep}}" data-purpose="{{if .Emergency}}emergency_consultation{{else}}standard_consultation{{end}}">
+<script src="/payments/module-card.js" defer></script><script src="/p/intake/static/public.js" defer></script>
+<form method="post" action="/p/intake/api/public/pay" id="public-payment" data-processor="{{.Processor}}" data-step="{{.PublicStep}}" data-purpose="{{if .Emergency}}emergency_consultation{{else}}standard_consultation{{end}}"{{with .Payer}} data-name="{{.First}} {{.Last}}" data-email="{{.Email}}" data-address="{{.StreetAddress}}" data-postal="{{.PostalCode}}"{{end}}>
 {{template "public_fields" .}}
 {{if .Preview}}{{if and .Enabled .Card}}<p>Clients enter their card here. A preview takes no card.</p>{{end}}<button type="submit">Continue without paying</button>
 {{else if and .Enabled .Card}}<input type="hidden" name="amount_cents" value="{{.Amount}}"><input type="hidden" name="method" value="card"><input type="hidden" name="payment_token" value="">
@@ -212,6 +212,10 @@
 {{if .DocumentsNote}}<p class="note" id="documents-note">{{.DocumentsNote}}</p>{{end}}
 {{if not .Preview}}<p><a href="/p/intake/questionnaire?lead={{.Lead}}&amp;step_token={{.Token}}">Look over my answers</a></p>{{end}}
 {{template "foot" .}}{{end}}
+
+{{define "public_help"}}{{template "head" .}}
+<section>{{range .Body}}<p>{{.}}</p>{{end}}</section>
+{{with .Firm}}{{if .Phone}}<p><a class="button" href="tel:{{.Phone}}">Call us at {{phone .Phone}}</a></p>{{end}}{{end}}{{template "foot" .}}{{end}}
 
 {{define "public_off"}}{{template "head" .}}{{with .Firm}}{{if .Phone}}<p><a class="button" href="tel:{{.Phone}}">Call us at {{phone .Phone}}</a></p>{{end}}{{end}}{{template "foot" .}}{{end}}
 

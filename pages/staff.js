@@ -172,7 +172,7 @@
   const cardNote = text => { if (cardMessage) cardMessage.textContent = text; };
   const price = () => dollars(feeData[field('emergency').checked ? 'emergency_cents' : 'standard_cents']);
   async function card() {
-    const open = () => TogavsuCard.collect({coreOrigin: new URL(document.baseURI).origin, module: 'intake', context: field('context').value, purpose: field('emergency').checked ? 'emergency_consultation' : 'standard_consultation'});
+    const open = () => TogavsuCard.collect({coreOrigin: new URL(document.baseURI).origin, module: 'intake', context: field('context').value, purpose: field('emergency').checked ? 'emergency_consultation' : 'standard_consultation', fill: {name: (field('first_name').value + ' ' + field('last_name').value).trim(), email: field('email').value}});
     // A browser lets a page open a window only right after a press.
     if (navigator.userActivation && !navigator.userActivation.isActive) {
       await new Promise(resolve => {

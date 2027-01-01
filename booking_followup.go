@@ -208,7 +208,11 @@ func (s *Server) choosePassword(ctx context.Context, lead leadRow, p leadPayload
 		s.c.Log.Print("intake: the questionnaire for the portal was not ready; the client answers on the website")
 		return ""
 	}
-	return path + "&" + url.Values{"next": {portalQuestions(p.MatterID)}}.Encode()
+	with := url.Values{"next": {portalQuestions(p.MatterID)}}
+	if color, ok := strings.CutPrefix(string(s.publicFirmDetails(ctx).Color), firmColorMark); ok {
+		with.Set("color", color) // the core's page then looks like the one they came from
+	}
+	return path + "&" + with.Encode()
 }
 
 func portalQuestions(matter string) string {

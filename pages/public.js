@@ -19,7 +19,7 @@
     try {
       if (!form.elements.payment_token.value) {
         if (form.dataset.processor === 'lawpay') {
-          const card = await TogavsuCard.collect({coreOrigin: new URL(document.baseURI).origin, module: 'intake', step: form.dataset.step, purpose: form.dataset.purpose});
+          const card = await TogavsuCard.collect({coreOrigin: new URL(document.baseURI).origin, module: 'intake', step: form.dataset.step, purpose: form.dataset.purpose, fill: {name: form.dataset.name, email: form.dataset.email, address: form.dataset.address, postal: form.dataset.postal}});
           form.elements.payment_token.value = card.token_id;
         } else {
           form.elements.payment_token.value = form.elements.processor_token.value;
@@ -77,6 +77,9 @@
   let slots = [], zone = 'UTC', day = '', picked = null, asked = 0;
   let saved = '', held = '', card = '', working = false;
 
+  // A page of the firm's website says which one it was, for the firm's own statistics.
+  const from = /^#from=([0-9a-f]{24})$/.exec(location.hash);
+  if (from) { const code = document.createElement('input'); code.type = 'hidden'; code.name = 'article'; code.value = from[1]; about.append(code); }
   const next = about.querySelector('button[type=submit]');
   // For some help the firm reads the case before it offers a time, so that comes next
   // instead of a day and a fee.
@@ -85,6 +88,11 @@
     visit.hidden = readFirst();
     next.hidden = !visit.hidden;
     next.textContent = 'Next: tell us about your case';
+  }
+  // What the card window can have filled in already. The card itself is never here.
+  function payer() {
+    const said = function (name) { return about.elements[name] ? about.elements[name].value.trim() : ''; };
+    return {name: (said('first_name') + ' ' + said('last_name')).trim(), email: said('email'), address: said('street_address'), postal: said('postal_code')};
   }
   function tier() { return about.elements.emergency.value === 'true' ? 'emergency' : 'standard'; }
   function format() { return visit.querySelector('[name=visit_format]:checked').value; }
@@ -230,7 +238,7 @@
       // The card window has to open from the press itself. Nothing is charged by it.
       if (paying && !card) {
         if (set.processor === 'lawpay') {
-          card = (await TogavsuCard.collect({coreOrigin: new URL(document.baseURI).origin, module: 'intake', step: set.step, purpose: tier() + '_consultation'})).token_id;
+          card = (await TogavsuCard.collect({coreOrigin: new URL(document.baseURI).origin, module: 'intake', step: set.step, purpose: tier() + '_consultation', fill: payer()})).token_id;
         } else {
           card = document.getElementById('visit-token').value;
           if (!card) throw new Error('Please enter your payment token.');

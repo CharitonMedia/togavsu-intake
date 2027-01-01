@@ -367,7 +367,7 @@ func TestPass2PublicServerFees(t *testing.T) {
 				if urgent {
 					amount = "$427.00"
 				}
-				if !strings.Contains(paymentPage.Body, `<p class="amount">`+amount+"</p>") || !strings.Contains(paymentPage.Body, "/static/module-card.js") {
+				if !strings.Contains(paymentPage.Body, `<p class="amount">`+amount+"</p>") || !strings.Contains(paymentPage.Body, "/payments/module-card.js") || !strings.Contains(paymentPage.Body, `data-name="Avery Sample" data-email="`+k.email("server")) {
 					t.Fatal(paymentPage.Body)
 				}
 				body["method"], body["payment_token"] = "card", fakeCardToken(t)

@@ -55,7 +55,11 @@
 <label>After they send it <textarea name="received" rows="4" placeholder="{{index $.ReviewText "received"}}">{{.Received}}</textarea></label>
 <label>In the email that says their case arrived <textarea name="arrival" rows="4" placeholder="{{index $.ReviewText "arrival"}}">{{.Arrival}}</textarea></label>
 <label>In the email when you accept, above the link <textarea name="invitation" rows="4" placeholder="{{index $.ReviewText "invitation"}}">{{.Invitation}}</textarea></label>
-<label>Words to send when you decline <textarea name="decline" rows="4" placeholder="{{index $.ReviewText "decline"}}">{{.Decline}}</textarea></label>
+<label>Subject of the email when you decline <input name="decline_subject" value="{{.DeclineSubject}}" placeholder="{{index $.ReviewText "decline_subject"}}"></label>
+<label>In the email when you decline <textarea name="decline" rows="6" placeholder="{{index $.ReviewText "decline"}}">{{.Decline}}</textarea></label>
+<fieldset><legend>A page with other places to turn</legend><p class="hint">If you write this page, the email can point to it. {help} in your words becomes its address. While this is empty, a paragraph with {help} is left out.{{if .HelpBody}} <a href="/p/intake/help?pa={{.AreaID}}" target="_blank" rel="noopener">See the page</a>, once online intake is on.{{end}}</p>
+<label>Its heading <input name="help_title" value="{{.HelpTitle}}" placeholder="{{index $.ReviewText "help_title"}}"></label>
+<label>What it says <textarea name="help_body" rows="6">{{.HelpBody}}</textarea></label></fieldset>
 <p class="hint">Leave a box empty to use the words shown in gray.</p>
 {{if .Dates}}<fieldset><legend>Their deadline</legend><p class="hint">If these people have a deadline, such as time to appeal a decision, the cases that run out first go to the top of your list. It's an estimate for you to check, and they never see it.</p>
 <label>Date it runs from <select name="deadline_date"><option value="">None. Show the longest wait first</option>{{range .Dates}}<option value="{{.ID}}" {{if eq .ID $area.DeadlineDate}}selected{{end}}>{{.Label}}</option>{{end}}</select></label>

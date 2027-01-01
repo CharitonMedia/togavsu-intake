@@ -11,7 +11,7 @@ func publicOperation(rt route, op map[string]any) {
 	response := staffObject(staffSchema{"lead_id": text, "step_token": text, "csrf": text})
 	switch rt.Path {
 	case "/api/public/lead":
-		for _, k := range []string{"first_name", "last_name", "email", "phone", "situation", "track", "practice_area_id", "street_address", "city", "region", "postal_code", "referral_source", "referral_other", "other_party_name", "other_party_address"} {
+		for _, k := range []string{"first_name", "last_name", "email", "phone", "situation", "track", "practice_area_id", "street_address", "city", "region", "postal_code", "referral_source", "referral_other", "other_party_name", "other_party_address", "article"} {
 			props[k] = text
 		}
 		props["other_party_date_of_birth"] = staffSchema{"type": "string", "format": "date", "description": "Date of birth for the first named person in others, for family law when known. Kept on the lead and sent to that person's core conflict record."}

@@ -52,23 +52,25 @@ type leadPayload struct {
 	OtherPartyDOB string        `json:"other_party_date_of_birth,omitempty"`
 	OtherPartyAt  string        `json:"other_party_address,omitempty"`
 	Attorney      string        `json:"attorney_user_id,omitempty"`
-	Nonce         string        `json:"nonce"`
-	Track         string        `json:"track"`
-	Date          string        `json:"date"`
-	Time          string        `json:"time"`
-	Format        string        `json:"format"`
-	Emergency     bool          `json:"emergency"`
-	Paid          bool          `json:"paid"`
-	Attempts      int           `json:"attempts"`
-	CardTries     int           `json:"card_tries"`
-	LastCardOK    bool          `json:"last_card_ok"`
-	MatterID      string        `json:"matter_id"`
-	First         string        `json:"first"`
-	Last          string        `json:"last"`
-	Email         string        `json:"email"`
-	Phone         string        `json:"phone"`
-	Situation     string        `json:"situation"`
-	Others        []string      `json:"others"`
+	// Article is the code of the website page that sent them here, for the firm's statistics.
+	Article    string   `json:"article,omitempty"`
+	Nonce      string   `json:"nonce"`
+	Track      string   `json:"track"`
+	Date       string   `json:"date"`
+	Time       string   `json:"time"`
+	Format     string   `json:"format"`
+	Emergency  bool     `json:"emergency"`
+	Paid       bool     `json:"paid"`
+	Attempts   int      `json:"attempts"`
+	CardTries  int      `json:"card_tries"`
+	LastCardOK bool     `json:"last_card_ok"`
+	MatterID   string   `json:"matter_id"`
+	First      string   `json:"first"`
+	Last       string   `json:"last"`
+	Email      string   `json:"email"`
+	Phone      string   `json:"phone"`
+	Situation  string   `json:"situation"`
+	Others     []string `json:"others"`
 	// Free is set when the firm accepted the case after reading it.
 	Free bool `json:"free_consult,omitempty"`
 	// Again is the contact of a client who came from the portal to book another visit.
@@ -219,7 +221,7 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 		StreetAddress: str(m, "street_address"), City: str(m, "city"), Region: str(m, "region"), PostalCode: str(m, "postal_code"), Referral: firstNonEmpty(str(m, "referral_other"), str(m, "referral_source")), DOB: str(m, "date_of_birth"), OtherPartyDOB: str(m, "other_party_date_of_birth"), OtherPartyAt: str(m, "other_party_address"),
 		First: firstNonEmpty(str(m, "given_name"), str(m, "first_name")), Last: firstNonEmpty(str(m, "family_name"), str(m, "last_name")),
 		Email: strings.ToLower(str(m, "email")), Phone: str(m, "phone"), Situation: str(m, "situation"), Emergency: truth(m, "emergency"),
-		Others: others, Again: s.anotherVisitContact(r.Context(), str(m, "again"))}
+		Others: others, Again: s.anotherVisitContact(r.Context(), str(m, "again")), Article: s.articleOf(r.Context(), str(m, "article"))}
 	if err := s.checkPublicContact(r.Context(), &payload); err != nil {
 		s.fail(w, r, err)
 		return
@@ -268,6 +270,9 @@ func (s *Server) publicLead(w http.ResponseWriter, r *http.Request) {
 	if err := s.writeEvent(r.Context(), "", id+":lead", "intake.lead_recorded", "", "Public intake lead recorded"); err != nil {
 		s.fail(w, r, err)
 		return
+	}
+	if str(m, "lead_id") == "" {
+		s.tellStatistics(r.Context(), statisticsStart, payload.Article, zero)
 	}
 	s.leadRecorded(w, r, id, nextPage)
 }
@@ -964,6 +969,9 @@ func (s *Server) finishPublic(ctx context.Context, lead leadRow, p leadPayload, 
 	}
 	if _, err := s.c.DB.ExecContext(ctx, `UPDATE leads SET contact_id=$2,matter_id=$3,step_reached=$7,payload_json=$4,conflict_hits_json=$5,fee_status=$8,paid=$9,updated_at=$6 WHERE id=$1`, lead.ID, contact, p.MatterID, string(raw), string(hitsRaw), s.now(), step, feeStatus, p.Paid); err != nil {
 		return nil, err
+	}
+	if p.Paid && fee > zero && lead.Step != "paid" {
+		s.tellStatistics(ctx, statisticsBooked, p.Article, fee)
 	}
 
 	if err := s.releaseSlot(ctx, lead.ID); err != nil {

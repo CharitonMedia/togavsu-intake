@@ -51,7 +51,7 @@ const (
 	reviewReceived   = "Thank you for trusting us with this. We'll read it and get back to you about whether we can help.\n\nSending it doesn't make you a client of the firm yet, and nothing has been filed for you. If you have a deadline, it's still running."
 	reviewArrival    = "Thank you for trusting us with this. Your case reached us, and someone here will read it. We'll write or call you about whether we can help.\n\nSending it doesn't make you a client of the firm yet, and nothing has been filed for you. If you have a deadline, it's still running."
 	reviewInvitation = "Thank you for sending us your case. We've read it, and we'd like to talk with you about it. The consultation is free. Use this link to pick a day and time:"
-	reviewDecline    = "Thank you for trusting us with your case. We've read it, and we aren't able to take it on. We know that isn't what you hoped to hear.\n\nAny deadline you have is still running, so please speak with another lawyer soon."
+	reviewDecline    = "Thank you for trusting us with your case. We've read it, and we aren't able to take it on. We know that isn't what you hoped to hear.\n\nHere are some other places to turn:\n{help}\n\nAny deadline you have is still running, so please speak with another lawyer soon."
 )
 
 type reviewArea struct {
@@ -65,6 +65,10 @@ type reviewArea struct {
 	Decline    string `json:"decline"`
 	// Arrival is the email that says a case arrived.
 	Arrival string `json:"arrival"`
+	// The subject of the email that declines, and the page it can point to.
+	DeclineSubject string `json:"decline_subject"`
+	HelpTitle      string `json:"help_title"`
+	HelpBody       string `json:"help_body"`
 	// The questions that hold the date of a decision and its kind, and how long each gives.
 	DeadlineDate  string `json:"deadline_date"`
 	DeadlineKind  string `json:"deadline_kind"`
@@ -89,7 +93,7 @@ func (s *Server) reviewAreaFor(ctx context.Context, area string) (*reviewArea, e
 }
 
 func (s *Server) reviewAreas(ctx context.Context) ([]reviewArea, error) {
-	rows, err := s.c.DB.QueryContext(ctx, `SELECT a.practice_area_id,f.id,f.title,a.intro,a.received,a.invitation,a.decline,COALESCE(d.arrival,''),COALESCE(d.deadline_date,''),COALESCE(d.deadline_kind,''),COALESCE(d.deadline_rules,'') FROM review_areas a JOIN forms f ON f.id=a.form_id LEFT JOIN review_area_details d USING(practice_area_id) ORDER BY f.title,a.practice_area_id`)
+	rows, err := s.c.DB.QueryContext(ctx, `SELECT a.practice_area_id,f.id,f.title,a.intro,a.received,a.invitation,a.decline,COALESCE(d.arrival,''),COALESCE(d.deadline_date,''),COALESCE(d.deadline_kind,''),COALESCE(d.deadline_rules,''),COALESCE(h.decline_subject,''),COALESCE(h.title,''),COALESCE(h.body,'') FROM review_areas a JOIN forms f ON f.id=a.form_id LEFT JOIN review_area_details d USING(practice_area_id) LEFT JOIN review_area_help h USING(practice_area_id) ORDER BY f.title,a.practice_area_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +101,7 @@ func (s *Server) reviewAreas(ctx context.Context) ([]reviewArea, error) {
 	out := []reviewArea{}
 	for rows.Next() {
 		var a reviewArea
-		if err := rows.Scan(&a.AreaID, &a.FormID, &a.FormName, &a.Intro, &a.Received, &a.Invitation, &a.Decline, &a.Arrival, &a.DeadlineDate, &a.DeadlineKind, &a.DeadlineRules); err != nil {
+		if err := rows.Scan(&a.AreaID, &a.FormID, &a.FormName, &a.Intro, &a.Received, &a.Invitation, &a.Decline, &a.Arrival, &a.DeadlineDate, &a.DeadlineKind, &a.DeadlineRules, &a.DeclineSubject, &a.HelpTitle, &a.HelpBody); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -211,6 +215,12 @@ func (s *Server) saveReviewAreaAPI(w http.ResponseWriter, r *http.Request, v vie
 	if _, err := tx.ExecContext(r.Context(), `INSERT INTO review_area_details(practice_area_id,arrival,deadline_date,deadline_kind,deadline_rules,updated_at) VALUES($1,$2,$3,$4,$5,$6)
 		ON CONFLICT(practice_area_id) DO UPDATE SET arrival=EXCLUDED.arrival,deadline_date=EXCLUDED.deadline_date,deadline_kind=EXCLUDED.deadline_kind,deadline_rules=EXCLUDED.deadline_rules,updated_at=EXCLUDED.updated_at`,
 		area, set.Arrival, set.DeadlineDate, set.DeadlineKind, set.DeadlineRules, s.now()); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(), `INSERT INTO review_area_help(practice_area_id,decline_subject,title,body,updated_at) VALUES($1,$2,$3,$4,$5)
+		ON CONFLICT(practice_area_id) DO UPDATE SET decline_subject=EXCLUDED.decline_subject,title=EXCLUDED.title,body=EXCLUDED.body,updated_at=EXCLUDED.updated_at`,
+		area, text("decline_subject"), text("help_title"), text("help_body"), s.now()); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -741,26 +751,12 @@ func (s *Server) mailLink(ctx context.Context, v viewer, p leadPayload, contact,
 	if firm.Phone != "" {
 		text += "\n" + showPhone(firm.Phone)
 	}
-	var out struct {
-		Results []struct {
-			Status string `json:"status"`
-		} `json:"results"`
-	}
-	err := s.callIdem(ctx, http.MethodPost, "/api/v1/mail/messages", v.Token, "intake-review:"+linkHash(link), map[string]any{"subject": subject, "text": text, "matter_id": p.MatterID, "to_contact_ids": []string{contact}}, &out)
-	if err != nil {
-		s.c.Log.Printf("intake: the link to pick a time was not emailed: %v", err)
-		return false
-	}
-	for _, res := range out.Results {
-		if res.Status == "sent" {
-			return true
-		}
-	}
-	return false
+	return s.mailWent(ctx, v, "intake-review:"+linkHash(link), map[string]any{"subject": subject, "text": text, "matter_id": p.MatterID, "to_contact_ids": []string{contact}})
 }
 
 // declineReviewAPI says no to a case. Sealed answers, such as a Social Security number,
-// are deleted with it: the firm has no reason to hold them.
+// are deleted with it: the firm has no reason to hold them. With email it then sends the
+// person the firm's words, and on a declined case whose email didn't go it tries that again.
 func (s *Server) declineReviewAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 	m, err := formOrJSON(r)
 	if err != nil {
@@ -774,7 +770,11 @@ func (s *Server) declineReviewAPI(w http.ResponseWriter, r *http.Request, v view
 		return
 	}
 	defer s.releaseCall(context.WithoutCancel(ctx), key)
-	lead, c, err := s.decidable(ctx, id, reviewWaiting)
+	states, tell := []string{reviewWaiting}, truth(m, "email")
+	if tell {
+		states = append(states, reviewDeclined)
+	}
+	lead, c, err := s.decidable(ctx, id, states...)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -782,6 +782,14 @@ func (s *Server) declineReviewAPI(w http.ResponseWriter, r *http.Request, v view
 	var p leadPayload
 	if err := json.Unmarshal([]byte(lead.Payload), &p); err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	if c.State == reviewDeclined {
+		if c.Mail == "sent" {
+			s.fail(w, r, conflictErr("already_sent", "This person was already emailed.", nil))
+			return
+		}
+		s.declined(w, r, v, lead, p, tell)
 		return
 	}
 	kept := forms.Answers{}
@@ -813,11 +821,23 @@ func (s *Server) declineReviewAPI(w http.ResponseWriter, r *http.Request, v view
 		s.fail(w, r, err)
 		return
 	}
-	message := "Declined. Nothing was sent. The words to send are below."
+	s.declined(w, r, v, lead, p, tell)
+}
+
+// declined emails the person when staff asked for that, and says what came of it.
+func (s *Server) declined(w http.ResponseWriter, r *http.Request, v viewer, lead leadRow, p leadPayload, tell bool) {
+	sent, message := false, "Declined. Nothing was sent. The words to send are below."
+	if tell {
+		if sent = s.mailDecline(r.Context(), v, firmHost(r), lead, p); sent {
+			message = "Declined. Your words were emailed to " + p.Email + "."
+		} else {
+			message = "Declined, but the email didn't go. The words to send are below."
+		}
+	}
 	if p.MatterID != "" {
 		message += " Close the matter that was opened for the conflict check."
 	}
-	s.done(w, r, http.StatusOK, map[string]any{"lead_id": id, "state": reviewDeclined, "matter_id": p.MatterID, "message": message})
+	s.done(w, r, http.StatusOK, map[string]any{"lead_id": lead.ID, "state": reviewDeclined, "sent": sent, "matter_id": p.MatterID, "message": message})
 }
 
 // reviewsAPI lists the cases waiting for the firm, the closest deadline first and then the
@@ -911,7 +931,7 @@ func (s *Server) waitingReviews(ctx context.Context, v viewer) ([]map[string]any
 }
 
 func (s *Server) reviewAPI(w http.ResponseWriter, r *http.Request, v viewer) {
-	out, _, _, err := s.reviewView(r.Context(), v, r.PathValue("id"))
+	out, _, _, err := s.reviewView(r.Context(), v, firmHost(r), r.PathValue("id"))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -921,7 +941,7 @@ func (s *Server) reviewAPI(w http.ResponseWriter, r *http.Request, v viewer) {
 
 // reviewView is one case as staff read it. A Social Security number shows its last four
 // digits here, and in full on the matter once the case is accepted.
-func (s *Server) reviewView(ctx context.Context, v viewer, id string) (map[string]any, caseReview, leadPayload, error) {
+func (s *Server) reviewView(ctx context.Context, v viewer, host, id string) (map[string]any, caseReview, leadPayload, error) {
 	var p leadPayload
 	c, err := s.loadReview(ctx, id)
 	if err != nil {
@@ -986,14 +1006,14 @@ func (s *Server) reviewView(ctx context.Context, v viewer, id string) (map[strin
 	if c.LinkExpires.Valid {
 		out["link_expires_at"] = c.LinkExpires.Time.UTC().Format(time.RFC3339)
 	}
-	if c.State == reviewDeclined {
-		out["decline_text"] = p.First + ",\n\n" + firstNonEmpty(area.Decline, reviewDecline) + "\n\n" + s.publicFirmDetails(ctx).Name
+	if c.State == reviewDeclined || c.State == reviewWaiting {
+		out["decline_text"], out["decline_subject"] = s.declineText(ctx, host, area, p), firstNonEmpty(area.DeclineSubject, declineSubject)
 	}
 	return out, c, p, nil
 }
 
 func (s *Server) reviewPage(w http.ResponseWriter, r *http.Request, v viewer) {
-	out, c, _, err := s.reviewView(r.Context(), v, r.URL.Query().Get("lead"))
+	out, c, _, err := s.reviewView(r.Context(), v, firmHost(r), r.URL.Query().Get("lead"))
 	if err != nil {
 		s.fail(w, r, err)
 		return

@@ -26,7 +26,7 @@ import (
 const ID = "intake"
 
 // Version is the module version from the manifest.
-const Version = "1.0.13"
+const Version = "1.0.14"
 
 // Prefix is where the core serves the module's pages.
 const Prefix = "/m/" + ID
@@ -53,7 +53,9 @@ type Config struct {
 	WebhookSecret string
 	DB            *sql.DB
 	HTTP          *http.Client
-	Now           func() time.Time
+	// Web calls a server outside Togavsu, such as website statistics, through the core's proxy.
+	Web *http.Client
+	Now func() time.Time
 	// SkewSeconds is how far a webhook timestamp may be from the module's clock; zero
 	// means five minutes.
 	SkewSeconds int
@@ -67,6 +69,7 @@ type Server struct {
 	// call_progress and intake_calls rows govern crash recovery.
 	calls  sync.Map
 	public publicCache
+	pages  websitePages
 	// One staff request at a time looks for a client's portal account and makes it.
 	portal sync.Mutex
 }
@@ -75,6 +78,9 @@ type Server struct {
 func New(c Config) *Server {
 	if c.HTTP == nil {
 		c.HTTP = http.DefaultClient
+	}
+	if c.Web == nil {
+		c.Web = modulekit.HTTPClient()
 	}
 	if c.Now == nil {
 		c.Now = time.Now
